@@ -56,7 +56,7 @@ Guideline: [Views, actions and data records](../../odoo-guidelines/guidelines/xm
         <record id="crm_lead_view_form" model="ir.ui.view">
 ```
 
-**Good** `addons/crm/views/crm_team_views.xml:123-127`: An inheriting view reuses the id of the original record (`crm_team_view_tree`) and its `name` carries the `.inherit.<details>` suffix.
+**Good** `addons/crm/views/crm_team_views.xml:123-127`: The CRM view uses the same local id as the parent in `sales_team` and adds `.inherit.crm` to the view name.
 
 ```xml
         <record id="crm_team_view_tree" model="ir.ui.view">
@@ -64,6 +64,15 @@ Guideline: [Views, actions and data records](../../odoo-guidelines/guidelines/xm
             <field name="model">crm.team</field>
             <field name="inherit_id" ref="sales_team.crm_team_view_tree"/>
             <field name="arch" type="xml">
+```
+
+**Good** `addons/crm/views/crm_lead_templates.xml:1-4`: The `<template>` shorthand declares the lead creation message.
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <template id="crm_lead_creation_message" name="crm lead creation message">
+        <t t-set="has_address_line" t-value="False"/>
 ```
 
 

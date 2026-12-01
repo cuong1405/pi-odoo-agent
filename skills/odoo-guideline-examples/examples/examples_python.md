@@ -17,7 +17,7 @@ from odoo.fields import Domain
 from odoo.tools import sql
 ```
 
-**Violation** `addons/crm/models/crm_lead.py:3-21`: `odoo.addons.*` imports sit between `odoo` imports, `odoo.tools.translate` comes before `odoo.tools`, and the import of `_` is the bare legacy form.
+**Violation** `addons/crm/models/crm_lead.py:3-21`: `odoo.addons.*` imports sit between `odoo` imports, and `odoo.tools.translate` comes before `odoo.tools`. Sort the core imports together and put the addon imports in their own group below.
 
 ```python
 import logging
@@ -91,14 +91,13 @@ class CrmLead(models.Model):
     _default_order_idx = models.Index('(priority DESC, id DESC) WHERE active IS TRUE')
 ```
 
-**Good** `addons/crm/models/crm_lead.py:388-392`: Compute method named `_compute_<field>` with `@api.depends` (the translated string in it is a violation, see below).
+**Good** `addons/crm/models/crm_lead.py:518-521`: `_compute_prorated_revenue` follows `_compute_<field>` and names both dependencies it reads.
 
 ```python
-    @api.depends('partner_id')
-    def _compute_name(self):
+    @api.depends('expected_revenue', 'probability')
+    def _compute_prorated_revenue(self):
         for lead in self:
-            if not lead.name and lead.partner_id and lead.partner_id.name:
-                lead.name = _("%s's opportunity") % lead.partner_id.name
+            lead.prorated_revenue = round((lead.expected_revenue or 0.0) * (lead.probability or 0) / 100.0, 2)
 ```
 
 
@@ -106,9 +105,10 @@ class CrmLead(models.Model):
 
 Guideline: [Translate only static literals](../../odoo-guidelines/guidelines/python.md#translate-only-static-literals). Rule: Pass values as arguments of the lookup, never format before or after it; use `self.env._` in model code.
 
-**Good** `addons/crm/models/crm_lead.py:935`: Interpolation value passed as an argument of `_()`.
+**Observed** `addons/crm/models/crm_lead.py:934-935`: The static literal and value argument are correct. New model code uses `self.env._` in place of the legacy `_` helper.
 
 ```python
+            if new_status['is_lost'] and new_status['is_won']:
                 raise ValidationError(_("The lead %s cannot be won and lost at the same time.", lead))
 ```
 
@@ -126,14 +126,8 @@ Guideline: [Translate only static literals](../../odoo-guidelines/guidelines/pyt
                     logs.append(self.env._("The currency '%s' is not active.", currency.name))
 ```
 
-**Violation** `addons/crm/models/crm_lead.py:392`: Formats with `%` after the lookup: bypasses placeholder validation. Fix: `self.env._("%s's opportunity", lead.partner_id.name)`.
+**Violation** `addons/crm/models/crm_lead.py:392`: Formatting after the lookup bypasses placeholder validation. Pass the value to `self.env._("%s's opportunity", lead.partner_id.name)`.
 
 ```python
                 lead.name = _("%s's opportunity") % lead.partner_id.name
-```
-
-**Violation** `addons/crm/models/crm_lead.py:17`: The bare `_` import is the backward-compatible API; prefer `self.env._`.
-
-```python
-from odoo.tools.translate import _
 ```

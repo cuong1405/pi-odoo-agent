@@ -25,6 +25,14 @@ Guideline: [Give every icon `role="img"` and a label or `aria-hidden`](../../odo
                             <i class="oi oi-filled" data-icon="person" title="Contact"/>
 ```
 
+**Violation** `addons/crm/static/src/views/crm_form/crm_pls_tooltip_button.xml:71-73`: The link text already names the action. Give its decorative icon `role="img"` and `aria-hidden="true"`.
+
+```xml
+                    href="https://www.odoo.com/documentation/latest/applications/sales/crm/track_leads/lead_scoring.html#predictive-lead-scoring" target="_blank">
+                    <i class="oi pe-1" data-icon="info"/>Learn More
+                </a>
+```
+
 **Violation** `addons/crm/views/crm_lead_templates.xml:9`: Decorative icon without `role="img"` and `aria-hidden="true"`.
 
 ```xml

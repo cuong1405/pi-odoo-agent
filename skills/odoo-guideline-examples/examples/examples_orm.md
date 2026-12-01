@@ -111,7 +111,7 @@ Guideline: [End `_order` on a unique field](../../odoo-guidelines/guidelines/orm
 
 Guideline: [Set a state, never flip it](../../odoo-guidelines/guidelines/orm.md#set-a-state-never-flip-it). Rule: A method sets a fixed state; a state that goes both ways gets one method per direction.
 
-**Good** `addons/crm/models/crm_lead.py:1051-1059`: `action_set_lost` and `action_set_won` set a fixed state (archive / unarchive plus the probability), never a flip.
+**Good** `addons/crm/models/crm_lead.py:1051-1055`: `action_set_lost` always archives the lead and sets its probability to zero.
 
 ```python
     def action_set_lost(self, **additional_values):
@@ -119,10 +119,6 @@ Guideline: [Set a state, never flip it](../../odoo-guidelines/guidelines/orm.md#
         res = self.action_archive()
         self.write({**additional_values, 'probability': 0, 'automated_probability': 0})
         return res
-
-    def action_set_won(self):
-        """ Won semantic: stage.is_won (AND probability = 100 but implied) """
-        self.action_unarchive()
 ```
 
 **Good** `addons/hr_recruitment/models/hr_applicant.py:1117-1123`: `action_archive` / `action_unarchive`: one method per direction.
@@ -183,9 +179,19 @@ Guideline: [Transactions and exceptions](../../odoo-guidelines/guidelines/orm.md
                 raise exceptions.ValidationError(_('Assignment domain for team %(team)s is incorrectly formatted', team=team.name))
 ```
 
-**Observed** `addons/crm/models/crm_lead.py:2459-2466`: A batched job that commits the framework's cursor with a short comment and swallows `Exception`. A commit on the framework cursor needs a comment that justifies why it is unavoidable, and an `except Exception` should name what it expects.
+**Violation** `addons/crm/models/crm_lead.py:2449-2466`: Catching an SQL error here can leave the transaction aborted, so later batches fail too. Use a savepoint when recovering from a specific batch error and let unexpected errors propagate. Keep progress commits in the cron path and preserve the caller's transaction in interactive calls.
 
 ```python
+        # Update by a maximum number of leads at the same time, one batch by transaction :
+        # - avoid memory errors
+        # - avoid blocking the table for too long with a too big transaction
+        transactions_count, transactions_failed_count = 0, 0
+        cron_update_lead_start_date = datetime.now()
+        auto_commit = not modules.module.current_test
+        self.flush_model()
+        for probability, probability_lead_ids in probability_leads.items():
+            for lead_ids_current in tools.split_every(PLS_UPDATE_BATCH_STEP, probability_lead_ids):
+                transactions_count += 1
                 try:
                     self.env.cr.execute(update_sql, (probability, probability, tuple(lead_ids_current)))
                     # auto-commit except in testing mode
@@ -196,7 +202,7 @@ Guideline: [Transactions and exceptions](../../odoo-guidelines/guidelines/orm.md
                     transactions_failed_count += 1
 ```
 
-**Observed** `addons/crm/models/crm_team.py:554-556`: A `cr.commit()` helper with no comment saying why it is unavoidable. Do not add one like it; if a commit is unavoidable, say why next to it.
+**Violation** `addons/crm/models/crm_team.py:554-556`: Manual assignment reaches this helper as well as cron assignment. If a later batch fails, the manual request has already committed earlier changes. Keep manual requests atomic and use the cron progress API for cron checkpoints.
 
 ```python
     def _auto_commit_if_not_test(self):
