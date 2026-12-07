@@ -137,6 +137,27 @@ wrong and where; act on it before forming your own hypothesis.
    `'/<module>:TestFoo.test_bar'`, then run the whole module once.
 5. UI requirements: load `odoo-browser-tests`. A green browser test alone verifies nothing.
 
+### Write failures that guide investigation
+
+For both Python and web tests, write failures that let the next agent understand what
+happened and choose what to inspect from the output alone:
+
+- Identify the scenario, action and relevant inputs, including the record, user, company or
+  UI state when they affect the result. Show the expected and actual outcomes together.
+- Use specific assertions that preserve values and diffs. Add missing context with Python's
+  `msg` or Hoot's matcher `message` option; preserve the native diff and traceback. Supplement
+  what the framework reports instead of repeating it in a long message on every assertion.
+- Name tests for the behavior and distinguish parameterized cases. Check prerequisites when
+  a later failure would otherwise hide whether setup, the action or the result went wrong.
+  In UI failures, identify the step and selector, and relevant RPC result or rendered state.
+- When useful, point to the method, field, dependency, ACL, XML ID or component to inspect,
+  but only after verifying it in the source. A diagnostic is evidence for investigation;
+  never present a guessed root cause or an unverified fix as fact.
+
+Read the first relevant failure and its evidence, then reopen the applicable guidelines,
+examples and source before changing code. Keep diagnostics focused on the failing case;
+extra logging that buries the failure does not help the next decision.
+
 ### Reading results
 
 Read only the log of the run you just made. A log with more than one run is invalid: delete it
