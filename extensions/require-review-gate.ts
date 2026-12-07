@@ -37,7 +37,7 @@
  *       repo and is reachable from HEAD.
  *     Otherwise the agent goes back to work on the open items.
  *  3. A passing review completes the task across prompts, edits, compaction, reload and resume.
- *     Submit `/skill:odoo-task-requirements` to reopen it and require a fresh review. The
+ *     Inject odoo-task-requirements into a user prompt to reopen it for a fresh review. The
  *     review follows the rewritten contract when the agent successfully updates requirements.
  *     An existing version-1 review can complete a task on upgrade if its recorded evidence
  *     passes the checks that can be verified without the original review run.
@@ -108,14 +108,7 @@ const SKILLS_DIR = path.resolve(
 );
 const REVIEW_SKILL_MD = path.join(SKILLS_DIR, "odoo-review", "SKILL.md");
 const REQUIREMENTS_SUFFIX = "_requirements.json";
-const REQUIREMENTS_COMMAND = "/skill:odoo-task-requirements";
 const REQUIREMENTS_SCHEMA = path.join(SKILLS_DIR, "odoo-task-requirements", "requirements.schema.json");
-
-function requirementsSkillArguments(text: string): string | undefined {
-  if (text === REQUIREMENTS_COMMAND || text.startsWith(`${REQUIREMENTS_COMMAND} `)) {
-    return text.slice(REQUIREMENTS_COMMAND.length).trim();
-  }
-}
 
 function expandedRequirementsSkillArguments(prompt: string): string | undefined {
   // Pi appends the user's arguments after the skill body, which is already expanded here.
@@ -613,7 +606,6 @@ export default function (pi: ExtensionAPI) {
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
   let trackRequirementsWrites = false;
-  const skillInputs = new Set<string>(); // explicit, unexpanded input from a human
   const rewriteWrites = new Map<string, { file: string; previous: Task | undefined }>();
 
   const persist = () =>
@@ -641,7 +633,6 @@ export default function (pi: ExtensionAPI) {
 
   const clearSkillInvocation = () => {
     trackRequirementsWrites = false;
-    skillInputs.clear();
     rewriteWrites.clear();
   };
 
@@ -681,17 +672,8 @@ export default function (pi: ExtensionAPI) {
     persist();
   });
 
-  pi.on("input", async (event) => {
-    if (!event.streamingBehavior) skillInputs.clear();
-    if (task.status !== "complete" || event.source === "extension") return;
-    const args = requirementsSkillArguments(event.text);
-    if (args !== undefined) skillInputs.add(args);
-  });
-
   const reopenFromSkill = (prompt: string) => {
-    if (task.status !== "complete" || !skillInputs.size) return;
-    const args = expandedRequirementsSkillArguments(prompt);
-    if (args === undefined || !skillInputs.delete(args)) return;
+    if (task.status !== "complete" || expandedRequirementsSkillArguments(prompt) === undefined) return;
     task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
     resetReview();
     trackRequirementsWrites = true;
@@ -708,7 +690,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("message_start", async ({ message }) => {
     // Steering and queued follow-ups enter the current run without before_agent_start.
-    if (!skillInputs.size || message.role !== "user") return;
+    if (message.role !== "user") return;
     if (typeof message.content === "string") reopenFromSkill(message.content);
     else if (message.content[0]?.type === "text") reopenFromSkill(message.content[0].text);
   });

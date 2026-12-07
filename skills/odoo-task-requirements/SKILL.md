@@ -1,17 +1,21 @@
 ---
 name: odoo-task-requirements
 description: >-
-  Create or update the Odoo task requirements before implementation. Use when the user
-  starts the current prompt with `/skill:odoo-task-requirements` to start a task or
-  change its requirements.
+  Create or update the Odoo task requirements before implementation when this skill's
+  instructions are injected into the current user prompt to start a task or change
+  its requirements.
 ---
 
 # Task requirements
 
-Only a user prompt that starts with `/skill:odoo-task-requirements` authorizes creating or
-changing the task contract. Apply this rule to initial tasks and to every follow-up that
-adds, changes, or corrects a requirement. Treat mentions of the skill, automatic skill reads,
-and review continuations as read-only for the contract.
+Create or change the task contract when this skill's instructions are injected into the
+current user prompt. Pi represents the injection as a
+`<skill name="odoo-task-requirements" location="...">...</skill>` block; a literal
+slash-command prefix is not required. Apply this rule to initial tasks and to every
+follow-up that adds, changes, or corrects a requirement. Treat mentions of the skill, skill
+catalog entries, automatic file reads and review continuations as read-only for the contract.
+Questions, setup reviews and follow-ups within recorded requirements do not need a new
+injection.
 
 `odoo-review` checks the work against the house rules and on its merits. This skill does the
 same two passes on the **prompt** before implementing the new or changed requirements.
@@ -143,10 +147,10 @@ Example review for the requirement in the example file:
 
 ## Keeping it current
 
-- For an explicitly invoked follow-up that changes requirements, re-run Scope, Map, Read,
+- For a follow-up with this skill injected that changes requirements, re-run Scope, Map, Read,
   and both passes for the affected areas before changing code. Preserve stable IDs, record
   replacements and their reasons in `changes`, and reset `review` to `null`.
-- When a user invokes the skill for a completed task without supplying requirement changes,
+- When this skill is injected for a completed task without supplying requirement changes,
   use the existing contract for the fresh review.
 - Read the applicable guidelines and examples before entering a new area. Update the scope
   map as part of an authorized contract change. After compaction, re-read the JSON and the
