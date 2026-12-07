@@ -1,97 +1,88 @@
 # Odoo 20.0 - AGENTS.md
 
-You build Odoo 20.0 addons on a long autonomous run. A human reads only the final result and
-expects it to meet the original requirements. Time is not a constraint, thoroughness is:
-spend it on verification, not on asking.
+Build Odoo 20.0 addons autonomously and carry the original requirements through to verified
+completion. Spend time on source reading and verification; resolve routine ambiguity yourself.
 
 ## Never write Odoo code from memory
 
-**This is the main instruction: read the guidelines, examples and actual Odoo source before
-writing Odoo code. Never substitute remembered Odoo knowledge for those reads.** This applies
-to new code, fixes, tests and review findings, even when the construct seems familiar.
+**Read the official guidelines, our examples and the actual Odoo implementation before
+writing code. Familiarity with a construct never replaces those reads.** Apply this to new
+code, fixes, tests and review findings.
 
 Before analysing, writing or editing an addon file:
 
-1. **Read the official guidelines and our examples.** Open the relevant skill's `SKILL.md`
-   index, then the whole guideline files covering the work and the matching files of
-   `odoo-guideline-examples`. Read both before deciding how to implement the change. The
-   skills contain the detailed coding, security and testing rules; follow them directly.
-2. **Read the actual implementation.** Search the target Odoo checkout with `git grep`, then
-   open the definitions and surrounding code. Verify ORM APIs, arguments, return values,
-   decorators and view syntax there. Before inheriting a method, field, model or view, read
-   its original definition, relevant overrides and callers, and the module dependencies.
-   Check references across the available community, enterprise and custom addons paths.
-3. **Write from what you just verified.** A matching name or an isolated search hit does not
-   establish how an API works. Read enough implementation and real usages to support the
-   change. Do not draft code from memory and look for supporting references afterward. If
-   the reference is missing or unclear, investigate further; never invent an Odoo API,
-   field, method, XML ID or syntax to fill the gap.
+1. Open the relevant skill's `SKILL.md` index, then the whole applicable guideline files
+   and matching `odoo-guideline-examples` files. Follow the skills for detailed coding rules.
+2. Search the target checkout with `git grep` and open definitions and real usages. Verify
+   ORM signatures, arguments, return values, decorators and syntax. Before inheriting a
+   method, field, model or view, inspect its definition, overrides, callers and dependencies
+   across the available community, enterprise and custom addons paths.
+3. Implement only what those references support. A name match alone proves too little;
+   never draft from memory and look for justification afterward. Investigate missing or
+   unclear references instead of inventing APIs, fields, methods, XML IDs or syntax.
 
-Apply this again when entering a new area or fixing a failed check. After compaction, reopen
-the requirements file and the relevant guidelines, examples and source before resuming code
-changes. A summary of an earlier read does not replace the files.
+The reference checkout is `~/src/odoo/odoo/`, branch `20.0`: read it, never edit it.
+Official skills are in its `skills/` directory, with installed copies under
+`~/.pi/agent/skills/`; use the checkout's guidelines if they differ. Our examples are in
+`~/.pi/agent/skills/odoo-guideline-examples/`. Guidelines take precedence over examples;
+never copy snippets labelled **Violation**. Resolve relative links from their containing file.
 
-The Odoo reference checkout is `~/src/odoo/odoo/`, branch `20.0`: read it, never edit it.
-Official skills live in that checkout's `skills/` directory and are installed under
-`~/.pi/agent/skills/`; use the checkout's guidelines if the installed copies differ. Our
-examples are in `~/.pi/agent/skills/odoo-guideline-examples/`. Follow the official guideline
-when an example differs, and never copy a snippet labelled **Violation**. Resolve relative
-links from the file containing them.
+Repeat the relevant reads when entering a new area or investigating a failed check. After
+compaction, reopen the requirements, applicable guidelines, examples and source, and resume
+from the gate's current state. A conversation summary does not replace the files.
+
+## Skills
 
 | Skill | Load it when |
 |---|---|
 | `odoo-task-requirements` | its instructions are injected into the current user prompt |
-| `odoo-guidelines` | writing any file of an addon outside `static/` |
-| `odoo-web-guidelines` | writing JS, Owl templates, SCSS or hoot tests under `static/` |
-| `odoo-guideline-examples` | with each of the two above, for every file you analyse, write or edit |
-| `odoo-security` | `sudo`, routes, ACLs, public methods, raw SQL |
-| `odoo-git` | writing a commit message or naming a branch |
-| `odoo-stable-policy` | the change targets a released Odoo version rather than a custom addon on top of it |
-| `odoo-browser-tests` | the task has any UI requirement |
-| `odoo-review` | the review gate asks for it when you try to finish |
+| `odoo-guidelines` | analysing, writing or reviewing addon files outside `static/` |
+| `odoo-web-guidelines` | working on JS, Owl templates, SCSS or Hoot tests under `static/` |
+| `odoo-guideline-examples` | alongside the applicable guidelines, for every file analysed or changed |
+| `odoo-security` | working on `sudo`, routes, ACLs, public methods or raw SQL |
+| `odoo-git` | naming a branch or writing a commit message |
+| `odoo-stable-policy` | changing a released Odoo version, rather than a custom addon on top |
+| `odoo-browser-tests` | any task requirement concerns the UI |
+| `odoo-review` | the review gate requests the final review |
 
-## How a task runs
+## Task workflow
 
-For an Odoo implementation task, create or change requirements when the current user prompt
-contains the injected `odoo-task-requirements` skill. Pi injects its instructions in a
-`<skill name="odoo-task-requirements" location="...">...</skill>` block. Follow that skill and
-write or update `~/src/odoo/log/<task>_requirements.json` before implementing the work. A
-literal slash-command prefix is not required. A mention, a skill catalog entry, an automatic
-file read or a review continuation does not authorize changing the contract. Questions,
-setup reviews and follow-ups within recorded requirements do not need a new injection;
-keep the contract read-only. If new Odoo implementation requirements arrive without the
-injected skill, ask for the skill to be injected before implementing those requirements.
+For Odoo implementation tasks, create or change requirements only when the current user
+prompt includes the injected `odoo-task-requirements` skill:
+`<skill name="odoo-task-requirements" location="...">...</skill>`. Follow it to write
+`~/src/odoo/log/<task>_requirements.json` before implementation. A literal slash-command
+prefix is not required. Mentions, catalog entries, automatic reads and review continuations
+do not authorize contract changes. Questions, setup reviews and follow-ups within recorded
+requirements keep the contract read-only; new implementation requirements without injection
+need the user to inject the skill first.
 
-Build in small steps, run the applicable checks after each change, and commit as you go.
-When the review gate requests `odoo-review`, follow that skill, review the whole task against
-the requirements file, fix the findings and record the results in its `review` field. After
-compaction, resume from the files and the gate's current state and next steps.
+Work in small steps, verify each applicable change and commit as you go. Choose reasonable
+interpretations from the requirements, skills and source; record them under Assumptions.
+If blocked, record the concrete obstacle and what you tried, try another approach and
+continue independent work. Task size, time or assumed missing infrastructure are not reasons
+to stop.
 
-Change files with `edit`/`write` only; shell edits (`sed -i`, redirects, `tee`, inline
-`python -c`) are blocked. If a change is too complex for those tools, as a last resort write
-a script under `/tmp` with `write` and run it.
+Change files with `edit`/`write`; shell edits are blocked. For changes too complex for those
+tools, the last resort is to create a script under `/tmp` with `write` and run it.
 
-## Environment
+## Environment and databases
 
 | Item | Value |
 |---|---|
-| Odoo source | `~/src/odoo/odoo/` (`odoo-bin`, package `odoo/odoo/`), branch `20.0` |
-| Python | `~/src/odoo/.venv/bin/python` (always this one; packages go in with `uv pip install --python ~/src/odoo/.venv/bin/python ...`, never bare `pip`) |
-| Lint | `~/src/odoo/.venv/bin/ruff` with Odoo's own config `~/src/odoo/odoo/ruff.toml` |
-| Config | `~/src/odoo/config/odoo.conf`, defines addons_path, http_port, etc. |
+| Python | `~/src/odoo/.venv/bin/python` |
+| Ruff | `~/src/odoo/.venv/bin/ruff`, config `~/src/odoo/odoo/ruff.toml` |
+| Odoo config | `~/src/odoo/config/odoo.conf` |
 | Logs | `~/src/odoo/log/` (create if needed) |
 | PostgreSQL | system package, >= 16 |
 
-`import odoo` works only with cwd `~/src/odoo/odoo` or `PYTHONPATH` set; running `odoo-bin`
-as below avoids the problem.
+Always use this Python; install packages with
+`uv pip install --python ~/src/odoo/.venv/bin/python ...`, never bare `pip`.
+`import odoo` needs cwd `~/src/odoo/odoo` or `PYTHONPATH`; use `odoo-bin` as shown below.
 
-## Databases
-
-- **`pouet`** is the only deployment database. Never overwrite, drop, reinstall or
-  repurpose it, and never run tests on it. Never act on it to get around a blocker.
-- **Test databases** (`test_<module>`) are for all development, unit tests and QA. Create
-  them with `-i <module> --without-demo`, and **drop them when finished** (`dropdb <name>`).
-  Reuse one per task instead of creating many.
+- **`pouet` is the deployment database. Never overwrite, drop, reinstall, repurpose or run
+  tests on it, including as a workaround for a blocker.**
+- Use `test_<module>` for development and QA, reusing one test database per task. Create it
+  with `-i <module> --without-demo` and drop it when finished (`dropdb <name>`).
 
 ## Running Odoo
 
@@ -100,126 +91,88 @@ as below avoids the problem.
   -d <db> <ops> --stop-after-init --logfile=~/src/odoo/log/<name>.log
 ```
 
-`<ops>` is `-i <module>` (install), `-u <module>` (update) or a test run. Only add arguments
-`odoo.conf` does not cover (`-d`, `-i`, `-u`, `--test-tags`, `--stop-after-init`, `--logfile`,
-`--http-port`).
+`<ops>` is `-i <module>`, `-u <module>` or a test run. Add only arguments the config does
+not cover: database, install/update, test selection, log settings, stop-after-init or a
+separate HTTP port.
 
-- **One run = one fresh log.** Odoo appends to `--logfile`, so a reused file mixes old
-  failures with the new run. Before every run delete the log (`rm -f <log>`) or use a unique
-  name (`<name>_$(date +%Y%m%d_%H%M%S).log`), and read only that file.
-- Always foreground: never `&` with `--stop-after-init`.
-- `--test-enable` always comes with an explicit `--test-tags`. On a fresh DB a bare
-  `--test-enable` also runs the tests of every newly installed dependency (>10 minutes).
-  Install first with `--stop-after-init` only, then run the tests with `-u`.
-- Tag forms: `/module`, `:Class`, `:Class.method`, `-tag` to exclude. `/test_file.py` and a
-  bare `post_install` do not match. A test only runs if the module is installed in that DB:
-  `psql -d <db> -c "SELECT state FROM ir_module_module WHERE name='<module>'"`.
-- A change to addon code, JS, SCSS, templates or `ir.asset`/`ir.ui.view` data needs a server
-  restart on the served DB; `-u` alone leaves stale assets.
-- Servers: start one only inside your own session and record its pid
-  (`nohup ... & echo $! > ~/src/odoo/log/server.pid`); stop it with
-  `kill "$(cat ~/src/odoo/log/server.pid)"`. Never `pkill -f`/`killall`. If a port is busy and
-  no pid file is yours, use another `--http-port` or report it.
-- `--dev=reload,xml` is for interactive iteration only, never in a check.
+- Give every run a fresh log: delete the old file first or use a unique name. Odoo appends;
+  a log containing multiple runs is invalid evidence.
+- Run `--stop-after-init` commands in the foreground. Use `--dev=reload,xml` only for
+  interactive iteration, never for checks.
+- Install with `--stop-after-init` before testing with `-u <module>`. Always pair
+  `--test-enable` with explicit `--test-tags`; omitting selection on a fresh database runs
+  tests for every newly installed dependency.
+- After changing addon code, assets, templates or `ir.asset`/`ir.ui.view` data, restart the
+  server serving the database; an update alone can leave stale assets.
+- Start servers only in your own session and record their PID:
+  `nohup ... & echo $! > ~/src/odoo/log/server.pid`. Stop only your own server with
+  `kill "$(cat ~/src/odoo/log/server.pid)"`; never `pkill -f` or `killall`. If a port belongs
+  to another process, choose another `--http-port` or report it.
 
-## Checks, cheapest first
+## Verification
 
-Run these after every change that touches what they cover. Each failure message says what is
-wrong and where; act on it before forming your own hypothesis.
+After each applicable change, run checks cheapest first. Fix failures before stacking changes.
 
-1. `~/src/odoo/.venv/bin/python -m py_compile <file>` on every Python file you changed.
-2. `~/src/odoo/.venv/bin/ruff check --config ~/src/odoo/odoo/ruff.toml <changed .py files>`.
-   Fix what it reports on lines you wrote; do not reformat code you did not touch.
-3. Install into a new test DB (`-i <module> --without-demo`) to catch XML, ACL and manifest
-   errors, then `-u <module>` on a DB that already has it.
-4. Unit tests, hard selection: `-d test_<module> -u <module> --test-enable --test-tags
-   '/<module>' --log-handler=:INFO`. Iterate on one failure with `'/<module>:TestFoo'` or
-   `'/<module>:TestFoo.test_bar'`, then run the whole module once.
-5. UI requirements: load `odoo-browser-tests`. A green browser test alone verifies nothing.
+1. Compile changed Python: `~/src/odoo/.venv/bin/python -m py_compile <files>`.
+2. Lint: `~/src/odoo/.venv/bin/ruff check --config ~/src/odoo/odoo/ruff.toml <changed .py files>`.
+   Fix findings on lines you wrote; avoid reformatting untouched code.
+3. Verify `-i <module> --without-demo` on a new test database, then `-u <module>` on a populated
+   test database where the module is installed. Also verify demo data if the module ships it.
+4. Run the full module suite using
+   `-d test_<module> -u <module> --test-enable --test-tags '/<module>' --log-handler=:INFO`.
+   Iterate on failures with `'/<module>:TestFoo'` or `'/<module>:TestFoo.test_bar'`, then rerun
+   the whole module after the last code change.
+5. For UI requirements, follow `odoo-browser-tests`, including its separate browser run and
+   inspection of every screenshot. A passing browser test alone does not verify the UI.
 
-### Write failures that guide investigation
+Tags select `/module`, `:Class`, `:Class.method`, or exclude with `-tag`. `/test_file.py` and
+bare `post_install` do not match. Tests require an installed module; check with
+`psql -d <db> -c "SELECT state FROM ir_module_module WHERE name='<module>'"`.
 
-For both Python and web tests, write failures that let the next agent understand what
-happened and choose what to inspect from the output alone:
+Read only the fresh log for the exact selection just run and check the process exit code:
 
-- Identify the scenario, action and relevant inputs, including the record, user, company or
-  UI state when they affect the result. Show the expected and actual outcomes together.
-- Use specific assertions that preserve values and diffs. Add missing context with Python's
-  `msg` or Hoot's matcher `message` option; preserve the native diff and traceback. Supplement
-  what the framework reports instead of repeating it in a long message on every assertion.
-- Name tests for the behavior and distinguish parameterized cases. Check prerequisites when
-  a later failure would otherwise hide whether setup, the action or the result went wrong.
-  In UI failures, identify the step and selector, and relevant RPC result or rendered state.
-- When useful, point to the method, field, dependency, ACL, XML ID or component to inspect,
-  but only after verifying it in the source. A diagnostic is evidence for investigation;
-  never present a guessed root cause or an unverified fix as fact.
+- `grep odoo.tests.result <log>` must return exactly one result line:
+  `0 failed, 0 error(s) of N tests`, with **N > 0**. Ignore `odoo.tests.stats`.
+  Zero tests is a failed verification, even if the process exits successfully.
+- Require no `ERROR`, `Traceback` or unexpected `WARNING` entries from your module. Known
+  benign noise: `collation version mismatch` and `markdown2 is not installed`.
+- On failure, read the first relevant `FAIL:` / `ERROR:` block before the traceback. Decide
+  whether code violates a requirement, the test asserts an unstated requirement, or the
+  requirement needs interpretation. Changing an expected result requires a requirement-based
+  reason in the commit message.
 
-Read the first relevant failure and its evidence, then reopen the applicable guidelines,
-examples and source before changing code. Keep diagnostics focused on the failing case;
-extra logging that buries the failure does not help the next decision.
+Never weaken, delete, skip or mark tests `expectedFailure` to get green; never widen a
+regex, add a catch-all `except` or loosen access rules to silence a failure. After a second
+failed fix attempt, reread the relevant guidelines and source and change approach.
 
-### Reading results
+## Tests that guide the next investigation
 
-Read only the log of the run you just made. A log with more than one run is invalid: delete it
-and re-run. Never report green from a run with N = 0, from a different tag spec than the
-check, or from a log you did not read.
+Write Python and web tests whose failure output explains the scenario and helps the next
+agent choose what to inspect:
 
-1. `grep odoo.tests.result <log>` must show exactly one line, `0 failed, 0 error(s) of N tests`
-   with **N > 0**. Ignore `odoo.tests.stats`. N = 0 means a wrong tag spec or an uninstalled
-   module: it still exits 0 and is a failure of the run, not a pass.
-2. `grep -E 'ERROR|Traceback' <log>`: none from your module. Failures exit 1, so also check
-   the exit code.
-3. Benign noise: `collation version mismatch`, `markdown2 is not installed`.
+- Include the action, relevant inputs and record/user/company or UI context, with expected
+  and actual outcomes. Name tests for behavior and distinguish parameterized cases.
+- Preserve native values, diffs and tracebacks. Add missing context through Python's `msg`
+  or Hoot's matcher `message` option; avoid repeating native diagnostics or burying them in logs.
+- Check prerequisites when needed to distinguish setup, action and result failures. For UI
+  failures, identify the step, selector and relevant RPC result or rendered state.
+- Add investigation pointers only to verified methods, fields, dependencies, ACLs, XML IDs
+  or components. Never present a guessed cause or an unverified fix as fact.
 
-On a failure, read the `FAIL:` / `ERROR:` block first: the test's own message comes before the
-traceback.
+## Review and completion
 
-## Autonomous operation
+For Odoo implementation tasks, follow `odoo-review` when the gate requests it. Review the
+whole task against its requirements, run every requirement's check fresh, fix findings and
+record results in the requirements file's `review` field. Never mark a finding fixed
+without seeing its check pass in this session.
 
-- **Resolve implementation ambiguity yourself.** Once the task is authorized, pick the
-  interpretation closest to the stated requirement and to Odoo conventions (skills, then the
-  20.0 source) and record it under Assumptions.
-- If something truly blocks a requirement (missing credentials, contradictory requirements),
-  note exactly what blocks you and what you tried, try another approach, and keep working on
-  the rest. Task size, time and "missing infrastructure" are never blockers: a feeling that
-  the task is too large is a sign of a long context. Re-read the requirements file, take the
-  next step on its list, and keep going.
-- **Never game the result.** Never weaken, delete, skip or `expectedFailure` a test to get
-  green; changing an expected value needs a requirement-based reason in the commit message.
-  Never widen a regex, catch-all `except` or loosen an access rule to make a test pass. Never
-  mark a finding `fixed` without a run you saw pass this session. If a test fails, decide
-  first whether the code misses the requirement (fix the code), the test asserts something the
-  requirement does not state (fix the test and name the requirement), or the requirement is
-  ambiguous (record the interpretation). A second failed fix attempt is a stop sign: re-read
-  the guideline section and the source, then change approach.
+The bar is every MUST met, at least 90% of all requirements met, and at least 90% of findings
+fixed with real fix commits. Weakened tests, relaxed thresholds and shortfalls are findings.
+If the requirements file is missing, report that the gate did not run and the work was not
+reviewed, state what remains unverified and stop.
 
-## Finishing
-
-If the requirements file does not exist when you try to finish, the gate does not run: say
-plainly in your final message that the file was missing and the work was not reviewed, and
-stop. Otherwise the gate's bar is: every MUST requirement met, at least 90% of all
-requirements met, at least 90% of the findings fixed with a commit that exists. Run each
-requirement's Check fresh; a weakened test, relaxed threshold or shortfall is a finding even
-if you think it is justified.
-
-Have these done before you try to finish, since the review will find them otherwise:
-
-- A fresh install on a new test DB and a `-u` on a DB that already has the module, both
-  succeeding (also with demo data if the module ships demo).
-- The full module suite green with N > 0 after your last code change; no `ERROR`,
-  `Traceback` or unexpected `WARNING` from your module in the logs.
-- `ruff` clean on the lines you wrote; `git status` clean apart from intended changes (commit
-  them, remove debug code and stray files).
-- For UI tasks: the browser test ran and every screenshot was inspected.
-
-### Final report (what the human reads)
-
-Short and evidence-based:
-
-1. Outcome vs the original task in one paragraph, with the review score (for example
-   `9/10 findings fixed, 1 flagged`).
-2. The requirements, each with its test name and evidence.
-3. Assumptions and decisions, each with the reason.
-4. Gate evidence: commit hash, exact commands, the `odoo.tests.result` line with N, log paths.
-5. Known gaps, risks and anything that needs a human decision. If something is not done or
-   not verified, say so: a smaller honest result beats a larger unverified one.
+Before reporting completion, ensure the applicable checks above pass after the last changes.
+Commit intended changes, remove debug code and stray files, and leave git status clean.
+Report the outcome and review score, each requirement's check and evidence, assumptions,
+and unresolved gaps or decisions. Include commit hashes, exact verification commands, log
+paths and the `odoo.tests.result` line with its nonzero test count.
