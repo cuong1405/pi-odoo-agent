@@ -160,7 +160,7 @@
         "guidelinesRead": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/nonblank"
+            "$ref": "#/$defs/skillMarkdownPath"
           },
           "minItems": 1
         },
@@ -247,6 +247,11 @@
   "title": "Pi Odoo task requirements and review",
   "description": "Version 1 task contract and evidence for the Pi review gate.",
   "$defs": {
+    "skillMarkdownPath": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[a-z0-9][a-z0-9-]*(?:/[^/\\\\\\s#]+)+\\.md$",
+      "description": "Use a normalized skills-relative Markdown path including its skill directory, such as odoo-guidelines/guidelines/orm.md. Remove JSON schemas, JSON examples and task files from review.guidelinesRead. Use no absolute paths, dot segments, backslashes or section anchors; keep actual guideline, instruction and example Markdown files."
+    },
     "nonblank": {
       "type": "string",
       "pattern": "\\S"

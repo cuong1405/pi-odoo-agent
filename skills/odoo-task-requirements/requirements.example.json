@@ -12,20 +12,20 @@
     {
       "area": "models/library_loan.py",
       "guidelines": [
-        "python.md#imports",
-        "orm.md#methods-and-extension-points"
+        "odoo-guidelines/guidelines/python.md#imports",
+        "odoo-guidelines/guidelines/orm.md#methods-and-extension-points"
       ],
       "examples": [
-        "examples_python.md",
-        "examples_orm.md"
+        "odoo-guideline-examples/examples/examples_python.md",
+        "odoo-guideline-examples/examples/examples_orm.md"
       ]
     }
   ],
   "planningReads": [
-    "python.md",
-    "orm.md",
-    "examples_python.md",
-    "examples_orm.md"
+    "odoo-guidelines/guidelines/python.md",
+    "odoo-guidelines/guidelines/orm.md",
+    "odoo-guideline-examples/examples/examples_python.md",
+    "odoo-guideline-examples/examples/examples_orm.md"
   ],
   "requirements": [
     {

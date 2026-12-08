@@ -72,7 +72,10 @@ The house rules live in the sibling skills, read fresh for every task:
    consumers and overrides across every addons path (`git grep`) and add a row for each that
    can break. Give this pass the same legwork as the rules pass.
 6. **Report.** Write the file (below). Every row carries a verbatim Source and a Check. List
-   every guideline and example file opened in `planningReads`.
+   every guideline and example file opened in `planningReads`, using paths relative to a
+   skills root, including the skill directory (for example
+   `odoo-guidelines/guidelines/orm.md`). Use the same prefix in `scope.guidelines` and
+   `scope.examples`; only scope mappings may include section anchors.
 
 The mapping is complete when every file the task needs is mapped, every mapped section has
 been read, every requirement has had both passes, and every row has its Source and Check.
@@ -125,14 +128,38 @@ verification. Pi's review metadata is specific to this gate.
 
 ## The review
 
-When the gate requests a review, edit only `review`. Fill `results` with one
-entry per requirement ID, a boolean `passes`, and concrete `evidence` from the
-fresh checks. List exact repository-relative paths in `reviewedFiles` and the
-guidelines freshly opened in `guidelinesRead` as paths relative to the Pi skills
-directory (for example `odoo-guidelines/guidelines/python.md`). Use an empty `findings` array
-when there are no findings. For each finding provide its ID, file, location,
-defect, scenario, fix, guideline or judgement, status, and a `fixCommit` hash
-for fixed findings (otherwise `null`).
+When the gate requests a review, open `odoo-review/SKILL.md` again and follow it. The gate's
+request starts the review's freshness window: earlier planning reads do not count. Use the
+`read` tool successfully for every Markdown file listed below, including where the review
+skill suggests `cat`; failed calls, mentions and shell commands do not count as read evidence.
+Read the whole files, continuing in chunks
+when needed. Installed skills and the official checkout's `skills/` directory use the same
+relative paths; prefer the official guidelines if installed copies differ.
+
+Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
+
+- `results`: exactly one entry per requirement ID, with boolean `passes` and concrete
+  `evidence` from fresh checks. Every MUST and at least 90% of all requirements must pass.
+- `reviewedFiles`: exact repository-relative paths for every file changed since `base.commit`,
+  including committed, uncommitted and untracked work.
+- `guidelinesRead`: only guideline, skill instruction and example **Markdown files** read
+  after the request. Use normalized skills-relative paths including the skill directory,
+  such as `odoo-guidelines/guidelines/orm.md`, `odoo-review/SKILL.md` or
+  `odoo-guideline-examples/examples/examples_orm.md`. Use forward slashes and no absolute
+  paths, dot segments, duplicate separators or section anchors. Exclude
+  `requirements.schema.json`, `requirements.example.json` and task files. Read the JSON
+  schema to format the review, but do not list it as a coding guideline.
+- `findings`: use `[]` when none. Each finding records its ID, file, location, defect,
+  scenario, fix, guideline or judgement, status, and `fixCommit` (a reachable commit for a
+  fixed finding, otherwise `null`). At least 90% must be fixed with real fix commits.
+
+Use the gate's next steps to recover: an invalid `guidelinesRead` entry needs a metadata
+correction, while an unread Markdown guideline needs a successful `read` after the request.
+Keep actual guideline entries and verify them; never remove a required guideline just to
+silence the gate. Fix product or test failures and rerun their checks before updating evidence.
+If the same problems remain for three retries without successful code edits, the gate stops
+automatic retries. Report that review did not pass and what remains unresolved; the task
+stays open until a user prompt resumes it. Metadata rewrites alone do not reset that counter.
 
 Example review for the requirement in the example file:
 

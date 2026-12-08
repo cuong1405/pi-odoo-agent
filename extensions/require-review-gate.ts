@@ -26,7 +26,8 @@
  *     because the agent writes the review itself and cannot be trusted to grade itself:
  *     - the requirements file was written after the request and has a completed `review` object;
  *     - the skill was read after the request, and every guideline file named in the
- *       `guidelinesRead` array was opened after the request (tracked from read/cat calls);
+ *       `guidelinesRead` array is a normalized skills-relative Markdown path successfully
+ *       opened with the read tool after the request (installed or official checkout skills);
  *     - the file has a `base.commit`, and every file changed since it (committed,
  *       uncommitted, untracked, in the repos the agent edited) appears in `review.reviewedFiles`,
  *       so the review covers the whole task;
@@ -64,15 +65,16 @@
  *
  * There is no retry cap and no escape hatch the agent can use: it keeps working until the
  * bar is met, and the human interrupts the session if it is stuck. The one exception is a
- * stalled agent: when the gate has run more than 3 times in a row and no edit/write call (any
- * file, the requirements file included) happened between the runs, the gate lets the agent
- * stop and shows the human a warning with what is still open. A new user prompt starts the
+ * stalled agent: after 3 repeated checks with unchanged problems and no successful code
+ * edits, the gate stops automatic retries and requires a report of the unresolved review.
+ * Metadata-only rewrites and failed edits do not count as progress. A new user prompt starts the
  * review stage again while the task is open. Work and lifecycle state are stored with
  * `pi.appendEntry` and restored on `session_start`.
  *
  * Install: copy to ~/.pi/agent/extensions/require-review-gate.ts and run /reload.
  * Env: ODOO_LOG_DIR overrides the log directory (default ~/src/odoo/log);
  *      PI_SKILLS_DIR overrides the skills directory (default ~/.pi/agent/skills).
+ *      ODOO_SKILLS_DIR overrides official checkout skills (default ~/src/odoo/odoo/skills).
  */
 
 import { execFileSync } from "node:child_process";
@@ -107,6 +109,9 @@ const SKILLS_DIR = path.resolve(
   process.env.PI_SKILLS_DIR || path.join(os.homedir(), ".pi", "agent", "skills"),
 );
 const REVIEW_SKILL_MD = path.join(SKILLS_DIR, "odoo-review", "SKILL.md");
+const ODOO_SKILLS_DIR = path.resolve(
+  process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src", "odoo", "odoo", "skills"),
+);
 const REQUIREMENTS_SUFFIX = "_requirements.json";
 const REQUIREMENTS_SCHEMA = path.join(SKILLS_DIR, "odoo-task-requirements", "requirements.schema.json");
 
@@ -180,6 +185,7 @@ interface JsonSchema {
   items?: JsonSchema;
   minItems?: number;
   pattern?: string;
+  description?: string;
 }
 
 // Validate the keywords used by the shipped schema using Node built-ins.
@@ -198,7 +204,7 @@ function validate(value: unknown, schema: JsonSchema, root: JsonSchema, at = "")
   if ("const" in schema && value !== schema.const) fail(`must equal ${schema.const}`);
   if (schema.enum && !schema.enum.includes(value)) fail(`must be one of ${schema.enum.join(", ")}`);
   if (typeof value === "string" && schema.pattern && !new RegExp(schema.pattern).test(value)) {
-    fail(`must match pattern ${schema.pattern}`);
+    fail(schema.description ?? `must match pattern ${schema.pattern}`);
   }
   if (Array.isArray(value)) {
     if (value.length < (schema.minItems ?? 0)) fail(`must have at least ${schema.minItems} entries`);
@@ -353,8 +359,12 @@ function reviewRequest(requirementsFile: string): string {
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
     `least ${MIN_MET_RATIO * 100}% of all requirements must pass with evidence.\n` +
     `   d. Replace only the review field in the same JSON file, following ${REQUIREMENTS_SCHEMA}. ` +
-    `Record freshly opened skill-relative files in review.guidelinesRead, for example ` +
-    `odoo-guidelines/guidelines/python.md. Use review.findings: [] when there are no findings. ` +
+    `List only guideline, skill instruction and example Markdown files in review.guidelinesRead, ` +
+    `using normalized skills-relative paths such as odoo-guidelines/guidelines/python.md. ` +
+    `Exclude JSON schemas, JSON examples and task files; no absolute paths or section anchors. ` +
+    `After this request, successfully open every listed file with the read tool; shell commands ` +
+    `do not count as read evidence. Installed skills or official checkout skills at ${ODOO_SKILLS_DIR} ` +
+    `use the same relative paths. Use review.findings: [] when there are no findings. ` +
     `Treat weakened tests, relaxed thresholds, and requirement shortfalls as findings.\n` +
     `   e. Fix findings and commit. Set status to "fixed" with the reachable hash in fixCommit. ` +
     `Record the reason in fix for "flagged" findings. At least ${MIN_FIXED_RATIO * 100}% of ` +
@@ -418,7 +428,8 @@ function checkReview(c: ReviewContext): { problems: Problem[]; review?: Review }
   if (fresh) {
     const unread = [...new Set(review.guidelinesRead)].filter((f) => !fresh.guidelineReadsAfterRequest.has(f));
     if (unread.length) {
-      add(5, `review.guidelinesRead lists files not opened since the review request: ${list(unread)}.`);
+      add(5, `Open these review.guidelinesRead Markdown files with the read tool after the review request: ` +
+        `${list(unread)}. Use ${SKILLS_DIR} or ${ODOO_SKILLS_DIR} as the root; failed reads and shell commands do not count.`);
     }
   }
 
@@ -596,12 +607,13 @@ export default function (pi: ExtensionAPI) {
   let skillSeq = 0; // last time odoo-review/SKILL.md was opened
   let nudges = 0; // only numbers the messages
   let missingReported = false;
-  let lastAnyEdit = 0; // any edit/write call, whatever the file (the requirements file counts)
-  let editSnapshot = -1; // lastAnyEdit at the previous gate run; -1 = no run yet
+  let editSnapshot = -1; // last successful code edit at the previous gate run
+  let problemSnapshot: string | undefined;
+  let stalledReported = false;
   let outbox: { content: string; requestFile?: string } | undefined; // sent after a compaction
   let gateCompacting = false; // the compaction in progress was started by the gate
-  let idleRuns = 0; // consecutive gate runs with no edit/write call in between
-  const skillReads = new Map<string, number>(); // abs path of skill .md -> seq when opened
+  let idleRuns = 0; // repeated problems with no successful code edits
+  const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
@@ -626,6 +638,8 @@ export default function (pi: ExtensionAPI) {
     reviewAtRequest = undefined;
     missingReported = false;
     editSnapshot = -1;
+    problemSnapshot = undefined;
+    stalledReported = false;
     idleRuns = 0;
     outbox = undefined;
     gateCompacting = false;
@@ -637,7 +651,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_event, ctx) => {
-    seq = lastEdit = lastAnyEdit = 0;
+    seq = lastEdit = 0;
     requirementsTouched = false;
     promptTime = 0;
     skillReads.clear();
@@ -696,28 +710,40 @@ export default function (pi: ExtensionAPI) {
   });
 
   const noteSkillRead = (abs: string) => {
-    if (abs.startsWith(SKILLS_DIR + path.sep) && abs.endsWith(".md") && existsSync(abs)) {
-      const n = ++seq;
-      skillReads.set(abs, n);
-      if (abs === REVIEW_SKILL_MD) skillSeq = n;
-    }
+    if (!abs.endsWith(".md") || !existsSync(abs)) return;
+    const root = [SKILLS_DIR, ODOO_SKILLS_DIR].find((dir) => abs.startsWith(dir + path.sep));
+    if (!root) return;
+    const relative = path.relative(root, abs).split(path.sep).join("/");
+    const n = ++seq;
+    skillReads.set(relative, n);
+    if (relative === "odoo-review/SKILL.md") skillSeq = n;
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName === "edit" || event.toolName === "write") {
+    if (trackRequirementsWrites && (event.toolName === "edit" || event.toolName === "write")) {
       const raw = inputPath(event.input as Record<string, unknown>);
-      if (raw) {
-        lastAnyEdit = ++seq;
-        const abs = expand(raw, ctx.cwd);
+      if (!raw) return;
+      const abs = expand(raw, ctx.cwd);
+      if (isRequirementsFile(abs)) {
+        rewriteWrites.set(event.toolCallId, { file: abs, previous: readTask(abs) });
+      }
+    }
+    return undefined;
+  });
+
+  pi.on("tool_result", async (event, ctx) => {
+    const write = rewriteWrites.get(event.toolCallId);
+    rewriteWrites.delete(event.toolCallId);
+    if (event.isError) return;
+    const raw = inputPath(event.input as Record<string, unknown>);
+    if (raw) {
+      const abs = expand(raw, ctx.cwd);
+      if (event.toolName === "read") noteSkillRead(abs);
+      if (event.toolName === "edit" || event.toolName === "write") {
         let changed = false;
-        if (isRequirementsFile(abs)) {
-          if (trackRequirementsWrites) {
-            rewriteWrites.set(event.toolCallId, { file: abs, previous: readTask(abs) });
-          }
-          if (!requirementsTouched) {
-            requirementsTouched = true;
-            changed = true;
-          }
+        if (isRequirementsFile(abs) && !requirementsTouched) {
+          requirementsTouched = true;
+          changed = true;
         }
         if (isCodeEdit(abs)) {
           if (lastEdit === 0) changed = true;
@@ -730,25 +756,8 @@ export default function (pi: ExtensionAPI) {
         }
         if (changed) persist();
       }
-    } else if (event.toolName === "read") {
-      const raw = inputPath(event.input as Record<string, unknown>);
-      if (raw) noteSkillRead(expand(raw, ctx.cwd));
-    } else if (event.toolName === "bash") {
-      const command = String((event.input as { command?: unknown }).command ?? "");
-      if (/\b(cat|head|tail|sed|less|more|bat|nl)\b/.test(command)) {
-        for (const m of command.matchAll(/(?:~|\$\{?HOME\}?|\/)[^\s'"|;&<>()`]*\.md/g)) {
-          noteSkillRead(expand(m[0].replace(/^\$\{?HOME\}?/, "~"), ctx.cwd));
-        }
-      }
     }
-    return undefined;
-  });
-
-  pi.on("tool_result", async (event) => {
-    const write = rewriteWrites.get(event.toolCallId);
-    if (!write) return;
-    rewriteWrites.delete(event.toolCallId);
-    if (event.isError || task.status !== "reopened") return;
+    if (!write || task.status !== "reopened") return;
     const { file, previous } = write;
     const rewritten = readTask(file);
     if (!rewritten) return;
@@ -788,6 +797,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (task.status === "complete") return undefined;
+    if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
     if (event.outcome !== "completed") return undefined; // errors/aborts are hard exits (provider errors: auto-recover.ts)
 
@@ -815,7 +825,7 @@ export default function (pi: ExtensionAPI) {
       problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
     } else {
       const reads = new Set<string>();
-      for (const [abs, n] of skillReads) if (n > requestSeq) reads.add(path.relative(SKILLS_DIR, abs));
+      for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
       const checked = checkReview({
         freshness: {
           requestTime,
@@ -833,16 +843,27 @@ export default function (pi: ExtensionAPI) {
       }
     }
 
-    if (editSnapshot >= 0 && lastAnyEdit === editSnapshot) idleRuns++;
+    const problemKey = JSON.stringify(problems);
+    if (editSnapshot === lastEdit && problemSnapshot === problemKey) idleRuns++;
     else idleRuns = 0;
-    editSnapshot = lastAnyEdit;
+    editSnapshot = lastEdit;
+    problemSnapshot = problemKey;
     if (idleRuns >= MAX_IDLE_RUNS) {
+      stalledReported = true;
+      const content = `Review gate stalled: the review did not pass and the task is not complete.\n\n` +
+        `The same problems remain after ${idleRuns} retries without successful code edits. ` +
+        `Rewriting review metadata or repeating failed tool calls does not count as progress.\n\n` +
+        `Unresolved:\n${numbered(problems.map((p) => p.text))}\n\n` +
+        `Stop automatic retries. Report the unresolved review and unverified work in your final response; ` +
+        `do not claim completion or change requirements to bypass the gate. A new user prompt resumes review.`;
       ctx.ui?.notify?.(
-        `require-review-gate: letting the agent stop; the gate ran ${idleRuns + 1} times in a ` +
-          `row and no file was edited in between. Open: ${problems.map((p) => p.text).join(" | ").slice(0, 400)}`,
+        `require-review-gate: review stalled; task remains open. ${problems.map((p) => p.text).join(" | ").slice(0, 400)}`,
         "warning",
       );
-      return undefined;
+      return {
+        entries: [...event.entries, { type: "custom_message", customType: "review-gate", content, display: true }],
+        continue: true,
+      };
     }
     nudges++;
 

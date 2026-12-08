@@ -38,6 +38,29 @@ together. For an in-progress Markdown task, copy the contract into the JSON
 example, preserve the base commit and requirement IDs, and start with
 `"review": null`.
 
+The skill, schema and review gate share one review contract. `review.guidelinesRead`
+contains normalized skills-relative Markdown paths, including the skill directory
+(for example `odoo-guidelines/guidelines/orm.md`), without section anchors. During
+review use successful `read` tool calls; shell commands are not freshness evidence.
+Reads from installed skills or the official checkout's `skills/` directory count
+under the same relative path. `ODOO_SKILLS_DIR` can override that checkout directory.
+
+If an existing review lists `requirements.schema.json` or another JSON file in
+`guidelinesRead`, remove that misplaced entry from `review` only and retain the real
+guideline entries. The gate reports invalid metadata separately from missing reads;
+requirements, checks and the base commit stay unchanged. Repeated identical problems
+without successful code edits stop automatic retries after three retries, even if
+review metadata is rewritten. The task stays open and the agent reports that review
+did not pass; a new user prompt resumes review.
+
+Run the isolated extension lifecycle tests with Node 22.20 or later:
+
+```bash
+node --test tests/require-review-gate.test.mjs
+```
+
+The tests use temporary Git repositories, without model calls or Odoo databases.
+
 `auto-recover` resumes a session whose run ended in a provider error after Pi's own retries
 (429 tokens-per-minute limit, `Provider error`, overload, timeout, ...). It waits at least 60 s
 (doubling: 60, 120, 240 s), compacts the session when the context is above 20k tokens, and sends

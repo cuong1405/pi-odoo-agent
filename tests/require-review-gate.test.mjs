@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const project = fileURLToPath(new URL("../", import.meta.url));
+const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
+const example = JSON.parse(readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.example.json"), "utf8"));
+const source = stripTypeScriptTypes(readFileSync(path.join(project, "extensions/require-review-gate.ts"), "utf8"));
+const guideline = "odoo-guidelines/guidelines/orm.md";
+const reviewSkill = "odoo-review/SKILL.md";
+const schemaReference = "odoo-task-requirements/requirements.schema.json";
+
+async function harness(t, { count = 1, contextTokens = 100 } = {}) {
+    const root = mkdtempSync(path.join(tmpdir(), "pi-review-test-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const repo = path.join(root, "repo");
+    const skills = path.join(root, "skills");
+    const upstream = path.join(root, "upstream-skills");
+    const logs = path.join(root, "log");
+    const file = path.join(logs, "migration_requirements.json");
+    function put(target, text) {
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, text);
+    }
+    mkdirSync(repo);
+    mkdirSync(logs);
+    put(path.join(skills, schemaReference), schema);
+    for (const relative of [guideline, reviewSkill]) {
+        put(path.join(skills, relative), `# ${relative}\nReview reference.\n`);
+        put(path.join(upstream, relative), `# ${relative}\nCheckout reference.\n`);
+    }
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "-c", "user.name=Review Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Base"]);
+    const task = structuredClone(example);
+    task.requirements = Array.from({ length: count }, (_, index) => ({ ...example.requirements[0], id: String(index + 1) }));
+    task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0 };
+    // Scratch paths are intentionally excluded from code-edit tracking. Restore the edited
+    // repository as a real resumed session would, while keeping all fixtures in /tmp.
+    h.entries.push({ type: "custom", customType: "review-gate-state", data: {
+        codeEdited: true, requirementsTouched: true, editedDirs: [repo], task: { status: "open" },
+    } });
+    const previous = {};
+    for (const [key, value] of Object.entries({ ODOO_LOG_DIR: logs, PI_SKILLS_DIR: skills, ODOO_SKILLS_DIR: upstream })) {
+        previous[key] = process.env[key];
+        process.env[key] = value;
+    }
+    let extension;
+    try {
+        extension = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${root}`);
+    } finally {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+    const handlers = new Map();
+    const pi = {
+        on: (name, handler) => handlers.set(name, handler),
+        appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data: structuredClone(data) }),
+        sendMessage: message => h.messages.push(message),
+    };
+    extension.default(pi);
+    const ctx = {
+        cwd: repo,
+        sessionManager: { getBranch: () => h.entries },
+        getContextUsage: () => ({ tokens: contextTokens }),
+        ui: { notify: message => h.notices.push(message) },
+        compact: ({ onComplete }) => {
+            h.compactions++;
+            h.compaction = h.emit("session_compact").then(onComplete);
+        },
+    };
+    h.emit = (name, event = {}) => handlers.get(name)?.(event, ctx);
+    let call = 0;
+    h.write = async (target, text, isError = false) => {
+        const event = { toolName: "write", toolCallId: `write-${++call}`, input: { path: target, content: text } };
+        await h.emit("tool_call", event);
+        if (!isError) {
+            put(target, text);
+            // Filesystem timestamps can lag Date.now() slightly; make freshness deterministic.
+            const timestamp = new Date(Date.now() + 1000);
+            utimesSync(target, timestamp, timestamp);
+        }
+        await h.emit("tool_result", { ...event, isError, content: [{ type: "text", text: isError ? "Write failed" : "Written" }] });
+    };
+    h.saveReview = async review => {
+        task.review = review;
+        await h.write(file, JSON.stringify(task));
+    };
+    h.read = async (relative, { fail = false, result = true, checkout = false } = {}) => {
+        const target = path.join(checkout ? upstream : skills, relative);
+        const event = { toolName: "read", toolCallId: `read-${++call}`, input: { path: target } };
+        await h.emit("tool_call", event);
+        if (result) await h.emit("tool_result", {
+            ...event, isError: fail,
+            content: [{ type: "text", text: fail ? "Read failed" : readFileSync(target, "utf8") }],
+        });
+    };
+    h.finish = async (outcome = "completed") => {
+        const decision = await h.emit("agent_before_settle", { outcome, entries: [] });
+        h.decisions.push(decision);
+        if (decision?.continue) h.messages.push(...decision.entries.filter(entry => entry.type === "custom_message"));
+        else await h.emit("agent_settled", { aborted: outcome !== "completed" });
+        if (h.compaction) {
+            await h.compaction;
+            h.compaction = undefined;
+        }
+        return decision;
+    };
+    h.reload = async () => {
+        extension.default(pi);
+        await h.emit("session_start");
+    };
+    h.state = () => h.entries.at(-1)?.data.task;
+    h.review = () => ({
+        results: task.requirements.map(({ id }) => ({ id, passes: true, evidence: "Observed fixture check" })),
+        reviewedFiles: ["models/loan.py"], guidelinesRead: [guideline], findings: [],
+    });
+    await h.emit("session_start");
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Finish the task" });
+    await h.write(file, JSON.stringify(task));
+    await h.write(path.join(repo, "models/loan.py"), "# Migration fixture\n");
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /review your own work first/, "Starting an edited task must request a review before accepting evidence");
+    await h.read(reviewSkill);
+    return h;
+}
+
+test("schema in guidelinesRead receives a correction, then a valid review completes", async t => {
+    const h = await harness(t);
+    await h.read(guideline);
+    await h.read(schemaReference);
+    const review = h.review();
+    review.guidelinesRead.push(schemaReference);
+    await h.saveReview(review);
+    const { review: invalidReview, ...contractBefore } = JSON.parse(readFileSync(h.file, "utf8"));
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Remove.*JSON/s, "Misclassified JSON needs a removal instruction, not an impossible reread");
+    assert.doesNotMatch(h.messages.at(-1).content, /lists files not opened[^\n]*requirements\.schema\.json/, "The schema must not be treated as an unread guideline");
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "Correcting only review metadata must permit completion with genuine reads intact");
+    const { review: correctedReview, ...contractAfter } = JSON.parse(readFileSync(h.file, "utf8"));
+    assert.deepEqual(contractAfter, contractBefore, "Review metadata recovery must leave the requirements contract unchanged");
+});
+
+test("a genuine unread guideline still blocks until successfully read", async t => {
+    const h = await harness(t);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Open.*read tool.*orm\.md/s, "An unread guideline must name the read tool and the missing reference");
+    assert.notEqual(h.state().status, "complete");
+    await h.read(guideline);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+for (const options of [{ fail: true }, { result: false }]) {
+    test(`an unsuccessful read does not count: ${JSON.stringify(options)}`, async t => {
+        const h = await harness(t);
+        await h.read(guideline, options);
+        await h.saveReview(h.review());
+        await h.finish();
+        assert.notEqual(h.state().status, "complete", "Only a completed, successful read may satisfy review freshness");
+        await h.read(guideline);
+        await h.finish();
+        assert.equal(h.state().status, "complete");
+    });
+}
+
+test("shell text mentioning a reference is not read evidence", async t => {
+    const h = await harness(t);
+    const event = { toolName: "bash", toolCallId: "echo", input: { command: `echo cat ${path.join(h.skills, guideline)}` } };
+    await h.emit("tool_call", event);
+    await h.emit("tool_result", { ...event, isError: false, content: [{ type: "text", text: guideline }] });
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.notEqual(h.state().status, "complete", "Echoing a path must not be credited as a reference read");
+});
+
+test("official checkout guideline reads use the same skills-relative identity", async t => {
+    const h = await harness(t);
+    await h.read(guideline, { checkout: true });
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "The official checkout must remain usable when installed guideline copies differ");
+});
+
+for (const reference of ["orm.md", "/tmp/orm.md", "../odoo-guidelines/orm.md", "odoo-guidelines/../orm.md", "odoo-guidelines/guidelines/orm.md#methods", "odoo-guidelines//orm.md", "odoo-task-requirements/requirements.example.json"]) {
+    test(`invalid review reference is actionable: ${reference}`, async t => {
+        const h = await harness(t);
+        const review = h.review();
+        review.guidelinesRead = [reference];
+        await h.saveReview(review);
+        await h.finish();
+        assert.match(h.messages.at(-1).content, /skills-relative Markdown/, "Invalid reference paths need the same normalized path contract as the skill");
+        assert.notEqual(h.state().status, "complete");
+    });
+}
+
+test("metadata rewrites cannot keep an unchanged rejection looping", async t => {
+    const h = await harness(t);
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const review = h.review();
+        review.results[0].evidence = `Metadata rewrite ${attempt}`;
+        await h.saveReview(review);
+        await h.finish();
+    }
+    assert.match(h.messages.at(-1).content, /stalled/i, "Repeated identical problems must stop automatic retries even if review metadata changes");
+    assert.match(h.messages.at(-1).content, /not.*complete|did not pass/i, "The stalled exit must explicitly disclose that review has not passed");
+    assert.notEqual(h.state().status, "complete");
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Resume and read the missing guideline" });
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "A user continuation must allow genuine recovery after a stalled review");
+});
+
+test("unmet MUSTs and missing changed files remain blocking", async t => {
+    const h = await harness(t);
+    await h.read(guideline);
+    const review = h.review();
+    review.results[0].passes = false;
+    review.reviewedFiles = [];
+    await h.saveReview(review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Every MUST must pass/);
+    assert.match(h.messages.at(-1).content, /missing 1 changed file/);
+    assert.notEqual(h.state().status, "complete");
+});
+
+test("injected requirements skill reopens completion without a raw slash command", async t => {
+    const h = await harness(t);
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+    const prompt = '<skill name="odoo-task-requirements" location="/skills/odoo-task-requirements/SKILL.md">\nInjected instructions\n</skill>\n\nReview again';
+    await h.emit("before_agent_start", { messageType: "user", prompt });
+    assert.equal(h.state().status, "reopened");
+});
+
+test("35 passing requirements finish normally with an empty findings array", async t => {
+    const h = await harness(t, { count: 35 });
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "The reported 35/35 case must finish once the review reference contract is satisfied");
+});
+
+test("an unfinished review needs fresh reads again after reload", async t => {
+    const h = await harness(t);
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.reload();
+    await h.finish();
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/, "A previous session's review skill read must not satisfy a new request");
+    assert.notEqual(h.state().status, "complete");
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("a malformed review remains repairable after reload", async t => {
+    const h = await harness(t);
+    const review = h.review();
+    review.guidelinesRead.push(schemaReference);
+    await h.saveReview(review);
+    await h.reload();
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "Invalid old review metadata must not make session recovery impossible");
+});
+
+test("gate compaction preserves a usable review request", async t => {
+    const h = await harness(t, { contextTokens: 60_000 });
+    assert.equal(h.compactions, 1, "A large context should compact before the first review request");
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "Reads after the compacted request must satisfy freshness");
+});
+
+test("changing the outstanding problems resets the stall counter", async t => {
+    const h = await harness(t);
+    const review = h.review();
+    review.guidelinesRead.push(schemaReference);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await h.saveReview(review);
+        await h.finish();
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await h.saveReview(h.review());
+        await h.finish();
+    }
+    assert.equal(h.notices.length, 0, "Repairing invalid metadata changes the problem and must allow time for the next recovery step");
+    await h.read(guideline);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("failed code writes cannot prevent a stalled-review exit", async t => {
+    const h = await harness(t);
+    for (let attempt = 0; attempt < 6; attempt++) {
+        await h.saveReview(h.review());
+        await h.write("/virtual/addons/loan.py", "failed edit", true);
+        await h.finish();
+    }
+    assert.match(h.messages.at(-1).content, /Review gate stalled/, "A failed code-edit result cannot reset the unchanged-problem counter");
+    assert.notEqual(h.state().status, "complete");
+});
+
+test("provider errors and aborts do not trigger review continuation", async t => {
+    const h = await harness(t);
+    const before = h.messages.length;
+    await h.finish("error");
+    await h.finish("aborted");
+    assert.equal(h.messages.length, before, "The gate must leave provider-error recovery and user aborts to their own lifecycle");
+    assert.notEqual(h.state().status, "complete");
+});
