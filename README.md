@@ -53,6 +53,13 @@ without successful code edits stop automatic retries after three retries, even i
 review metadata is rewritten. The task stays open and the agent reports that review
 did not pass; a new user prompt resumes review.
 
+For its own compaction decisions, the review gate uses a simulated 262,144-token
+window with a 16,384-token reserve. It compacts before a review continuation only
+when measured usage exceeds 245,760 tokens. A smaller window reported by Pi lowers
+the trigger to that window minus the reserve; unknown usage skips gate compaction.
+This changes only the gate's budget, not the model's actual context capacity or
+Pi's native compaction settings. The separate `auto-recover` policy below still applies.
+
 Run the isolated extension lifecycle tests with Node 22.20 or later:
 
 ```bash

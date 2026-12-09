@@ -15,7 +15,7 @@ const guideline = "odoo-guidelines/guidelines/orm.md";
 const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
 
-async function harness(t, { count = 1, contextTokens = 100 } = {}) {
+async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_048_576 } = {}) {
     const root = mkdtempSync(path.join(tmpdir(), "pi-review-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const repo = path.join(root, "repo");
@@ -39,7 +39,9 @@ async function harness(t, { count = 1, contextTokens = 100 } = {}) {
     const task = structuredClone(example);
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...example.requirements[0], id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0 };
+    const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
+        contextUsage: { tokens: contextTokens, contextWindow },
+    };
     // Scratch paths are intentionally excluded from code-edit tracking. Restore the edited
     // repository as a real resumed session would, while keeping all fixtures in /tmp.
     h.entries.push({ type: "custom", customType: "review-gate-state", data: {
@@ -69,7 +71,7 @@ async function harness(t, { count = 1, contextTokens = 100 } = {}) {
     const ctx = {
         cwd: repo,
         sessionManager: { getBranch: () => h.entries },
-        getContextUsage: () => ({ tokens: contextTokens }),
+        getContextUsage: () => h.contextUsage,
         ui: { notify: message => h.notices.push(message) },
         compact: ({ onComplete }) => {
             h.compactions++;
@@ -286,14 +288,41 @@ test("a malformed review remains repairable after reload", async t => {
     assert.equal(h.state().status, "complete", "Invalid old review metadata must not make session recovery impossible");
 });
 
-test("gate compaction preserves a usable review request", async t => {
-    const h = await harness(t, { contextTokens: 60_000 });
+for (const contextTokens of [60_000, 150_000, 245_760]) {
+    test(`the simulated 262144-token window keeps context intact at ${contextTokens} tokens`, async t => {
+        const h = await harness(t, { contextTokens });
+        assert.equal(h.compactions, 0, "The gate must retain context until the simulated window has less than 16384 tokens free");
+        assert.notEqual(h.state().status, "complete", "Skipping compaction must still request the required review");
+    });
+}
+
+test("gate compaction preserves a usable review request above the simulated window's reserve", async t => {
+    const h = await harness(t, { contextTokens: 245_761 });
     assert.equal(h.compactions, 1, "A large context should compact before the first review request");
     await h.read(guideline);
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete", "Reads after the compacted request must satisfy freshness");
 });
+
+test("a smaller configured context window lowers the gate's compaction trigger", async t => {
+    const h = await harness(t, { contextTokens: 111_616, contextWindow: 128_000 });
+    assert.equal(h.compactions, 0, "Exactly 16384 free tokens must not trigger compaction");
+    h.contextUsage.tokens++;
+    await h.finish();
+    assert.equal(h.compactions, 1, "A smaller actual window must compact when its remaining space falls below the reserve");
+});
+
+for (const contextUsage of [undefined, { tokens: null, contextWindow: 262_144 }]) {
+    test(`unknown context usage does not force compaction: ${JSON.stringify(contextUsage)}`, async t => {
+        const h = await harness(t);
+        const before = h.messages.length;
+        h.contextUsage = contextUsage;
+        await h.finish();
+        assert.equal(h.compactions, 0, "Unknown usage, including after compaction, is not evidence of context pressure");
+        assert.equal(h.messages.length, before + 1, "The review continuation must still be delivered without compaction");
+    });
+}
 
 test("changing the outstanding problems resets the stall counter", async t => {
     const h = await harness(t);
