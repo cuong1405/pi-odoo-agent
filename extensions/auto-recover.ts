@@ -1,53 +1,23 @@
 /**
- * auto-recover: when a run of the main session ends in an error (after Pi's own automatic
- * retries are used up: 429 tpm limit, provider error, overload, timeout, ...), wait, compact
- * the session and resume the agent, instead of leaving an unattended session stopped.
+ * Resume Kilo sessions after Pi's own retry loop settles. Kilo's signed-in free-model
+ * allowance uses an hourly account window. The rejection provides no reset time.
+ * Check every ten minutes for up to seventy minutes and resume without compaction.
  *
- * Why: in a long session the context is big, so every request costs many tokens and Pi's 3
- * quick retries (2s, 4s, 8s) all land inside the same per-minute limit. Pi's retry settings
- * stay as they are; this extension acts after they gave up.
+ * Other transient Kilo errors keep the shorter backoff and can compact before resuming.
+ * Resume with a custom message so require-review-gate keeps its current review stage.
  *
- * Trigger: Pi's `agent_settled` event, the final "Pi will not continue by itself" signal
- * (`agent_end` fires earlier, while a retry may still follow). The run counts as failed when
- * Pi's own outcome for it was "error" (`agent_before_settle` carries it; it is the stopReason
- * of the last assistant message). An abort (Escape) never triggers anything.
- *
- * Flow after a failed run:
- *  1. Stop if the error looks permanent (bad credentials, unknown model): waiting cannot help.
- *     Any other error, including a vague "Provider error" or an empty message, is recovered:
- *     the error text is never needed to decide, only to tell the human what happened.
- *  2. Stop if the cap of consecutive recoveries is reached (a recovery that fails again with no
- *     successful assistant response in between counts; any successful response, or a new user
- *     prompt, resets the count). The human is told and the session stays stopped.
- *  3. Wait at least 60 s (doubling on each consecutive recovery: 60, 120, 240 s) so the
- *     per-minute limit can reset. A new prompt, any other run starting, or the session
- *     ending during the wait cancels the recovery.
- *  4. Compact when the context is above 20k tokens (or its size is unknown): the compaction
- *     request itself carries the whole context, which is why the wait comes first. If the
- *     compaction fails, resume anyway.
- *  5. Send a custom message that starts a turn ("check your progress and continue; finish so
- *     the review gate runs if everything is done"). It is a custom message, not a user
- *     message, so the review stage of require-review-gate is not restarted (it resets only on a
- *     user prompt).
- *
- * Task state: this extension does not know the task. After the compaction it relies on
- * require-review-gate, which answers any compaction it did not start itself with the task
- * state and next steps (from the requirements file and git). Without that gate the message
- * above still points the agent at the requirements file and git.
- *
- * Only interactive and RPC sessions are served: in print/JSON mode the process ends with the
- * run and nothing would wait for the timer.
- *
- * Install: copy to ~/.pi/agent/extensions/auto-recover.ts and run /reload.
- * Env: PI_AUTO_RECOVER=0                  turn the extension off
- *      PI_AUTO_RECOVER_MAX=3              consecutive recoveries before it gives up
- *      PI_AUTO_RECOVER_COOLDOWN_S=60      first wait in seconds (doubles each time, max 600)
+ * This extension uses the official Kilo Pi provider. PI_AUTO_RECOVER_MAX and
+ * PI_AUTO_RECOVER_COOLDOWN_S tune the shorter backoff.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const CUSTOM_TYPE = "auto-recover";
 const STATUS_KEY = "auto-recover";
+const KILO_PROVIDER = "kilo";
+const KILO_INSTALL = "pi install git:github.com/Kilo-Org/kilo-pi-provider";
+const HOURLY_RETRY_S = 600;
+const HOURLY_MAX_RECOVERIES = 7;
 /** Below this context size a compaction only costs a model call. */
 const COMPACT_MIN_TOKENS = 20_000;
 const MAX_WAIT_S = 600;
@@ -58,16 +28,25 @@ const COMPACT_INSTRUCTIONS =
   "and long tool output. Do not record the provider error, a time limit or missing " +
   "infrastructure as a constraint of the task.";
 
-/** Errors where waiting and compacting cannot help. Everything else is recovered. */
+// Kilo's signed-in gateway response and the older wording in its public API docs.
+const KILO_HOURLY_LIMIT =
+  /\b(?:rate limit exceeded for free models|free model usage limit reached)\b/i;
+const KILO_ANONYMOUS_LIMIT = /\bPROMOTION_MODEL_LIMIT_REACHED\b/i;
+
+// Pi can collapse both Kilo account limits to this message. On a free model, allow
+// enough time for the hourly quota when the remaining error lacks that distinction.
+const KILO_BARE_RATE_LIMIT = /^(?:kilo api error \(429\):\s*)?(?:429:?\s*)?["']?rate limit exceeded[.!]?["']?$/i;
+
+/** Waiting cannot fix these errors. */
 const PERMANENT: RegExp[] = [
-  // bad credentials
-  /\b(?:status|code|http)\D{0,3}(?:401|403)\b/i,
-  /^\W*(?:error\W+)?(?:401|403)\b/i,
+  // Invalid requests, credentials, billing, and missing models.
+  /\b(?:status|code|http|api error)\D{0,4}(?:400|401|402|403|404|422)\b/i,
+  /^\W*(?:error\W+)?(?:400|401|402|403|404|422)\b/i,
   /\b(?:unauthori[sz]ed|forbidden)\b/i,
   /\b(?:invalid|incorrect|missing|expired|revoked)\s+(?:api[\s_-]*)?(?:key|token|credentials?)\b/i,
   /\bno\s+(?:api[\s_-]*key|credentials?)\b/i,
   /\bnot\s+authenticated\b|\bauthentication\s+(?:failed|error|required)\b/i,
-  // a model that does not exist
+  /\binsufficient (?:balance|credits)\b/i,
   /\bmodel\b[^.\n]{0,60}\b(?:not\s+found|does\s+not\s+exist)\b/i,
   /\bunknown\s+model\b|\bno\s+such\s+model\b/i,
 ];
@@ -101,10 +80,10 @@ export default function (pi: ExtensionAPI) {
   if (!enabled) return;
 
   let pending: Pending | undefined; // the recovery waiting for its timer
-  let attempts = 0; // consecutive recoveries without a successful response in between
-  let progress = true; // a successful assistant response came since the last recovery was set up
-  let runStarts = 0; // runs started so far: a change during a recovery means something else took over
+  const attempts = { hourly: 0, transient: 0 };
+  let activityVersion = 0; // model changes and new runs invalidate in-flight recovery callbacks
   let settleOutcome: string | undefined; // Pi's outcome of the run that is settling
+  let lastProvider: string | undefined;
   let lastError: string | undefined; // error text of the last assistant message, if it failed
 
   const tell = (ctx: ExtensionContext, text: string, level: "info" | "warning" | "error") => {
@@ -124,56 +103,61 @@ export default function (pi: ExtensionAPI) {
   };
 
   /** Drop the recovery that is waiting for its timer, if any. */
-  const cancel = (ctx?: ExtensionContext) => {
+  const cancel = (ctx: ExtensionContext) => {
     const mine = pending;
     pending = undefined;
     if (!mine) return;
     clearTimeout(mine.timer);
-    clearStatus(ctx ?? mine.ctx);
+    clearStatus(ctx);
   };
 
-  const reset = () => {
-    cancel();
-    attempts = 0;
-    progress = true;
+  const resetAttempts = () => {
+    attempts.hourly = 0;
+    attempts.transient = 0;
+  };
+
+  const reset = (ctx: ExtensionContext) => {
+    activityVersion++;
+    cancel(ctx);
+    resetAttempts();
     settleOutcome = undefined;
+    lastProvider = undefined;
     lastError = undefined;
   };
 
-  const nudge = (attempt: number, error: string | undefined, compacted: boolean) =>
-    `Auto-recover: the previous run stopped on a provider error` +
+  const nudge = (attempt: number, max: number, error: string | undefined, compacted: boolean) =>
+    `Auto-recover: the previous run stopped on a Kilo error` +
     `${error ? ` (${clip(error, 200)})` : ""} after Pi's own retries` +
     `${compacted ? ", and the session was compacted before resuming" : ""} ` +
-    `(recovery ${attempt} of ${maxRecoveries}). The error came from the provider, not from your ` +
-    `work, and nothing on disk was lost. Re-read the task requirements file (if the task has ` +
+    `(recovery ${attempt} of ${max}). Re-read the task requirements file (if the task has ` +
     `one) and \`git status\`, check your progress against them, and continue with the next ` +
     `unfinished step. If everything is done, finish so the review gate runs. Do not change your ` +
     `approach because of the error.`;
 
   /** The timer ran out: compact when the context is big, then start the turn. */
-  const recover = (mine: Pending, attempt: number, error: string | undefined) => {
+  const recover = (mine: Pending, attempt: number, max: number, error: string | undefined, hourly: boolean) => {
     if (pending !== mine) return;
     pending = undefined;
     const ctx = mine.ctx;
     clearStatus(ctx);
     try {
-      if (!ctx.isIdle()) return; // another run is active and takes over
+      if (ctx.model?.provider !== KILO_PROVIDER || !ctx.isIdle()) return;
     } catch {
       return; // the context belongs to a replaced session
     }
-    const startedAt = runStarts;
+    const startedAt = activityVersion;
     let resumed = false;
     const resume = (compacted: boolean) => {
       if (resumed) return;
       resumed = true;
       try {
-        if (runStarts !== startedAt || !ctx.isIdle()) return; // the human or another run came first
+        if (activityVersion !== startedAt || !ctx.isIdle()) return;
         pi.sendMessage(
           {
             customType: CUSTOM_TYPE,
-            content: nudge(attempt, error, compacted),
+            content: nudge(attempt, max, error, compacted),
             display: true,
-            details: { attempt, max: maxRecoveries, error: error ? clip(error, 500) : undefined },
+            details: { attempt, max, error: error ? clip(error, 500) : undefined },
           },
           { triggerTurn: true },
         );
@@ -181,6 +165,11 @@ export default function (pi: ExtensionAPI) {
         tell(ctx, `could not resume the session (${(failure as Error)?.message ?? failure})`, "error");
       }
     };
+
+    if (hourly) {
+      resume(false);
+      return;
+    }
 
     let tokens: number | null | undefined;
     try {
@@ -210,79 +199,94 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  pi.on("session_start", async () => {
-    reset();
+  pi.on("session_start", async (_event, ctx) => {
+    reset(ctx);
+    if (!ctx.modelRegistry.getProvider(KILO_PROVIDER)) {
+      const warning = `Kilo provider is unavailable. Run \`${KILO_INSTALL}\` or enable it in pi config, then reload Pi.`;
+      if (ctx.hasUI) tell(ctx, warning, "warning");
+      else console.warn(`auto-recover: ${warning}`);
+    }
   });
 
   pi.on("session_shutdown", async (_event, ctx) => {
-    cancel(ctx);
-    reset();
+    reset(ctx);
+  });
+
+  pi.on("model_select", async (_event, ctx) => {
+    reset(ctx);
   });
 
   // Any run that starts (the human's prompt, the review gate's message, ...) replaces a recovery
   // that is still waiting; a prompt typed by the human also starts the counting again.
   pi.on("before_agent_start", async (event, ctx) => {
-    runStarts++;
+    activityVersion++;
     cancel(ctx);
-    if ((event as { messageType?: string }).messageType === "user") {
-      attempts = 0;
-      progress = true;
-    }
+    if (event.messageType === "user") resetAttempts();
     return undefined;
   });
 
   pi.on("message_end", async (event) => {
-    const message = (event as { message?: { role?: string; stopReason?: string; errorMessage?: string } }).message;
-    if (message?.role !== "assistant") return undefined;
+    const { message } = event;
+    if (message.role !== "assistant") return undefined;
+    lastProvider = message.provider;
     if (message.stopReason === "error") {
       lastError = message.errorMessage?.trim() || "unknown provider error";
     } else {
       lastError = undefined;
-      if (message.stopReason !== "aborted") progress = true;
+      if (message.provider === KILO_PROVIDER && message.stopReason !== "aborted") resetAttempts();
     }
     return undefined;
   });
 
   // Pi's own verdict on the run that is about to settle ("completed" | "aborted" | "error").
   pi.on("agent_before_settle", async (event) => {
-    settleOutcome = (event as { outcome?: string }).outcome;
+    settleOutcome = event.outcome;
     return undefined;
   });
 
   pi.on("agent_settled", async (event, ctx) => {
     const outcome = settleOutcome;
     const error = lastError;
+    const provider = lastProvider;
     settleOutcome = undefined;
     lastError = undefined;
+    lastProvider = undefined;
     if (event.aborted) return;
+    const model = ctx.model;
+    if (model?.provider !== KILO_PROVIDER || (provider && provider !== KILO_PROVIDER)) return;
     // No outcome means the run ended without reaching the boundary (a thrown error): fall back
     // to the last assistant message.
     const failed = outcome === "error" || (outcome === undefined && error !== undefined);
     if (!failed) return;
     if (ctx.mode === "print" || ctx.mode === "json") return; // nothing would wait for the timer
 
+    if (error && KILO_ANONYMOUS_LIMIT.test(error)) {
+      tell(ctx, "Kilo's signed-out quota is exhausted. Run /login kilo or wait for the reset, then send a prompt.", "warning");
+      return;
+    }
     if (looksPermanent(error)) {
       const why = clip(error ?? "", 200);
       tell(ctx, `not recovering, the error looks permanent (${why}). Fix it and send a prompt.`, "error");
       return;
     }
-    if (progress) attempts = 0;
-    if (attempts >= maxRecoveries) {
+    const freeModel = model.cost.input === 0 && model.cost.output === 0;
+    const hourly = !!error && (KILO_HOURLY_LIMIT.test(error) || (freeModel && KILO_BARE_RATE_LIMIT.test(error)));
+    const kind = hourly ? "hourly" : "transient";
+    const max = hourly ? HOURLY_MAX_RECOVERIES : maxRecoveries;
+    if (attempts[kind] >= max) {
       tell(
         ctx,
-        `giving up after ${maxRecoveries} recoveries without a successful response. Last error: ` +
+        `giving up after ${max} ${hourly ? "hourly quota" : "transient error"} recoveries. Last error: ` +
           `${clip(error ?? "unknown provider error", 200)}. Send a prompt to continue.`,
         "error",
       );
       return;
     }
-    attempts++;
-    progress = false;
     cancel(ctx);
 
-    const attempt = attempts;
-    const waitS = Math.min(baseWaitS * 2 ** (attempt - 1), MAX_WAIT_S);
-    const mine: Pending = { ctx, timer: setTimeout(() => recover(mine, attempt, error), waitS * 1000) };
+    const attempt = ++attempts[kind];
+    const waitS = hourly ? HOURLY_RETRY_S : Math.min(baseWaitS * 2 ** (attempt - 1), MAX_WAIT_S);
+    const mine: Pending = { ctx, timer: setTimeout(() => recover(mine, attempt, max, error, hourly), waitS * 1000) };
     pending = mine;
     try {
       if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, `recovering at ${clock(Date.now() + waitS * 1000)}`);
@@ -292,8 +296,8 @@ export default function (pi: ExtensionAPI) {
     const what = error ? ` (${clip(error, 200)})` : "";
     tell(
       ctx,
-      `the run stopped on a provider error${what}. Recovery ${attempt}/${maxRecoveries}: ` +
-        `waiting ${waitS}s, then compacting and resuming. Send a prompt to cancel it.`,
+      `Kilo ${hourly ? "free-model hourly limit" : "error"}${what}. Recovery ${attempt}/${max}: ` +
+        `waiting ${waitS}s before resuming. Send a prompt to cancel it.`,
       "warning",
     );
   });

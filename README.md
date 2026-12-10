@@ -63,20 +63,30 @@ Pi's native compaction settings. The separate `auto-recover` policy below still 
 Run the isolated extension lifecycle tests with Node 22.20 or later:
 
 ```bash
-node --test tests/require-review-gate.test.mjs
+node --test tests/*.test.mjs
 ```
 
-The tests use temporary Git repositories, without model calls or Odoo databases.
+The tests use mock timers and temporary Git repositories. They run offline without an Odoo database.
 
-`auto-recover` resumes a session whose run ended in a provider error after Pi's own retries
-(429 tokens-per-minute limit, `Provider error`, overload, timeout, ...). It waits at least 60 s
-(doubling: 60, 120, 240 s), compacts the session when the context is above 20k tokens, and sends
-a custom message that starts a turn ("check your progress and continue; finish so the review
-gate runs"). `require-review-gate` adds the task state and next steps after the compaction. A new
-prompt, another run starting or an abort (Escape) cancels it; 3 recoveries in a row without a
-successful response, or a permanent-looking error (bad credentials, unknown model), stop it with
-a notice. Pi's own retry settings are untouched. It serves interactive and RPC sessions only.
-Overrides: `PI_AUTO_RECOVER=0` (off), `PI_AUTO_RECOVER_MAX=3`, `PI_AUTO_RECOVER_COOLDOWN_S=60`.
+`auto-recover` resumes Kilo sessions after Pi's own retries finish.
+Kilo's [gateway implementation](https://github.com/Kilo-Org/cloud/pull/8456) uses
+a shared hourly quota per signed-in account. The extension handles the signed-in
+quota response by retrying every 10 minutes for up to 7 attempts (70 minutes of
+waits). It also uses those waits for a free model if Pi retains only Kilo's plain
+429 rate-limit message. It resumes directly to save a model request. Kilo's
+signed-out quota response prompts the user to sign in or wait for the reset.
+Other transient Kilo errors get waits of 60, 120, and 240 seconds, with compaction
+before resuming if the context is large
+or its size is unknown. Invalid requests, authentication, and billing errors
+stop immediately. A new run, model change, or session shutdown cancels pending
+recovery. A successful Kilo response or new user prompt resets both retry counts.
+Recovery runs in interactive and RPC sessions.
+
+Install the provider with `pi install git:github.com/Kilo-Org/kilo-pi-provider`
+and restart or reload Pi. The recovery extension warns at startup if Pi has no
+Kilo provider registered. Use
+`PI_AUTO_RECOVER=0` to disable recovery, or `PI_AUTO_RECOVER_MAX` and
+`PI_AUTO_RECOVER_COOLDOWN_S` to adjust the shorter waits.
 
 Browser: `AGENTS.md` hard-codes the Ubuntu snap path (`/snap/chromium/current/...`), so it is
 meant for the Ubuntu VPS. Your sandbox script must expose that path (bind `/snap`). Smoke test
