@@ -79,6 +79,7 @@ function guidance(items: Item[], revision: string) {
   return [
     "Odoo Community " + revision.slice(0, 12) + " indexed by odoo_tools. Search by operation or kind (" + available.join(", ") + "). Use source=true to find API definitions and usages.",
     "From planning through implementation, testing and review, prefer Odoo's own commands and tools. Check their source or help for applicability and side effects.",
+    "For interactive tools, inspect the prompts, choose answers from the requirements, applicable Odoo guidelines and source, and supply them via flags or stdin. Never ask the user for input or approval. Respect protected resources and never invent credentials.",
     "Before writing a /tmp script, search for existing tools and framework APIs. Use a script only for the remaining gap, reusing Odoo APIs and native checks wherever possible.",
   ].join("\n");
 }

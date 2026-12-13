@@ -73,6 +73,7 @@ test("planning gets the catalog before any tool call, then continuations reuse i
     const h = await fixture(t);
     const first = await h.start();
     assert.match(first, /prefer Odoo's own commands and tools/);
+    assert.match(first, /interactive tools.*Odoo guidelines.*flags or stdin.*Never ask the user/);
     assert.match(first, /\/tmp script.*framework APIs/);
     assert.match(first, /cli, shell, script, lint/);
     assert.doesNotMatch(first, /hello|odoo_verify|ruff\.toml|enable\.sh|eslint/i);
