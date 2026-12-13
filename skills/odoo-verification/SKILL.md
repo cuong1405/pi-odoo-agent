@@ -29,6 +29,40 @@ user can see or change under their own access rights. For UI requirements follow
 [`odoo-browser-tests`](../odoo-browser-tests/SKILL.md). Backend logic alone needs
 no new visual test.
 
+## Check prerequisites
+
+Before the first applicable run, check the configured Odoo virtualenv, Ruff for
+Python changes, and the installed verification tooling. Install missing Python
+packages with the workspace's `uv pip install` command when permitted. If the
+isolated lint tooling is missing or stale, use the documented setup script
+outside Pi where available. For browser checks, follow the browser skill's
+prerequisites.
+
+Before database verification, use the connection and role from `odoo.conf`.
+Before the first install, use the query below on an existing task database or
+the configured PostgreSQL maintenance database to check whether the server
+provides `pg_trgm`. Also check `unaccent` availability if enabled in Odoo's
+config. Run the query on the task database itself to confirm activation before
+upgrading it or running its tests.
+
+```sql
+SELECT name, default_version, installed_version
+FROM pg_available_extensions
+WHERE name = 'pg_trgm';
+```
+
+A missing row means the PostgreSQL server needs the extension files. A row
+with a null `installed_version` means the server provides the extension and it
+still needs enabling in that database. If `pg_trgm` is inactive on the task-owned
+`test_<module>` database, run `CREATE EXTENSION IF NOT EXISTS pg_trgm;` there
+using the configured role. Recheck activation and continue without waiting for
+a separate request. Check the fresh install log for extension setup warnings.
+
+If a required host package or database privilege is missing and you cannot
+restore it within the workspace's permissions, report the exact blocker and
+continue independent checks. Keep database changes within task-owned test
+databases and protect `pouet`.
+
 ## Verify changes
 
 - After each applicable change run `odoo_verify` with the addon directory. Fix

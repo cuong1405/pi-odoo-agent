@@ -4,6 +4,28 @@ Only the parts that are ours: the agent's instructions and its extensions. The s
 `odoo.conf`, skills and credentials are managed separately (the skills and bwrap script come from
 Odoo's own setup).
 
+## Host prerequisites
+
+Check and install any missing prerequisites on the VPS before running the setup commands.
+
+- Install Pi, Git, Node.js with npm, and `uv`. If you use the Odoo sandbox wrapper,
+  install Bubblewrap and make sure Pi can access the Odoo workspace and its tools.
+- Set up the Odoo 20 checkout, its Python virtualenv with Odoo's dependencies and
+  Ruff, and the workspace's `odoo.conf`. The verifier expects Ruff alongside the
+  virtualenv's Python.
+- For database verification, set up PostgreSQL 16 or newer. The role from
+  `odoo.conf` must be able to create and drop its own scratch databases. On the
+  PostgreSQL server, install or confirm the availability of `pg_trgm` and, if
+  enabled in Odoo's config, `unaccent`. Use the extension packages for the
+  running PostgreSQL version if the server is missing them. Odoo attempts to
+  enable these extensions when it creates a database. An existing task database
+  may need `pg_trgm` enabled separately.
+- For browser tests, install Chromium, expose the browser binary inside the
+  sandbox, and install `websocket-client` in the Odoo virtualenv. See the
+  [browser setup](skills/odoo-browser-tests/SKILL.md#setup).
+
+## Install Pi extensions and skills
+
 | File | Install to |
 |---|---|
 | `AGENTS.md` | `~/src/odoo/AGENTS.md` |
