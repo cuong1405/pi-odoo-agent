@@ -1,15 +1,16 @@
 # Odoo 20.0 workspace rules
 
-- Work autonomously within the recorded task. Begin new or changed requirements only
-  with `odoo-task-requirements` injected by the user. Finish planning before editing
-  addons. Resolve routine ambiguity from the requirements, guidelines and source.
+- Before editing addons, confirm the task file covers the requested change. For
+  new or revised requirements, complete the user-injected `odoo-task-requirements`
+  skill first. Resolve routine decisions autonomously within the recorded scope.
 - Treat `~/src/odoo/odoo/` (20.0) as read-only. Its `skills/` take precedence over
-  installed copies in `~/.pi/agent/skills/`. Official guidelines take precedence over
-  examples.
-- Before an addon decision, read the applicable Odoo skills, matching
-  `odoo-guideline-examples` and actual definitions and usages across Community,
-  Enterprise and custom addons. Never implement from memory. Repeat the relevant
-  reads when scope changes or after compaction, starting from the task file.
+  installed copies in `~/.pi/agent/skills/`. Official guidelines outrank examples.
+- Before writing or reviewing addon code, read the applicable Odoo guideline
+  sections and matching `odoo-guideline-examples`. Verify APIs in the checkout.
+- Before extending or changing existing behavior, inspect its definition, overrides
+  and consumers across available Community, Enterprise and custom addons.
+- After compaction or a scope change, reopen the task file and the guidelines,
+  examples and source relevant to the next decision.
 - Use `~/src/odoo/.venv/bin/python` and `~/src/odoo/config/odoo.conf`. Install packages
   with `uv pip install --python ~/src/odoo/.venv/bin/python`. Keep logs in `~/src/odoo/log/`.
 - **Protect `pouet`, the deployment database. Never test on it, overwrite it, drop it,
