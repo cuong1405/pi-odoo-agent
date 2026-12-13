@@ -5,14 +5,16 @@ completion. Spend time on source reading and verification; resolve routine ambig
 
 ## Never write Odoo code from memory
 
-**Read the official guidelines, our examples and the actual Odoo implementation before
-writing code. Familiarity with a construct never replaces those reads.** Apply this to new
-code, fixes, tests and review findings.
+**Ground implementation decisions in the official guidelines, our examples and the actual
+Odoo implementation.** Apply this to new code, fixes, tests and review findings. Let the
+verification tools handle mechanical rules. A passing check leaves design, business
+behavior, security and test quality for you to judge.
 
 Before analysing, writing or editing an addon file:
 
-1. Open the relevant skill's `SKILL.md` index, then the whole applicable guideline files
-   and matching `odoo-guideline-examples` files. Follow the skills for detailed coding rules.
+1. For decisions, open the relevant skill's `SKILL.md` index, the applicable guideline
+   sections and matching `odoo-guideline-examples`. Do not spend a separate read on
+   rules fully enforced by tools. Investigate ambiguous findings against the source.
 2. Search the target checkout with `git grep` and open definitions and real usages. Verify
    ORM signatures, arguments, return values, decorators and syntax. Before inheriting a
    method, field, model or view, inspect its definition, overrides, callers and dependencies
@@ -27,7 +29,7 @@ Official skills are in its `skills/` directory, with installed copies under
 `~/.pi/agent/skills/odoo-guideline-examples/`. Guidelines take precedence over examples;
 never copy snippets labelled **Violation**. Resolve relative links from their containing file.
 
-Repeat the relevant reads when entering a new area or investigating a failed check. After
+Repeat the relevant reads when entering a new area or diagnosing a failure that needs judgment. After
 compaction, reopen the requirements, applicable guidelines, examples and source, and resume
 from the gate's current state. A conversation summary does not replace the files.
 
@@ -46,6 +48,18 @@ from the gate's current state. A conversation summary does not replace the files
 | `odoo-review` | the review gate requests the final review |
 
 ## Task workflow
+
+Use the checkout's native commands and tools throughout planning, implementation, testing
+and review. Search `odoo_tools` for the operation and inspect applicable source or help.
+Before writing a script in `/tmp`, identify the remaining gap and use Odoo's own APIs
+and validators for as much of it as possible.
+
+Handle interactive scripts autonomously. Inspect each prompt, its defaults and side
+effects first. Choose each answer using the task requirements, relevant Odoo guidelines
+and implementation. Supply explicit flags or ordered stdin responses. Never ask the
+user to answer a script prompt or approve a choice. Never blindly accept every prompt,
+invent credentials or override protected resources. If a required value is unavailable,
+try another approach and record any concrete blocker.
 
 For Odoo implementation tasks, create or change requirements only when the current user
 prompt includes the injected `odoo-task-requirements` skill:
@@ -82,7 +96,9 @@ Always use this Python; install packages with
 - **`pouet` is the deployment database. Never overwrite, drop, reinstall, repurpose or run
   tests on it, including as a workaround for a blocker.**
 - Use `test_<module>` for development and QA, reusing one test database per task. Create it
-  with `-i <module> --without-demo` and drop it when finished (`dropdb <name>`).
+  with `-i <module> --without-demo`, populate representative business records and retain
+  it through review. Drop it when finished (`dropdb <name>`). The verification tool manages
+  its own disposable database for the fresh installation.
 
 ## Running Odoo
 
@@ -113,23 +129,24 @@ separate HTTP port.
 
 After each applicable change, run checks cheapest first. Fix failures before stacking changes.
 
-1. Compile changed Python: `~/src/odoo/.venv/bin/python -m py_compile <files>`.
-2. Lint: `~/src/odoo/.venv/bin/ruff check --config ~/src/odoo/odoo/ruff.toml <changed .py files>`.
-   Fix findings on lines you wrote; avoid reformatting untouched code.
-3. Verify `-i <module> --without-demo` on a new test database, then `-u <module>` on a populated
-   test database where the module is installed. Also verify demo data if the module ships it.
-4. Run the full module suite using
-   `-d test_<module> -u <module> --test-enable --test-tags '/<module>' --log-handler=:INFO`.
-   Iterate on failures with `'/<module>:TestFoo'` or `'/<module>:TestFoo.test_bar'`, then rerun
-   the whole module after the last code change.
-5. For UI requirements, follow `odoo-browser-tests`, including its separate browser run and
-   inspection of every screenshot. A passing browser test alone does not verify the UI.
+1. Call `odoo_verify` with the addon directory in `addon` for static checks. Fix new
+   findings and avoid reformatting untouched code.
+2. Iterate on failures with `'/<module>:TestFoo'` or `'/<module>:TestFoo.test_bar'`.
+   For full verification, pass the installed, populated `test_*` database in `database`.
+   The tool repeats static checks, verifies a fresh install without demo data, runs
+   registry lint and applicable asset and demo checks, then upgrades and runs the module
+   suite. Check that the business records still have the expected state.
+3. During the requested review, run full verification for each changed addon after the
+   final edits. Prior runs and handwritten results cannot satisfy this check.
+4. For UI requirements, follow `odoo-browser-tests` and pass `visual: true`. The tool runs
+   visual classes separately. Inspect every returned PNG with `describe_screenshot` and
+   judge it against the requirement. Backend work needs no new visual tests.
 
 Tags select `/module`, `:Class`, `:Class.method`, or exclude with `-tag`. `/test_file.py` and
 bare `post_install` do not match. Tests require an installed module; check with
 `psql -d <db> -c "SELECT state FROM ir_module_module WHERE name='<module>'"`.
 
-Read only the fresh log for the exact selection just run and check the process exit code:
+The runner checks fresh logs and process exit codes. For manual diagnostic runs:
 
 - `grep odoo.tests.result <log>` must return exactly one result line:
   `0 failed, 0 error(s) of N tests`, with **N > 0**. Ignore `odoo.tests.stats`.

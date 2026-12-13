@@ -11,6 +11,7 @@ Odoo's own setup).
 | `extensions/describe-screenshot.ts` | `~/.pi/agent/extensions/` |
 | `extensions/odoo-tools.ts` | `~/.pi/agent/extensions/` |
 | `extensions/require-review-gate.ts` | `~/.pi/agent/extensions/` |
+| `extensions/odoo_tools/` | `~/.pi/agent/extensions/odoo_tools/` |
 | `extensions/auto-recover.ts` | `~/.pi/agent/extensions/` |
 | `skills/odoo-task-requirements/` | `~/.pi/agent/skills/` |
 | `skills/odoo-browser-tests/` | `~/.pi/agent/skills/` |
@@ -18,8 +19,10 @@ Odoo's own setup).
 
 ```bash
 cp AGENTS.md ~/src/odoo/AGENTS.md
-cp extensions/*.ts ~/.pi/agent/extensions/      # then restart pi
+cp extensions/*.ts ~/.pi/agent/extensions/
+cp -r extensions/odoo_tools ~/.pi/agent/extensions/
 cp -r skills/odoo-task-requirements skills/odoo-browser-tests skills/odoo-guideline-examples ~/.pi/agent/skills/
+bash tools/setup_odoo_checks.sh                 # outside Pi, then restart Pi
 ```
 
 Copy, don't symlink: the sandbox only mounts `~/.pi` and `~/src/odoo`, so a symlink into this
@@ -37,6 +40,9 @@ first model request in the Odoo workspace or a task started by the injected skil
 It adds one short system prompt section covering tool selection across the task.
 The inventory stays out of session messages. Later calls reuse it until Git HEAD
 changes. Use `refresh: true` for local changes to tracked files.
+Pi chooses interactive answers from the requirements, guidelines and source.
+It supplies flags or stdin itself. Discovery grants no permission to change
+protected databases or run unrelated administrative scripts.
 
 Odoo's `help` command discovers registered commands, including addon commands.
 The extension combines that list with Git's tracked files, script entry points,
@@ -55,6 +61,46 @@ Search by path, name or command by default. `source` searches file contents.
 `script` identifies likely Python entry points. `python` includes every tracked
 `.py` file so helper modules remain searchable. Counts overlap. Results use
 `limit` and `offset`, with 15 entries by default and at most 50 per page.
+
+## Automated verification
+
+The review gate registers `odoo_verify`. Copy its Python helpers alongside the
+extension. Run the setup script with Git, npm, uv and the workspace virtualenv
+available. It runs the checkout's web installer in a separate Git directory,
+answers its Enterprise prompt with `n`, and installs the Pylint and docstring
+dependencies there. The checks use that installation for all custom addons.
+The reference checkout, its Git hooks and the addon repositories stay unchanged.
+Rerun setup after web tooling changes. The default location is
+`~/src/odoo/.pi-odoo-checks/current`. Set `ODOO_CHECK_TOOLS` to override the parent
+directory for both setup and Pi. Older build directories stay available for rollback.
+
+| Tool arguments | Checks |
+|---|---|
+| `{"addon":"custom/loan"}` | Python compilation, changed-line Ruff, Odoo Pylint plugins, scoped native lint including test imports, XML and JS syntax, Odoo ESLint and formatting |
+| Add `"database":"test_loan"` | Fresh install with registry lint, applicable view, asset, demo and translation checks, then upgrade and full addon suite on the installed task database |
+| Add `"visual":true` | Require a visual class and PNGs. Existing `Test...Visual` classes always run separately. |
+
+The paths above are relative to Pi's working directory. Use an absolute path if
+needed. The tool accepts an optional HTTP `port`. It drops only the random scratch
+database it creates. Keep the task database populated until the review completes.
+The checker verifies installation and test execution. Choosing meaningful records,
+assertions and visual expectations requires judgment.
+
+Native lint cases are discovered with Odoo's test loader. Package checks apply
+to the target addon, file checks to changed files and registry checks to the fresh
+installation and its dependencies. The runner avoids repository-wide scans,
+upstream license defaults, external website tests and linter self-tests. Hoot
+test files trigger a separate browser selection with actual assertion counts.
+Each suite needs one fresh successful result with a positive count. The review
+gate accepts only successful runs after its request with matching task file
+contents and successful inspection calls for each screenshot. An unfinished
+review requires new verification after reload. No extra evidence fields are needed.
+
+Run the native checker integration tests after setup without a database.
+
+```bash
+PYTHONPATH="$HOME/src/odoo/odoo:$PWD/extensions/odoo_tools" ~/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
+```
 
 ## Task review
 

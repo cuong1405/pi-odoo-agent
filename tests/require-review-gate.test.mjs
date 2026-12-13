@@ -10,7 +10,10 @@ import test from "node:test";
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
 const example = JSON.parse(readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.example.json"), "utf8"));
-const source = stripTypeScriptTypes(readFileSync(path.join(project, "extensions/require-review-gate.ts"), "utf8"));
+const extensionUrl = new URL("../extensions/require-review-gate.ts", import.meta.url);
+const source = stripTypeScriptTypes(readFileSync(extensionUrl, "utf8"))
+    .replace('import { Type } from "typebox";', 'const Type = new Proxy({}, {get: () => () => ({})});')
+    .replaceAll("import.meta.url", JSON.stringify(extensionUrl.href));
 const guideline = "odoo-guidelines/guidelines/orm.md";
 const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
@@ -63,6 +66,8 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
     }
     const handlers = new Map();
     const pi = {
+        registerTool: tool => { h.verify = params => tool.execute("check", params, undefined, undefined, ctx); },
+        exec: (...args) => h.exec(...args),
         on: (name, handler) => handlers.set(name, handler),
         appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data: structuredClone(data) }),
         sendMessage: message => h.messages.push(message),
@@ -359,5 +364,79 @@ test("provider errors and aborts do not trigger review continuation", async t =>
     await h.finish("error");
     await h.finish("aborted");
     assert.equal(h.messages.length, before, "The gate must leave provider-error recovery and user aborts to their own lifecycle");
+    assert.notEqual(h.state().status, "complete");
+});
+
+async function addonFixture(t) {
+    const h = await harness(t);
+    await h.read(guideline);
+    await h.write(path.join(h.repo, "__manifest__.py"), "{}\n");
+    h.commit = () => {
+        execFileSync("git", ["-C", h.repo, "add", "."]);
+        execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "[IMP] repo: verify loan"]);
+    };
+    h.commit();
+    await h.saveReview({ ...h.review(), reviewedFiles: ["__manifest__.py", "models/loan.py"] });
+    h.params = { addon: h.repo, database: "test_repo" };
+    h.report = { module: "repo", checks: ["passed"], commands: ["odoo-bin -u repo"], screenshots: [] };
+    h.exec = (cmd, args) => {
+        assert.equal(cmd, "env");
+        assert.ok(args.includes(h.task.base.commit));
+        assert.ok(args.some(arg => arg.endsWith("/odoo_tools/check_addon.py")));
+        return { code: 0, stdout: JSON.stringify(h.report) };
+    };
+    return h;
+}
+
+test("a green JSON review and static checks cannot substitute for the final suite", async t => {
+    const h = await addonFixture(t);
+    await h.verify({ addon: h.repo });
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    await h.verify(h.params);
+    await h.write(path.join(h.repo, "models/loan.py"), "# Another edit\n");
+    h.commit();
+    await h.finish();
+    assert.notEqual(h.state().status, "complete");
+    await h.verify(h.params);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("failed rerun revokes earlier success and invalid databases never launch", async t => {
+    const h = await addonFixture(t);
+    await h.verify(h.params);
+    let calls = 0;
+    h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
+    for (const database of ["pouet", "test_a,pouet", "test_a --dev=all", ""]) {
+        await assert.rejects(h.verify({ addon: h.repo, database }), /test_\*/);
+    }
+    assert.equal(calls, 0);
+    await assert.rejects(h.verify(h.params), /never imported/);
+    await h.finish();
+    assert.notEqual(h.state().status, "complete");
+});
+
+test("inspection is required only for actual screenshots from a verified run", async t => {
+    const h = await addonFixture(t);
+    h.report.screenshots = ["/tmp/first.png", "/tmp/second.png"];
+    await h.verify(h.params);
+    const inspect = (file, isError) => h.emit("tool_result", { toolName: "describe_screenshot", input: { path: file }, isError });
+    await inspect("/tmp/first.png", false);
+    await inspect("/tmp/second.png", true);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /second\.png/);
+    await inspect("/tmp/second.png", false);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("review cannot replace a requirement's check", async t => {
+    const h = await harness(t);
+    await h.read(guideline);
+    h.task.requirements[0].checks = ["Look at the source"];
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Restore the original contract/);
     assert.notEqual(h.state().status, "complete");
 });
