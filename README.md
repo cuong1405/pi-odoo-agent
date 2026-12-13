@@ -9,6 +9,7 @@ Odoo's own setup).
 | `AGENTS.md` | `~/src/odoo/AGENTS.md` |
 | `extensions/no-shell-file-edits.ts` | `~/.pi/agent/extensions/` |
 | `extensions/describe-screenshot.ts` | `~/.pi/agent/extensions/` |
+| `extensions/odoo-tools.ts` | `~/.pi/agent/extensions/` |
 | `extensions/require-review-gate.ts` | `~/.pi/agent/extensions/` |
 | `extensions/auto-recover.ts` | `~/.pi/agent/extensions/` |
 | `skills/odoo-task-requirements/` | `~/.pi/agent/skills/` |
@@ -27,6 +28,35 @@ session run `diff -r extensions ~/.pi/agent/extensions` and `diff AGENTS.md ~/sr
 
 `describe_screenshot` models can be overridden with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
+
+## Finding Odoo tools
+
+The standalone TypeScript extension `odoo-tools.ts` works without the review gate.
+It uses Pi's `before_agent_start` hook to index the reference checkout before the
+first model request in the Odoo workspace or a task started by the injected skill.
+It adds one short system prompt section covering tool selection across the task.
+The inventory stays out of session messages. Later calls reuse it until Git HEAD
+changes. Use `refresh: true` for local changes to tracked files.
+
+Odoo's `help` command discovers registered commands, including addon commands.
+The extension combines that list with Git's tracked files, script entry points,
+the web package scripts and the lint methods declared in imported test files.
+Discovery never invokes the scripts it finds. Use a trusted checkout because
+Odoo imports CLI modules to generate help.
+
+| Call to `odoo_tools` | Result |
+|---|---|
+| `{}` | Checkout revision and counts by kind |
+| `{"kind":"shell","query":"web/tooling"}` | All matching scripts and hooks |
+| `{"kind":"cli","query":"module"}` | Matching commands with help text and paths |
+| `{"kind":"python","query":"def convert_xml_import","source":true}` | Python files containing both literal terms |
+
+Search by path, name or command by default. `source` searches file contents.
+`script` identifies likely Python entry points. `python` includes every tracked
+`.py` file so helper modules remain searchable. Counts overlap. Results use
+`limit` and `offset`, with 15 entries by default and at most 50 per page.
+
+## Task review
 
 For each task, `odoo-task-requirements` records acceptance checks and applicable
 guidelines in `~/src/odoo/log/<task>_requirements.json`. When Pi tries to finish,
