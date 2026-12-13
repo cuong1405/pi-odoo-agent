@@ -1,5 +1,7 @@
 # Odoo 20.0 workspace rules
 
+- **Never base any decision on memory.** Before deciding, read the task requirements,
+  relevant Odoo guidelines, matching examples and actual source code.
 - Before editing addons, confirm the task file covers the requested change. For
   new or revised requirements, complete the user-injected `odoo-task-requirements`
   skill first. Resolve routine decisions autonomously within the recorded scope.
