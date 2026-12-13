@@ -5,8 +5,8 @@
 - Before editing addons, confirm the task file covers the requested change. For
   new or revised requirements, complete the user-injected `odoo-task-requirements`
   skill first. Resolve routine decisions autonomously within the recorded scope.
-- Treat `~/src/odoo/odoo/` (20.0) as read-only. Its `skills/` take precedence over
-  installed copies in `~/.pi/agent/skills/`. Official guidelines outrank examples.
+- Treat `~/src/odoo/odoo/` (20.0) as read-only.
+- Find and read applicable official and custom skills in `~/.pi/agent/skills/`.
 - Before writing or reviewing addon code, read the applicable Odoo guideline
   sections and matching `odoo-guideline-examples`. Verify APIs in the checkout.
 - Before extending or changing existing behavior, inspect its definition, overrides
