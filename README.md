@@ -14,6 +14,7 @@ Odoo's own setup).
 | `extensions/odoo_tools/` | `~/.pi/agent/extensions/odoo_tools/` |
 | `extensions/auto-recover.ts` | `~/.pi/agent/extensions/` |
 | `skills/odoo-task-requirements/` | `~/.pi/agent/skills/` |
+| `skills/odoo-verification/` | `~/.pi/agent/skills/` |
 | `skills/odoo-browser-tests/` | `~/.pi/agent/skills/` |
 | `skills/odoo-guideline-examples/` | `~/.pi/agent/skills/` |
 
@@ -21,7 +22,7 @@ Odoo's own setup).
 cp AGENTS.md ~/src/odoo/AGENTS.md
 cp extensions/*.ts ~/.pi/agent/extensions/
 cp -r extensions/odoo_tools ~/.pi/agent/extensions/
-cp -r skills/odoo-task-requirements skills/odoo-browser-tests skills/odoo-guideline-examples ~/.pi/agent/skills/
+cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests skills/odoo-guideline-examples ~/.pi/agent/skills/
 bash tools/setup_odoo_checks.sh                 # outside Pi, then restart Pi
 ```
 
@@ -83,8 +84,9 @@ directory for both setup and Pi. Older build directories stay available for roll
 The paths above are relative to Pi's working directory. Use an absolute path if
 needed. The tool accepts an optional HTTP `port`. It drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
-The checker verifies installation and test execution. Choosing meaningful records,
-assertions and visual expectations requires judgment.
+The checker verifies installation and test execution. The `odoo-verification`
+skill covers business scenarios, populated upgrades and failure diagnosis.
+The `odoo-browser-tests` skill covers visual expectations for UI requirements.
 
 Native lint cases are discovered with Odoo's test loader. Package checks apply
 to the target addon, file checks to changed files and registry checks to the fresh
@@ -108,6 +110,13 @@ For each task, `odoo-task-requirements` records acceptance checks and applicable
 guidelines in `~/src/odoo/log/<task>_requirements.json`. When Pi tries to finish,
 `require-review-gate` requests a fresh `odoo-review` and checks the results in the
 same file. The extension uses the JSON schema shipped with the skill.
+
+Pi saves the file path and a digest of the planning fields in the session. It
+previews requirements edits in memory. To revise a contract, inject the skill
+again and save the complete revision with `review` set to `null`. The gate
+accepts only review edits during review. Submit the review after the last full
+verification and required screenshot inspections. Code fixes need fresh checks
+and a new submission, with no extra JSON fields.
 
 Install the extension, the full requirements skill directory, and `AGENTS.md`
 together. For an in-progress Markdown task, copy the contract into the JSON
@@ -164,7 +173,7 @@ Kilo provider registered. Use
 `PI_AUTO_RECOVER=0` to disable recovery, or `PI_AUTO_RECOVER_MAX` and
 `PI_AUTO_RECOVER_COOLDOWN_S` to adjust the shorter waits.
 
-Browser: `AGENTS.md` hard-codes the Ubuntu snap path (`/snap/chromium/current/...`), so it is
+The browser skill uses the Ubuntu snap path (`/snap/chromium/current/...`), so it is
 meant for the Ubuntu VPS. Your sandbox script must expose that path (bind `/snap`). Smoke test
 after install: one unit-test run with N > 0, one browser test, one `describe_screenshot` call.
 

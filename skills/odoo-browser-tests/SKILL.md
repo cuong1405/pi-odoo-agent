@@ -20,18 +20,9 @@ and `ODOO_BROWSER_BIN=/snap/chromium/current/usr/lib/chromium-browser/chrome` (t
 `current` symlink, never a numbered revision path). If the binary is missing (`ls` fails),
 report a blocker; do not guess another path.
 
-Run browser tests as their **own command with a hard class selection**, separate from the
-unit-test run, on a test DB (never `pouet`):
-
-```bash
-ODOO_BROWSER_BIN=/snap/chromium/current/usr/lib/chromium-browser/chrome ~/src/odoo/.venv/bin/python ~/src/odoo/odoo/odoo-bin \
-  --config=~/src/odoo/config/odoo.conf -d test_<module> -u <module> --test-enable \
-  --test-tags ':Test<Module>Visual' --stop-after-init \
-  --logfile=~/src/odoo/log/test_visual_<module>.log
-```
-
-Exclude the visual class from the normal run (`--test-tags '/<module>,-:Test<Module>Visual'`)
-so the two never mix. Keep the class `post_install`; an `HttpCase` must not be `at_install`.
+For a UI requirement pass `visual: true` to `odoo_verify` with the addon and its
+populated task database. Name the class `Test<Module>Visual` so the runner selects
+it separately from the normal suite. Keep the `HttpCase` class `post_install`.
 
 ## Capture
 
@@ -96,7 +87,7 @@ Inspect **every** generated PNG with the `describe_screenshot` tool, one call pe
 - Confirm the expected view rendered: not blank, not a "Bad Request" or error page, correct
   view and data. A file existing proves nothing.
 - The tool saves each report as `<png>.vision.md` next to the image. Put that path and the
-  one-sentence Answer in the requirement's Evidence cell. If the tool fails for every model it
+  one-sentence Answer in the matching `review.results` entry's `evidence`. If the tool fails for every model it
   says so: report a blocker, and do not describe a screenshot from imagination or from the
   test output.
 - If the image contradicts the requirement, fix the code and re-capture.
