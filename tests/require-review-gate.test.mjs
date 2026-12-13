@@ -441,6 +441,25 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     assert.notEqual(h.state().status, "complete");
 });
 
+test("a failed verification retains its blocker across compaction and fresh log names", async t => {
+    const h = await addonFixture(t);
+    for (let attempt = 1; attempt <= 4; attempt++) {
+        h.exec = () => ({ code: 1, stderr: "install_lint failed (/tmp/check-" + attempt + ".log)\nFAIL: TestIndex" });
+        await assert.rejects(h.verify(h.params), /install_lint failed/);
+        await h.saveReview(h.task.review);
+        if (attempt === 1) {
+            await h.emit("session_compact");
+            assert.match(h.messages.at(-1).content, /install_lint failed.*check-1\.log/);
+        }
+        await h.finish();
+        const content = h.messages.at(-1).content;
+        assert.match(content, /install_lint failed/);
+        assert.doesNotMatch(content, /save review\.results/);
+        assert.notEqual(h.state().status, "complete");
+    }
+    assert.match(h.messages.at(-1).content, /Review gate stalled/);
+});
+
 test("inspection is required only for actual screenshots from a verified run", async t => {
     const h = await addonFixture(t);
     h.report.screenshots = ["/tmp/first.png", "/tmp/second.png"];

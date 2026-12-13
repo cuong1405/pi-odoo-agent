@@ -111,10 +111,13 @@ skill covers business scenarios, populated upgrades and failure diagnosis.
 The `odoo-browser-tests` skill covers visual expectations for UI requirements.
 
 Native lint cases are discovered with Odoo's test loader. Package checks apply
-to the target addon, file checks to changed files and registry checks to the fresh
-installation and its dependencies. The runner avoids repository-wide scans,
-upstream license defaults, external website tests and linter self-tests. Hoot
-test files trigger a separate browser selection with actual assertion counts.
+to the target addon and file checks to changed files. For installation checks,
+`scoped_lint.py` selects the addon's declarations, including extensions of
+existing models. Odoo loads dependencies to resolve inherited methods, relations,
+views and bundles. Only the target's demo data is checked. The runner avoids
+repository-wide scans, upstream license defaults, external website tests and
+linter self-tests. Hoot test files trigger a separate browser selection with
+actual assertion counts.
 Each suite needs one fresh successful result with a positive count. The review
 gate accepts only successful runs after its request with matching task file
 contents and successful inspection calls for each screenshot. An unfinished

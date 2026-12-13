@@ -17,8 +17,11 @@ from odoo.modules import db
 def check_log(text, database, module, *, tests=True):
     lines = text.splitlines()
     for i, line in enumerate(lines):
+        source = re.search(r' (?:WARNING|ERROR) \S+ odoo\.addons\.(\w+)[.:]', line)
+        if source and source[1] not in {module, 'test_lint'} and not re.search(r': (?:FAIL|ERROR): |\b' + re.escape(module) + r'\b', line):
+            continue
         if re.search(r' (ERROR|CRITICAL) |^Traceback \(most recent call last\)', line):
-            raise ValueError('\n'.join(lines[i:i + 12])[:1800])
+            raise ValueError('\n'.join(lines[i:i + 24])[:1800])
         if ' WARNING ' in line and re.search(rf'\b{re.escape(module)}\b', line) and not any(
             noise in line for noise in ('collation version mismatch', 'markdown2 is not installed')
         ):
@@ -59,7 +62,10 @@ def verify(args, manifest, registry, changes, report, build):
 
     def run(stage, database, *options, tags=None, command=(), script=None):
         log = args.logs / f'{module}_{stage}_{uuid.uuid4().hex}.log'
-        argv = [sys.executable, '-B', str(checkout / 'odoo-bin'), *command, '-c', str(args.config), '-d', database, *options]
+        entry = [str(checkout / 'odoo-bin')]
+        if stage == 'install_lint':
+            entry = [str(Path(__file__).with_name('scoped_lint.py')), module]
+        argv = [sys.executable, '-B', *entry, *command, '-c', str(args.config), '-d', database, *options]
         if not command or command == ('shell',):
             argv += ['--log-handler=:INFO', f'--logfile={log}']
             if args.port:
@@ -86,7 +92,7 @@ def verify(args, manifest, registry, changes, report, build):
         report.setdefault('commands', []).append(shlex.join(argv))
         return text
 
-    # The disposable registry contains only the installation and its dependency graph.
+    # The install process scopes native checks to declarations from this addon.
     # Test the real task database separately, so lint counts can never satisfy the suite.
     scratch = 'test_pi_' + uuid.uuid4().hex
     db._create_empty_database(scratch)
@@ -110,9 +116,8 @@ def verify(args, manifest, registry, changes, report, build):
             script = Path(__file__).with_name('check_bundles.py').read_text()
             run('assets', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
         if manifest.get('demo'):
-            text = run('demo', scratch, command=('module', 'force-demo'))
-            if 'demo data failed to install' in text:
-                raise ValueError(f'Demo data failed to load for {module}: {report["checks"][-1]}')
+            script = Path(__file__).with_name('check_demo.py').read_text()
+            run('demo', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
         if any(p.suffix in ('.po', '.pot') for p in changes):
             with tempfile.TemporaryDirectory() as directory:
                 pot = Path(directory) / f'{module}.pot'

@@ -436,6 +436,7 @@ interface ReviewContext {
 interface Problem {
   priority: number; // lower is more urgent
   text: string;
+  retryKey?: string; // Fresh log paths must not reset the stall counter.
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);
@@ -672,6 +673,7 @@ export default function (pi: ExtensionAPI) {
   let plan: GateState["plan"];
   let submittedReview: string | undefined;
   const verified = new Map<string, { digest: string; screenshots: string[] }>();
+  const failedChecks = new Map<string, { digest: string; reason: string }>();
   const inspected = new Set<string>();
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
@@ -695,6 +697,7 @@ export default function (pi: ExtensionAPI) {
     reviewAtRequest = undefined;
     submittedReview = undefined;
     verified.clear();
+    failedChecks.clear();
     inspected.clear();
     missingReported = false;
     editSnapshot = -1;
@@ -907,6 +910,7 @@ export default function (pi: ExtensionAPI) {
       if (params.database !== undefined) {
         if (!/^test_[a-zA-Z0-9_]{1,58}$/.test(params.database)) throw new Error("Expected a test_* database.");
         verified.delete(addon);
+        failedChecks.delete(addon);
         argv.push("--database", params.database, "--config", path.join(workspace, "config/odoo.conf"), "--logs", LOG_DIR);
         if (params.port) argv.push("--port", String(params.port));
         if (params.visual) argv.push("--visual");
@@ -915,8 +919,14 @@ export default function (pi: ExtensionAPI) {
       onUpdate?.({ content: [{ type: "text", text: "Checking " + addon }], details: {} });
       const result = await pi.exec("env", argv, { cwd: checkout, signal, maxBuffer: 1024 * 1024 });
       signal?.throwIfAborted();
+      const fail = (detail: string): never => {
+        if (params.database && since && since === requestSeq) {
+          failedChecks.set(addon, { digest: before.digest, reason: clip(detail.split("\n")[0], 500) });
+        }
+        throw new Error("Verification failed for " + addon + "\n" + detail);
+      };
       if (result.code || result.killed || result.truncated) {
-        throw new Error("Verification failed for " + addon + "\n" + (result.stderr || result.stdout).slice(-3000));
+        fail((result.stderr || result.stdout || "Verifier exited without output").trim().slice(-3000));
       }
       const report = JSON.parse(result.stdout) as { module: string; checks: string[]; commands?: string[]; screenshots: string[] };
       if (report.module !== path.basename(addon) || !report.checks.length || (params.database && !report.commands?.length)) {
@@ -949,13 +959,22 @@ export default function (pi: ExtensionAPI) {
       for (const addon of addons.keys()) {
         const pass = verified.get(addon);
         if (pass?.digest !== digest) {
-          problems.push({ priority: 1, text: "Run odoo_verify with addon " + addon + " and the installed test_* database on the final changes." });
+          const failure = failedChecks.get(addon);
+          if (failure?.digest === digest) {
+            problems.push({
+              priority: 1, retryKey: addon + ":" + failure.reason.split(" (")[0],
+              text: `odoo_verify failed for ${addon}: ${failure.reason}. Diagnose the failure before retrying. ` +
+                "Standalone checks cannot complete verification.",
+            });
+          } else {
+            problems.push({ priority: 1, text: "Run odoo_verify with addon " + addon + " and the installed test_* database on the final changes." });
+          }
           continue;
         }
         const missing = pass.screenshots.filter(image => !inspected.has(image));
         if (missing.length) problems.push({ priority: 1, text: "Inspect with describe_screenshot: " + list(missing) });
       }
-      if (addons.size && current.review && submittedReview !== jsonDigest(current.review)) {
+      if (!problems.length && addons.size && current.review && submittedReview !== jsonDigest(current.review)) {
         problems.push({ priority: 1, text: "Recheck affected business outcomes and save review.results after final verification and any required image inspections." });
       }
       for (const root of new Set(addons.values())) {
@@ -1022,7 +1041,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
 
-    const problemKey = JSON.stringify(problems);
+    const problemKey = JSON.stringify(problems.map(p => p.retryKey ?? p.text));
     if (editSnapshot === lastEdit && problemSnapshot === problemKey) idleRuns++;
     else idleRuns = 0;
     editSnapshot = lastEdit;
