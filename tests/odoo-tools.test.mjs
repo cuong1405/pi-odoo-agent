@@ -7,7 +7,10 @@ import test from "node:test";
 
 const source = stripTypeScriptTypes(readFileSync(new URL("../extensions/odoo-tools.ts", import.meta.url), "utf8"))
     .replace(/^import .* from "@earendil-works\/pi-ai";/m, "const StringEnum = v => v;")
-    .replace(/^import .* from "@earendil-works\/pi-coding-agent";/m, "const truncateHead = content => ({content});")
+    .replace(/^import .* from "@earendil-works\/pi-coding-agent";/m, `
+        const truncateHead = content => ({content});
+        const isToolCallEventType = (name, event) => event.toolName === name;
+    `)
     .replace('import { Type } from "typebox";', 'const Type = new Proxy({}, {get: () => () => ({})});');
 
 async function fixture(t) {
@@ -64,17 +67,26 @@ async function fixture(t) {
         assert.equal(sections.other, "preserve");
         return sections.odoo_tools;
     };
-    h.search = async params => (await h.tool.execute("id", params)).structuredContent;
-    await handlers.session_start();
+    h.emit = (name, event = {}, branch = []) => handlers[name](event, {
+        cwd: "/home/ubuntu/src/odoo", sessionManager: { getBranch: () => branch },
+    });
+    h.call = (toolName, input) => h.emit("tool_call", { toolName, input });
+    h.bash = command => h.call("bash", { command });
+    h.search = async params => {
+        const result = await h.tool.execute("id", params);
+        await h.emit("tool_result", { ...result, toolName: h.tool.name, input: params, isError: false });
+        return result.structuredContent;
+    };
+    await h.emit("session_start");
     return h;
 }
 
 test("planning gets the catalog before any tool call, then continuations reuse it", async t => {
     const h = await fixture(t);
     const first = await h.start();
-    assert.match(first, /prefer Odoo's own commands and tools/);
+    assert.ok(h.tool.promptGuidelines.every(rule => rule.includes("odoo_tools")));
+    assert.match(h.tool.promptGuidelines.join(" "), /native commands.*custom scripting.*Odoo APIs/);
     assert.match(first, /interactive tools.*Odoo guidelines.*flags or stdin.*Never ask the user/);
-    assert.match(first, /\/tmp script.*framework APIs/);
     assert.match(first, /cli, shell, script, lint/);
     assert.doesNotMatch(first, /hello|odoo_verify|ruff\.toml|enable\.sh|eslint/i);
     assert.equal(await h.start("custom"), first);
@@ -86,6 +98,94 @@ test("planning gets the catalog before any tool call, then continuations reuse i
     assert.equal(scans(), 2);
     await h.search({ refresh: true });
     assert.equal(scans(), 3);
+});
+
+test("custom scripting requires a completed query, including when no native tool matches", async t => {
+    const h = await fixture(t);
+    await h.start();
+    const script = () => h.call("write", { path: "/tmp/check.py", content: "print(1)" });
+    assert.match(script().reason, /odoo_tools.*query/);
+    await h.search({});
+    await h.search({ kind: "cli", query: "  " });
+    await h.emit("tool_result", {
+        toolName: "odoo_tools", input: { query: "check" }, isError: true, structuredContent: { revision: h.revision },
+    });
+    await h.call("odoo_tools", { query: "check" });
+    assert.equal(script().block, true, "a parallel tool call must wait for the result");
+    assert.equal((await h.search({ query: "unavailable-operation" })).total, 0);
+    assert.equal(script(), undefined);
+    assert.equal(h.bash("python3 /tmp/check.py"), undefined);
+    await h.start("custom");
+    assert.equal(script(), undefined, "autonomous review should reuse discovery");
+    h.revision = "c".repeat(40);
+    await h.start("custom");
+    await h.emit("tool_result", {
+        toolName: "odoo_tools", input: { query: "check" }, isError: false, structuredContent: { revision: "a".repeat(40) },
+    });
+    assert.equal(script().block, true);
+    await h.search({ query: "convert_xml_import", source: true });
+    assert.equal(script(), undefined);
+    await h.start("user");
+    assert.equal(script().block, true);
+});
+
+test("temporary scripts and inline interpreters require discovery, native workflows stay available", async t => {
+    const h = await fixture(t);
+    await h.start();
+    for (const command of [
+        "python3 -c 'print(1)'",
+        "cd /tmp && ~/src/odoo/.venv/bin/python -B - <<'PY'\nprint(1)\nPY",
+        "env DEBUG=1 python3 <<'PY'\nprint(1)\nPY",
+        "printf 'print(1)' | python3 -B",
+        "python3 < /tmp/check.py",
+        "node -e 'console.log(1)'",
+        "node -p 'process.cwd()'",
+        "git grep -q sample || python3 -c 'print(1)'",
+        "cat > /tmp/repro.py <<'PY'\nprint(1)\nPY",
+        "printf 'echo 1' | tee /tmp/repro.sh",
+        "bash \"/tmp/test script.sh\"",
+        "python3 $TMPDIR/test.py",
+        "/tmp/test.sh",
+    ]) assert.equal(h.bash(command)?.block, true, command);
+    assert.equal(h.call("edit", { path: "@/tmp/repro.py", edits: [] }).block, true);
+    assert.equal(h.call("write", { path: "/var/tmp/tool", content: "#!/bin/sh\necho ok" }).block, true);
+    for (const command of [
+        "git grep 'python3 -c' -- addons",
+        "git grep -q sample || git status --short",
+        "rg 'test_.*' ~/src/odoo/log/suite.log",
+        "sed -n '1,5p' /tmp/repro.py",
+        "python3 -B ~/src/odoo/odoo/odoo-bin shell -c config/odoo.conf -d test_demo",
+        "printf 'print(env.user)' | python3 -B odoo/odoo-bin shell -d test_demo",
+        "python3 -B odoo/odoo-bin -c config/odoo.conf -d test_demo -u demo --test-tags /demo",
+        "bash addons/web/tooling/refresh.sh",
+        `bash ${h.root}/odoo/addons/web/tooling/enable.sh`,
+        "git status && git diff -- addons/demo/models/demo.py",
+    ]) assert.equal(h.bash(command), undefined, command);
+    assert.equal(h.call("read", { path: "/tmp/repro.py" }), undefined);
+    assert.equal(h.call("write", { path: "/tmp/data.json", content: "{}" }), undefined);
+    assert.equal(h.call("write", { path: "addons/demo/tests/test_send.py", content: "" }), undefined);
+    assert.equal(h.call("odoo_verify", { addon: "addons/demo" }), undefined);
+});
+
+test("steered tasks, reload and tree changes respect the Odoo session boundary", async t => {
+    const h = await fixture(t);
+    const script = () => h.bash("python3 -c 'print(1)'");
+    const message = { role: "user", content: [{ type: "text", text: '<skill name="odoo-task-requirements" location="x">' }] };
+    await h.start("user", "/elsewhere");
+    assert.equal(script(), undefined);
+    await h.emit("message_start", { message });
+    assert.equal(script().block, true);
+    await h.search({ query: "hello" });
+    assert.equal(script(), undefined);
+    await h.emit("session_start", {}, [{ type: "message", message }]);
+    await h.start("custom", "/elsewhere");
+    assert.equal(script().block, true);
+    await h.emit("session_tree");
+    await h.start("user", "/elsewhere");
+    assert.equal(script(), undefined);
+    await h.start();
+    await h.start("user", h.root, "", []);
+    assert.equal(script(), undefined);
 });
 
 test("script discovery includes hooks, non-executables, registered addon commands and pagination", async t => {

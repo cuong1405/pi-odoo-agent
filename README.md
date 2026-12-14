@@ -60,9 +60,24 @@ session run `diff -r extensions ~/.pi/agent/extensions` and `diff AGENTS.md ~/sr
 The standalone TypeScript extension `odoo-tools.ts` works without the review gate.
 It uses Pi's `before_agent_start` hook to index the reference checkout before the
 first model request in the Odoo workspace or a task started by the injected skill.
-It adds one short system prompt section covering tool selection across the task.
+Pi lists the Odoo tools alongside its built-ins and includes their usage rules
+in the system prompt. Use `odoo_tools` to find Odoo commands and framework APIs,
+`read` to inspect files and `git grep` to trace callers across addon repositories.
 The inventory stays out of session messages. Later calls reuse it until Git HEAD
 changes. Use `refresh: true` for local changes to tracked files.
+
+Before custom scripting, search `odoo_tools` with a nonempty `query` for the
+operation. A completed search with zero matches counts. Startup indexing,
+category listings and failed searches do not. Use an applicable native tool
+when available and reuse Odoo APIs for work that still needs a script.
+
+In an Odoo task, the extension checks temporary script writes, edits and common
+shell invocations, including inline Python and heredocs. One search covers the
+current user request and its automatic review retries. A new user request,
+session reload, tree switch or newly indexed checkout revision requires a fresh
+search. Native Odoo commands, addon edits and ordinary file reads stay available.
+The hook checks that a search ran. Pi judges which results fit the task.
+
 Pi chooses interactive answers from the requirements, guidelines and source.
 It supplies flags or stdin itself. Discovery grants no permission to change
 protected databases or run unrelated administrative scripts.

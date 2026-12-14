@@ -880,6 +880,9 @@ export default function (pi: ExtensionAPI) {
     name: "odoo_verify",
     label: "Verify Odoo addon",
     promptSnippet: "Run static checks or verify a changed addon on an installed test database",
+    promptGuidelines: [
+      "Use odoo_verify after each applicable addon change. For final verification, run odoo_verify on each changed addon with its populated test_* database. Use visual=true for UI requirements.",
+    ],
     description: "Omit database for static checks. With an installed test_* database, also check fresh installation, native registry lint, upgrade, full suite and applicable web checks.",
     executionMode: "sequential",
     parameters: Type.Object({
