@@ -159,10 +159,19 @@ guidelines in `~/src/odoo/log/<task>_requirements.json`. When Pi tries to finish
 `require-review-gate` requests a fresh `odoo-review` and checks the results in the
 same file. The extension uses the JSON schema shipped with the skill.
 
-Pi saves the file path and a digest of the planning fields in the session. It
-previews requirements edits in memory. To revise a contract, inject the skill
-again and save the complete revision with `review` set to `null`. The gate
-accepts only review edits during review. Save the review after the last full
+Set `addon` to the technical name of the single target module. The gate checks
+addon edits, module-specific Odoo tools and the reviewed Git diff against it.
+Dependencies remain available for inspection. Older version-1 files remain
+readable. To bind an older file, inject the skill and add the module name to
+the existing contract with `review` set to `null`.
+
+During implementation Pi can revise assumptions and the scope map, add
+requirements, checks and planning reads, and append change history. Each
+accepted update protects the added requirements and checks through reload.
+The original set and the expanded set must each reach 90%, with every MUST
+passing. Changing an existing commitment requires a user-injected revision.
+
+The gate freezes the plan for review. Save the review after the last full
 verification and required screenshot inspections. The gate checks the saved
 file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.

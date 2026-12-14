@@ -8,6 +8,11 @@
     "task": {
       "$ref": "#/$defs/nonblank"
     },
+    "addon": {
+      "description": "Technical name of the single target addon. Older contracts may omit this field.",
+      "type": "string",
+      "pattern": "^(?!(?:all|base)$)[a-z_][a-z0-9_]{0,57}$"
+    },
     "base": {
       "type": "object",
       "properties": {

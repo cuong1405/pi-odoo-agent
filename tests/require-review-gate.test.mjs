@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -49,7 +50,8 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
     execFileSync("git", ["init", "-q", repo]);
     execFileSync("git", ["-C", repo, "-c", "user.name=Review Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Base"]);
     const task = structuredClone(example);
-    task.requirements = Array.from({ length: count }, (_, index) => ({ ...example.requirements[0], id: String(index + 1) }));
+    task.addon = path.basename(repo);
+    task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
         contextUsage: { tokens: contextTokens, contextWindow },
@@ -132,6 +134,15 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
             utimesSync(target, timestamp, timestamp);
         }
         await h.emit("tool_result", { ...event, isError, content: [{ type: "text", text: isError ? "Write failed" : "Written" }] });
+    };
+    h.editPlan = async (oldText, newText) => {
+        const event = { toolName: "edit", toolCallId: `edit-${++call}`, input: { path: file, edits: [{ oldText, newText }] } };
+        const decision = await h.emit("tool_call", event);
+        if (decision?.block) return decision.reason;
+        const before = readFileSync(file, "utf8");
+        assert.ok(before.includes(oldText));
+        put(file, before.replace(oldText, newText));
+        await h.emit("tool_result", { ...event, isError: false });
     };
     h.saveReview = async review => {
         task.review = review;
@@ -641,6 +652,204 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
     fresh.results[0].evidence = "Portal write raised AccessError and stored values did not change.";
     await h.saveReview(fresh);
     await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("the CRM baseline discovery updates an older plan in place without starting review", async t => {
+    const h = await harness(t, { planning: true });
+    const old = structuredClone(h.task);
+    delete old.addon;
+    old.assumptions = ["The baseline may require a substitute fixture."];
+    const { review, ...contract } = old;
+    const sorted = JSON.stringify(contract, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    h.entries.at(-1).data.plan = { file: h.file, digest: createHash("sha256").update(sorted).digest("hex") };
+    writeFileSync(h.file, JSON.stringify(old));
+    await h.reload();
+    const verified = ["Original addon installed. Upgrade from the populated CRM baseline."];
+    assert.equal(await h.editPlan(JSON.stringify(old.assumptions), JSON.stringify(verified)), undefined);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), { ...old, assumptions: verified });
+    assert.equal(h.messages.length, 0);
+    await h.reload();
+    const bound = { ...old, assumptions: verified, addon: "leo_crm_zalo" };
+    assert.match(await h.write(h.file, JSON.stringify(bound)), /contract field addon/);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    assert.equal(await h.write(h.file, JSON.stringify(bound)), undefined);
+    assert.match(await h.write(h.file, JSON.stringify(old)), /contract field addon/);
+});
+
+test("new checks and requirements survive revision, compaction and reload and need final evidence", async t => {
+    const h = await harness(t, { planning: true });
+    const extra = { ...h.task.requirements[0], id: "2", description: "Batch send skips leads without a user ID." };
+    h.task.requirements.push(extra);
+    h.task.requirements[0].checks.push("Verify the original values are preserved.");
+    h.task.planningReads.push("odoo-guidelines/guidelines/tests.md");
+    h.task.scope = [{ ...h.task.scope[0], area: "addons/repo/tests/test_batch.py" }];
+    h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.emit("session_compact");
+    assert.match(h.messages.at(-1).content, /2 requirements/);
+    await h.reload();
+    for (const remove of [
+        plan => plan.requirements.pop(),
+        plan => plan.requirements[0].checks.pop(),
+        plan => plan.planningReads.pop(),
+        plan => plan.changes[0] = "Replaced history",
+    ]) {
+        const changed = structuredClone(h.task);
+        remove(changed);
+        assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
+    }
+    h.task.assumptions = ["Confirmed on the installed registry."];
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.write(path.join(h.repo, "models/loan.py"), "# Fixture\n");
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    const partial = h.review();
+    partial.results.pop();
+    await h.saveReview(partial);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /missing requirement IDs: 2/);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("adaptive writes protect the contract against replacement and mixed edits", async t => {
+    const h = await harness(t, { planning: true });
+    for (const change of [
+        plan => plan.task = "Different objective",
+        plan => plan.base.branch = "other",
+        plan => plan.base.commit = "abcdef0",
+        plan => plan.addon = "other",
+        plan => plan.acceptance = [],
+        plan => plan.outOfScope.push("Portal checks"),
+        plan => plan.requirements[0].id = "replaced",
+        plan => plan.requirements[0].description = "A portal user can write.",
+        plan => plan.requirements[0].priority = "should",
+        plan => plan.requirements[0].source = "Other requirement",
+        plan => plan.scope[0].area = "addons/other/models/lead.py",
+        plan => plan.planningReads = [],
+    ]) {
+        const changed = structuredClone(h.task);
+        changed.assumptions.push("New information");
+        change(changed);
+        assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
+    }
+    assert.match(await h.editPlan("models/library_loan.py", "../other/models/loan.py"), /inside the task addon/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), /review.*null/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [...h.task.requirements, ...h.task.requirements] })), /Duplicate requirement/);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+    await h.finish();
+    assert.match(await h.editPlan('"assumptions":[]', '"assumptions":["new"]'), /frozen for review/);
+});
+
+test("overlapping plan edits cannot overwrite a newly accepted check", async t => {
+    const h = await harness(t, { planning: true });
+    const checks = h.task.requirements[0].checks;
+    const proposed = ["Check the invoice.", "Check the receipt."];
+    const attempts = await Promise.all(proposed.map(check =>
+        h.editPlan(JSON.stringify(checks), JSON.stringify([...checks, check]))));
+    assert.equal(attempts.filter(reason => !reason).length, 1);
+    assert.match(attempts.find(Boolean), /Reread the file/);
+    const saved = JSON.parse(readFileSync(h.file));
+    assert.deepEqual(saved.requirements[0].checks, [...checks, proposed[attempts.indexOf(undefined)]]);
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract requirement/);
+});
+
+test("failed writes do not bind a revision and script additions get the same protection", async t => {
+    const h = await harness(t, { planning: true });
+    const updated = structuredClone(h.task);
+    updated.requirements[0].checks.push("Reopen the form to check persisted values.");
+    const before = h.entries.at(-1).data.plan.digest;
+    await h.write(h.file, JSON.stringify(updated), true);
+    assert.equal(h.entries.at(-1).data.plan.digest, before);
+    writeFileSync(h.file, JSON.stringify(updated));
+    await h.emit("tool_result", { toolName: "bash", input: { command: "update task" }, isError: false });
+    assert.notEqual(h.entries.at(-1).data.plan.digest, before);
+    await h.reload();
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract/);
+    writeFileSync(h.file, JSON.stringify(h.task));
+    await h.emit("tool_result", { toolName: "bash", input: { command: "replace task" }, isError: false });
+    await h.write(path.join(h.repo, "__manifest__.py"), "{}");
+    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "status" }), /original contract/);
+    await h.finish();
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Restore the original contract/);
+});
+
+test("passing additions cannot dilute the original 90 percent threshold", async t => {
+    const h = await harness(t, { planning: true });
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    h.task.requirements[0].priority = "should";
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    for (let id = 2; id <= 10; id++) h.task.requirements.push({ ...h.task.requirements[0], id: String(id) });
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.reload();
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    h.task.assumptions.push("The user resumed the task.");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    const review = h.review();
+    review.results[0].passes = false;
+    await h.saveReview(review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /90% of the original requirements/);
+    assert.notEqual(h.state().status, "complete");
+});
+
+test("the contract requires a usable single target and cannot switch it on resume", async t => {
+    const h = await harness(t, { planning: true });
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    const alternate = path.join(path.dirname(h.file), "other_requirements.json");
+    for (const addon of [undefined, "all", "base", "addons/other", "repo,other", ["repo", "other"]]) {
+        const content = JSON.stringify({ ...h.task, addon });
+        assert.match(await h.write(alternate, content), /addon/);
+        assert.match(await h.write(h.file, content), /addon/);
+    }
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, addon: "other" })), /targets repo/);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+});
+
+test("a dependency remains readable but cannot become a target through edits, tools or Git", async t => {
+    const h = await addonFixture(t);
+    const other = path.join(h.repo, "addons", "other");
+    const manifest = path.join(other, "__manifest__.py");
+    assert.match(await h.write(manifest, "{}"), /Edit only repo/);
+    mkdirSync(other, { recursive: true });
+    writeFileSync(manifest, "{}");
+    assert.equal(await h.emit("tool_call", { toolName: "read", input: { path: manifest } }), undefined);
+    assert.match(await h.write(path.join(other, "models/lead.py"), "# change"), /Edit only repo/);
+    await assert.rejects(h.tools.odoo_module({ addon: other, action: "status" }), /targets repo/);
+    h.task.review.reviewedFiles.push("addons/other/__manifest__.py");
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Keep changes within repo/);
+    assert.notEqual(h.state().status, "complete");
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Unrelated question" });
+    assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
+});
+
+test("an in-scope discovery proceeds through verification and review without an extra gate cycle", async t => {
+    const h = await addonFixture(t);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    h.task.review = null;
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    h.task.assumptions.push("Confirmed the populated database has a pending loan.");
+    h.task.requirements[0].checks.push("Check the loan after upgrade.");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.verify({ addon: h.repo });
+    await h.finish();
+    const requests = h.messages.length;
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.verify(h.params);
+    await h.saveReview({ ...h.review(), reviewedFiles: ["__manifest__.py", "models/loan.py"] });
+    await h.finish();
+    assert.equal(h.messages.length, requests);
     assert.equal(h.state().status, "complete");
 });
 

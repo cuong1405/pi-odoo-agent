@@ -49,23 +49,29 @@ export function changedSince(roots: Set<string>, base: string): { root: string; 
   return out;
 }
 
+/** A new or deleted manifest identifies its addon even when absent on disk. */
+export function addonDirectory(file: string, root?: string): string | undefined {
+  if (path.basename(file) === "__manifest__.py") return path.dirname(file);
+  for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, "__manifest__.py"))) return dir;
+    if (dir === root || path.dirname(dir) === dir) return undefined;
+  }
+}
+
 /** Hash actual task inputs, including untracked and deleted files. A commit
  * alone doesn't invalidate tests, but another edit to a reviewed file does. */
 export function verificationScope(roots: Set<string>, base: string) {
   const hash = createHash("sha256").update(base);
   const addons = new Map<string, string>();
+  const touchedAddons = new Set<string>();
   const files = changedSince(roots, base).map(({ root, file }) => ({ root, abs: path.join(root, file) }));
   files.sort((a, b) => a.abs.localeCompare(b.abs));
   for (const { root, abs } of files) {
+    const dir = addonDirectory(abs, root);
+    if (dir) touchedAddons.add(dir);
     if (/\.(md|rst|txt)$/i.test(abs) && !abs.includes("/static/")) continue;
     hash.update(JSON.stringify([abs, existsSync(abs) ? createHash("sha256").update(readFileSync(abs)).digest("hex") : null]));
-    for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
-      if (existsSync(path.join(dir, "__manifest__.py"))) {
-        addons.set(dir, root);
-        break;
-      }
-      if (dir === root || path.dirname(dir) === dir) break;
-    }
+    if (dir && existsSync(path.join(dir, "__manifest__.py"))) addons.set(dir, root);
   }
-  return { addons, digest: hash.digest("hex") };
+  return { addons, touchedAddons, digest: hash.digest("hex") };
 }

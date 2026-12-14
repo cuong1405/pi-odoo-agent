@@ -10,7 +10,7 @@ const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh
 const workflow = [
   "Use the dedicated Odoo tools for commands, scripts and checks. Choose inputs from requirements, Odoo guidelines and source without asking for routine answers.",
   "Use odoo_module for install or upgrade, odoo_shell for fixtures and access checks, and odoo_test for focused reruns. Use Odoo APIs for gaps.",
-  "Run odoo_verify after applicable edits. For review pass database=test_<module> on each changed addon and visual=true for UI requirements. Stop odoo_server first.",
+  "Run odoo_verify after applicable edits. For review pass database=test_<module> on the target addon and visual=true for UI requirements. Stop odoo_server first.",
 ].join("\n");
 
 // Check executable positions only. Reading a script or searching for an example is fine.

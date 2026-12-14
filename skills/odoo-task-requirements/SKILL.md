@@ -1,21 +1,16 @@
 ---
 name: odoo-task-requirements
 description: >-
-  Create or update the Odoo task requirements before implementation when this skill's
-  instructions are injected into the current user prompt to start a task or change
-  its requirements.
+  Start or resume a single-addon Odoo task, record its business requirements,
+  and adapt the implementation plan as work reveals new facts.
 ---
 
 # Task requirements
 
-Create or change the task contract when this skill's instructions are injected into the
-current user prompt. Pi represents the injection as a
-`<skill name="odoo-task-requirements" location="...">...</skill>` block; a literal
-slash-command prefix is not required. Apply this rule to initial tasks and to every
-follow-up that adds, changes, or corrects a requirement. Treat mentions of the skill, skill
-catalog entries, automatic file reads and review continuations as read-only for the contract.
-Questions, setup reviews and follow-ups within recorded requirements do not need a new
-injection.
+Start or resume the task when the user injects this skill. A mention or a skill
+read alone cannot start one. Reopen the existing file on resume. Use a new
+injection to change existing commitments only when the user requests that change.
+During implementation, update the plan as discoveries change the work.
 
 `odoo-review` checks the work against the house rules and on its merits. This skill does the
 same two passes on the **prompt** before implementing the new or changed requirements.
@@ -37,16 +32,15 @@ The house rules live in the sibling skills, read fresh for every task:
 
 ## Process
 
-1. **Scope.** Read the whole prompt, then work in a local checkout. Pin the base commit and
-   note the target branch (master or a stable version). Read each touched module's
-   `__manifest__.py` for its purpose and `depends`, its existing code around the area, and
-   its recent commits. Find the other half of the change: the sibling repository (enterprise
-   for community, and the reverse). For a new module, the scope is its name and its `depends`.
+1. **Scope.** Read the whole prompt. Pin the base commit and target branch. Identify
+   one addon. Read its `__manifest__.py`, related code and recent commits. For a new
+   addon, choose its technical name and `depends`. Inspect dependencies, overrides
+   and consumers across Community, Enterprise and custom addons as read-only references.
 2. **Map.** List every file or area the task will create or change (models, views, security,
    data, controllers, reports, tests, `static/`) with the guideline sections that apply to it,
    taken from the sibling tables, and with the example file of `odoo-guideline-examples` for
-   that file type. For a new feature or module, the first row is the module that owns each
-   part (the guidelines' architecture section), before any file. Every file maps to at least one section: Python always gets
+   that file type. For a new feature or module, map the target addon's architecture
+   first. Every file maps to at least one section: Python always gets
    Imports and Naming, anything under `static/` gets the web guidelines, a `tests/` file gets
    Tests, security files and controllers get `odoo-security`, and a released Odoo version as
    the target adds the `odoo-stable-policy` skill. A file left without a section is a mapping mistake to
@@ -101,11 +95,9 @@ lowercase task slug with underscores. Read [the schema](requirements.schema.json
 and copy the structure of [the example](requirements.example.json). Write plain
 JSON without Markdown fences. Keep one file per task, outside the addon repository.
 
-The contract records acceptance criteria, the guideline and example mapping, and
-requirements with stable IDs, priorities, sources and one or more checks.
-Set `review` to `null` at the start. This follows Anthropic's feature-list
-pattern of defining verifiable behavior up front and recording pass status after
-verification. Pi's review metadata is specific to this gate.
+Set `addon` to the technical name of the one target module, such as
+`leo_crm_zalo`. Map files relative to that addon. Inspect dependencies and
+their consumers as references. Keep `review` null until the gate requests it.
 
 ## Writing the requirements
 
@@ -139,7 +131,8 @@ relative paths; prefer the official guidelines if installed copies differ.
 Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
 
 - `results`: exactly one entry per requirement ID, with boolean `passes` and concrete
-  `evidence` from fresh checks. Every MUST and at least 90% of all requirements must pass.
+  `evidence` from fresh checks. Every MUST must pass. Meet the 90% threshold for
+  both the original requirements and the complete set.
 - `reviewedFiles`: exact repository-relative paths for every file changed since `base.commit`,
   including committed, uncommitted and untracked work.
 - `guidelinesRead`: only guideline, skill instruction and example **Markdown files** read
@@ -174,11 +167,19 @@ Example review for the requirement in the example file:
 
 ## Keeping it current
 
-- For a follow-up with this skill injected that changes requirements, re-run Scope, Map, Read,
-  and both passes for the affected areas before changing code. Preserve stable IDs, record
-  replacements and their reasons in `changes`, and reset `review` to `null`.
-- When this skill is injected for a completed task without supplying requirement changes,
-  use the existing contract for the fresh review.
-- Read the applicable guidelines and examples before entering a new area. Update the scope
-  map as part of an authorized contract change. After compaction, re-read the JSON and the
-  applicable skill sections.
+Before review, update the same file as soon as a discovery affects the work.
+Continue in the same turn. Keep only details useful to the next step.
+
+- Replace disproven `assumptions` with verified facts. For example, once the
+  original addon installs, record the populated upgrade baseline.
+- Revise `scope` within the target addon. Read relevant guidelines and examples
+  before working in a new area and add their paths to `planningReads`.
+- Add checks to existing rows or add a requirement with a new ID for a
+  newly discovered business case. Keep all existing IDs, priorities, sources,
+  descriptions and checks. Preserve the task, addon, Git base, acceptance
+  criteria and exclusions. Append material decisions and reasons to `changes`.
+- When a user changes a commitment, repeat the planning passes for the affected
+  areas and save the complete revision with `review` reset to `null` in one
+  write. Preserve stable IDs and append the reason to `changes`.
+- Once review starts, edit only `review`. Record newly found defects in
+  `review.findings`. After compaction, reopen the JSON and relevant skills.

@@ -13,8 +13,9 @@
  *
  * One file is the single source of truth: `<log dir>/<task>_requirements.json`, which the agent
  * writes with the odoo-task-requirements skill. Pin the path and planning digest when that
- * write succeeds. Only a new skill injection authorizes a revised plan. The `review` field
- * records results, files, guidelines read, and findings in the same document.
+ * write succeeds. Before review the agent can refine assumptions and scope mappings and
+ * add requirements and checks. Each accepted revision protects those additions. A new
+ * skill injection permits a change to the underlying commitments.
  *
  *  0. If no requirements file exists when the agent tries to finish, the gate does not run:
  *     the agent is sent back once, only to tell the human in its final message that the file
@@ -34,8 +35,7 @@
  *       uncommitted, untracked, in the repos the agent edited) appears in `review.reviewedFiles`,
  *       so the review covers the whole task;
  *     - every MUST requirement has `passes: true` and non-empty evidence, and at least
- *       90% of all requirements pass (the 90% is the tolerance for a task text that
- *       is not 100% accurate, so it only ever forgives SHOULD rows);
+ *       90% of both original and expanded requirements pass;
  *     - at least 90% of the findings are `fixed` AND name a commit hash that exists in the
  *       repo and is reachable from HEAD.
  *     Otherwise the agent goes back to work on the open items.
@@ -84,7 +84,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MIN_FIXED_RATIO = 0.9;
@@ -142,6 +142,7 @@ interface Requirement {
   id: string;
   priority: "must" | "should";
   description: string;
+  source: string;
   checks: string[];
 }
 
@@ -161,7 +162,16 @@ interface Review {
 }
 
 interface Task {
-  base: { commit: string };
+  schemaVersion: number;
+  task: string;
+  addon?: string;
+  base: { branch: string; commit: string };
+  acceptance: string[];
+  outOfScope: string[];
+  scope: { area: string; guidelines: string[]; examples: string[] }[];
+  assumptions: string[];
+  planningReads: string[];
+  changes: string[];
   requirements: Requirement[];
   review: Review | null;
 }
@@ -241,11 +251,11 @@ function parseTask(file: string): { task: Task; mtime: number } {
   return { task: validateTask(JSON.parse(readFileSync(file, "utf8"))), mtime: statSync(file).mtimeMs };
 }
 
-function existingPlan(file: string) {
+function readPlan(file: string) {
   // A broken review must remain repairable without unlocking the planning fields.
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
-    return { file, digest: contractDigest(validateTask({ ...data, review: null })) };
+    return validateTask({ ...data, review: null });
   } catch {
     return undefined;
   }
@@ -268,6 +278,42 @@ function fileRevision(file: string) {
 function contractDigest(task: Task) {
   const { review, ...contract } = task;
   return jsonDigest(contract);
+}
+
+// A reference to a dependency in prose does not authorize another target.
+function checkScope(task: Task, previous?: Task): void {
+  for (const { area } of task.scope) {
+    if (previous?.scope.some(row => row.area === area)) continue;
+    if (/(?:^|[\s/])\.\.(?:\/|$)/.test(area)) throw new Error("Keep scope paths inside the task addon.");
+    for (const match of area.matchAll(/\baddons\/([a-z_][a-z0-9_]*)/g)) {
+      if (task.addon !== match[1]) {
+        throw new Error(`Keep the contract scoped to ${task.addon ?? "the original addon"}. Use addon-relative paths.`);
+      }
+    }
+  }
+}
+
+function checkPlanUpdate(previous: Task, next: Task): void {
+  for (const field of ["schemaVersion", "task", "base", "addon", "acceptance", "outOfScope"] as const) {
+    if (jsonDigest({ value: previous[field] }) !== jsonDigest({ value: next[field] })) {
+      throw new Error(`Keep contract field ${field} unchanged. Record discoveries in assumptions.`);
+    }
+  }
+  const rows = new Map(next.requirements.map(row => [row.id, row]));
+  for (const original of previous.requirements) {
+    const row = rows.get(original.id);
+    if (!row || row.description !== original.description || row.priority !== original.priority ||
+        row.source !== original.source || original.checks.some(check => !row.checks.includes(check))) {
+      throw new Error(`Keep contract requirement ${original.id} and its checks intact. Add new checks or a new ID.`);
+    }
+  }
+  if (previous.planningReads.some(file => !next.planningReads.includes(file))) {
+    throw new Error("Keep existing contract planningReads. Add newly read files.");
+  }
+  if (previous.changes.some((change, i) => next.changes[i] !== change)) {
+    throw new Error("Only append to contract changes.");
+  }
+  checkScope(next, previous);
 }
 
 function jsonDigest(data: object): string {
@@ -346,10 +392,10 @@ function reviewRequest(requirementsFile: string): string {
     `and untracked work. List exact repository-relative paths in review.reviewedFiles. To see ` +
     `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
     `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
-    `   c. Run odoo_verify on each changed addon with its installed test database after final edits. ` +
+    `   c. Run odoo_verify on the target addon with its installed test database after final edits. ` +
     `Inspect each returned image with describe_screenshot. Run each requirement's checks now. In review.results, record one object per ID: ` +
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
-    `least ${MIN_MET_RATIO * 100}% of all requirements must pass with evidence.\n` +
+    `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
     `   d. After fixes, recheck affected business outcomes and repeat final verification before recording results. ` +
     `Replace only the review field in the same JSON file, following ${REQUIREMENTS_SCHEMA}. ` +
     `List only guideline, skill instruction and example Markdown files in review.guidelinesRead, ` +
@@ -376,6 +422,7 @@ interface ReviewContext {
   roots: Set<string>;
   requirementsFile: string;
   freshness?: ReviewFreshness;
+  originalIds?: string[];
 }
 
 interface Problem {
@@ -441,10 +488,15 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
     add(1, `Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
   }
   const met = task.requirements.length - notMet.length;
-  const belowTarget = met / task.requirements.length < MIN_MET_RATIO;
+  let belowTarget = met / task.requirements.length < MIN_MET_RATIO;
   if (belowTarget) {
     add(3, `Only ${met}/${task.requirements.length} requirements pass with evidence ` +
       `(need ${MIN_MET_RATIO * 100}%). Unmet: ${list(notMet.map(label))}.`);
+  } else if (c.originalIds) {
+    // Adding passing rows must never dilute the original review threshold.
+    const missing = c.originalIds.filter(id => !isMet(results.get(id)));
+    belowTarget = (c.originalIds.length - missing.length) / c.originalIds.length < MIN_MET_RATIO;
+    if (belowTarget) add(3, `Meet ${MIN_MET_RATIO * 100}% of the original requirements. Unmet: ${list(missing)}.`);
   }
 
   const base = task.base.commit;
@@ -596,7 +648,7 @@ interface GateState {
   requirementsTouched?: boolean;
   editedDirs?: string[];
   task?: TaskLifecycle;
-  plan?: { file: string; digest: string };
+  plan?: { file: string; digest: string; originalIds?: string[] };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -620,6 +672,10 @@ export default function (pi: ExtensionAPI) {
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
   let plan: GateState["plan"];
+  // Keep the validated plan in memory. Session entries need only its digest and
+  // the original IDs once new requirements have been added.
+  let acceptedPlan: Task | undefined;
+  let lastPlanRevision: string | undefined;
   let requirementsRevisionAtEvidence: string | undefined;
   const verified = new Map<string, { digest: string; screenshots: string[] }>();
   const failedChecks = new Map<string, { digest: string; reason: string }>();
@@ -664,6 +720,40 @@ export default function (pi: ExtensionAPI) {
     plannedWrites.clear();
   };
 
+  const pinPlan = (file: string, current: Task) => {
+    // Resuming the same task must not reset its original pass threshold.
+    const prior = plan?.file === file ? plan.originalIds ?? acceptedPlan?.requirements.map(row => row.id) : undefined;
+    const ids = new Set(current.requirements.map(row => row.id));
+    const originalIds = prior && prior.length < ids.size && prior.every(id => ids.has(id)) ? prior : undefined;
+    plan = { file, digest: contractDigest(current), originalIds };
+    acceptedPlan = current;
+    lastPlanRevision = fileRevision(file);
+    if (task.status === "reopened") task = { ...task, file };
+    clearSkillInvocation();
+  };
+
+  // A script can also update the JSON. Accept only the same monotonic changes
+  // as Pi's edit/write preview, and freeze the complete plan at review time.
+  const syncPlan = () => {
+    if (!plan || requestSeq || !acceptedPlan || task.status === "complete") return;
+    const revision = fileRevision(plan.file);
+    if (revision === lastPlanRevision) return;
+    const current = readTask(plan.file);
+    if (!current || current.review !== null) return;
+    if (contractDigest(current) === plan.digest) {
+      lastPlanRevision = revision;
+      return;
+    }
+    try {
+      checkPlanUpdate(acceptedPlan, current);
+    } catch {
+      // Keep the trusted digest. Verification and review will reject this file.
+      return;
+    }
+    pinPlan(plan.file, current);
+    persist();
+  };
+
   let legacyTask: GateState | undefined;
   const restore = (ctx: ExtensionContext) => {
     seq = lastEdit = 0;
@@ -689,6 +779,9 @@ export default function (pi: ExtensionAPI) {
 
     task = saved?.task ?? { status: "open" };
     plan = saved?.plan;
+    const restored = plan && readPlan(plan.file);
+    acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
+    lastPlanRevision = plan && fileRevision(plan.file);
     legacyTask = plan ? undefined : saved;
   };
 
@@ -705,7 +798,8 @@ export default function (pi: ExtensionAPI) {
         legacyTask = undefined;
         const file = task.status === "open" ? newestRequirementsFile() : task.file;
         if (file) {
-          plan = existingPlan(file);
+          const current = readPlan(file);
+          if (current) pinPlan(file, current);
           if (!previous.task) {
             const checked = checkReview({ requirementsFile: file, roots: reposEdited(ctx.cwd) });
             if (checked.review && !checked.problems.length) markComplete(file, checked.review);
@@ -736,19 +830,44 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
-    if (!isRequirementsFile(file)) return;
+    if (!isRequirementsFile(file)) {
+      const target = acceptedPlan?.addon;
+      const owner = target && addonDirectory(file);
+      if (owner && path.basename(owner) !== target) {
+        return { block: true, reason: `Edit only ${target}. Use ${path.basename(owner)} as a read-only reference.` };
+      }
+      return;
+    }
+    syncPlan();
+    const beforePreview = plan;
     try {
       const text = event.toolName === "edit"
         ? await previewEdit(file, event.input as EditToolInput)
         : (event.input as WriteToolInput).content;
+      if (plannedWrites.size || plan !== beforePreview) {
+        return { block: true, reason: "Another contract write is in progress or just finished. Reread the file first." };
+      }
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
       if (plan?.file === file && plan.digest === digest && requestSeq) return;
-      if (!trackRequirementsWrites) {
-        return { block: true, reason: "Keep the original contract. Only edit review after the gate requests it. Contract changes require the injected odoo-task-requirements skill." };
+      if (requestSeq) return { block: true, reason: "The contract is frozen for review. Edit only review." };
+      if (!trackRequirementsWrites && plan?.file !== file) {
+        return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
       if (next.review !== null) return { block: true, reason: "Set review to null when writing a new or revised contract." };
       validateTask(next);
+      if (trackRequirementsWrites) {
+        if (!next.addon) throw new Error("Set addon to the single target module's technical name.");
+        const previous = plan?.file === file ? acceptedPlan : undefined;
+        if (previous?.addon && next.addon !== previous.addon) {
+          throw new Error(`This task targets ${previous.addon}. Use a separate task file for another addon.`);
+        }
+        checkScope(next, previous);
+      } else if (acceptedPlan) {
+        checkPlanUpdate(acceptedPlan, next);
+      } else if (digest !== plan?.digest) {
+        throw new Error("Restore the original contract before updating the plan.");
+      }
       plannedWrites.set(event.toolCallId, { file, digest });
     } catch (error) {
       return { block: true, reason: `Repair the proposed requirements JSON using ${REQUIREMENTS_SCHEMA}. ${errorMessage(error)}` };
@@ -759,6 +878,7 @@ export default function (pi: ExtensionAPI) {
     if (!inTask()) return;
     const write = plannedWrites.get(event.toolCallId);
     plannedWrites.delete(event.toolCallId);
+    if (event.toolName === "bash") syncPlan();
     if (event.isError) return;
     const raw = inputPath(event.input as Record<string, unknown>);
     if (raw) {
@@ -775,9 +895,7 @@ export default function (pi: ExtensionAPI) {
         if (isRequirementsFile(abs)) {
           const saved = readTask(abs);
           if (write && saved?.review === null && write.file === abs && write.digest === contractDigest(saved)) {
-            plan = write;
-            if (task.status === "reopened") task = { ...task, file: abs };
-            clearSkillInvocation();
+            pinPlan(abs, saved);
             changed = true;
           }
           if (!requirementsTouched) changed = true;
@@ -822,8 +940,12 @@ export default function (pi: ExtensionAPI) {
     (data as ReviewRequest).resolve = (addon, cwd) => {
       const file = currentFile();
       if (!file) throw new Error("Missing task requirements.");
+      syncPlan();
       const current = parseTask(file).task;
       if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
+      if (current.addon && path.basename(addon) !== current.addon) {
+        throw new Error(`This task targets ${current.addon}. Use its addon directory.`);
+      }
       const generation = reviewGeneration;
       const since = requestSeq;
       return {
@@ -861,6 +983,7 @@ export default function (pi: ExtensionAPI) {
     const reads = new Set<string>();
     for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
     const { problems, task: current, review, mayNeedFix } = checkReview({
+      originalIds: plan?.originalIds,
       freshness: {
         requestTime,
         skillReadAfterRequest: skillSeq > requestSeq,
@@ -882,7 +1005,11 @@ export default function (pi: ExtensionAPI) {
       steps.push(text);
     };
     try {
-      const { addons, digest } = verificationScope(roots, current.base.commit);
+      const { addons, touchedAddons, digest } = verificationScope(roots, current.base.commit);
+      if (touchedAddons.size > 1 || (current.addon && [...touchedAddons].some(dir => path.basename(dir) !== current.addon))) {
+        blocker(`Keep changes within ${current.addon ?? "one target addon"}. Check the diff from base.commit and preserve unrelated work.`);
+        return { problems, steps, review };
+      }
       for (const root of new Set(addons.values())) {
         if (git(root, ["status", "--porcelain"]) !== "") {
           blocker("Commit intended changes and check git status in " + root);
@@ -958,6 +1085,7 @@ export default function (pi: ExtensionAPI) {
     let problems: Problem[];
     let steps: string[] = [];
     if (isRequest) {
+      syncPlan();
       problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
     } else {
       const checked = reviewFollowUp(roots, requirementsFile);
