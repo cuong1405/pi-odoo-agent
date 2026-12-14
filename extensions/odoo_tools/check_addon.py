@@ -105,7 +105,7 @@ def compile_and_lint(addon, base, files):
     # Reuse test_pylint's plugins without linting the entire framework and unrelated addons.
     plugins = sorted(p.stem for p in LINT.glob('_odoo_checker_*.py'))
     if not plugins or not (BUILD / 'python/pylint').is_dir():
-        message = 'Missing Odoo Pylint tooling. Run bash tools/setup_odoo_checks.sh.'
+        message = 'Missing Odoo Pylint tooling. Use odoo_web rebuild.'
         raise ValueError(message)
     result = subprocess.run([
         sys.executable, '-B', '-m', 'pylint', '--rcfile=/dev/null', '--persistent=n', '--reports=n',
@@ -145,7 +145,7 @@ def check_assets(addon, base, files, manifest):
         (BUILD / name).read_bytes() != (TOOLING / f'_{name.lstrip(".")}').read_bytes()
         for name in ('package.json', '.eslintrc.json', '.eslintignore')
     ):
-        message = 'Missing or outdated web tooling. Run bash tools/setup_odoo_checks.sh.'
+        message = 'Missing or outdated web tooling. Use odoo_web rebuild.'
         raise ValueError(message)
     strict = re.fullmatch(r'point_of_sale|(?:pos|iot|obox)(?:_.*)?|.*_pos(?:_.*)?', addon.name)
     errors = []
@@ -227,7 +227,7 @@ def main():
     if not re.fullmatch(r'[0-9a-f]{7,40}', args.base):
         parser.error('expected the task base commit hash')
     if args.database is not None:
-        if not args.config or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
+        if args.database != f'test_{addon.name}' or not args.config or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
             parser.error('a test database and Odoo config are required')
         if not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) or (args.port is not None and not 0 < args.port <= 65535):
             parser.error('invalid addon name or port')

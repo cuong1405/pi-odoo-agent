@@ -31,67 +31,36 @@ no new visual test.
 
 ## Check prerequisites
 
-Before the first applicable run, check the configured Odoo virtualenv, Ruff for
-Python changes, and the installed verification tooling. Install missing Python
-packages with the workspace's `uv pip install` command when permitted. If the
-isolated lint tooling is missing or stale, use the documented setup script
-outside Pi where available. For browser checks, follow the browser skill's
-prerequisites.
+Use the dedicated Odoo tools directly. Check framework APIs in the checkout.
+Use `odoo_web` only when verification tooling needs repair.
+For browser checks follow the browser skill's prerequisites.
 
-Before database verification, use the connection and role from `odoo.conf`.
-Before the first install, use the query below on an existing task database or
-the configured PostgreSQL maintenance database to check whether the server
-provides `pg_trgm`. Also check `unaccent` availability if enabled in Odoo's
-config. Run the query on the task database itself to confirm activation before
-upgrading it or running its tests.
-
-```sql
-SELECT name, default_version, installed_version
-FROM pg_available_extensions
-WHERE name = 'pg_trgm';
-```
-
-A missing row means the PostgreSQL server needs the extension files. A row
-with a null `installed_version` means the server provides the extension and it
-still needs enabling in that database. If `pg_trgm` is inactive on the task-owned
-`test_<module>` database, run `CREATE EXTENSION IF NOT EXISTS pg_trgm;` there
-using the configured role. Recheck activation and continue without waiting for
-a separate request. Check the fresh install log for extension setup warnings.
-
-If a required host package or database privilege is missing and you cannot
-restore it within the workspace's permissions, report the exact blocker and
-continue independent checks. Keep database changes within task-owned test
-databases and protect `pouet`.
+Use the same addon directory throughout. The tools derive `test_<module>` from
+it. Check `odoo_module` with `action: "status"` when the initial state is unclear.
+It checks PostgreSQL prerequisites and enables missing pg_trgm in an existing
+task database. Report missing host packages or privileges you cannot restore
+and continue independent checks.
 
 ## Verify changes
 
-- After each applicable change run `odoo_verify` with the addon directory. Fix
-  static failures before stacking changes. Avoid reformatting unrelated lines.
-- Install once on the task database without demo data. Populate representative
-  records before the upgrade and note the values that must survive or change.
-  Where an existing addon is being upgraded, create those records under the
-  previous version when possible. Keep the database through review.
-- For full verification pass the installed task database as `database`. Compare
-  the upgraded records against the expected values. Confirm the relevant tests
-  actually ran, investigate skips and check any outcomes the suite leaves open.
-  Follow the review request for the final run.
-- For interactive work record the server PID. Restart your server after addon,
-  asset or view changes so the browser sees the latest code. Keep development
-  reload options out of verification runs.
-
-For installation and focused failure reproduction, use the workspace command
-with a unique log path for each foreground run.
-
-```bash
-~/src/odoo/.venv/bin/python ~/src/odoo/odoo/odoo-bin --config="$HOME/src/odoo/config/odoo.conf" \
-  -d test_<module> <ops> --stop-after-init --logfile="$HOME/src/odoo/log/<unique>.log"
-```
-
-Use `-i <module> --without-demo` to install. For a focused rerun use
-`-u <module> --test-enable --test-tags '/<module>:TestClass.test_method' --log-handler=:INFO`.
-Check the exit status and fresh log for one successful, nonempty `odoo.tests.result`
-and investigate module errors, tracebacks or unexpected warnings. A focused run
-does not establish that other workflows still pass.
+- For existing addons, install the previous version when possible. Use
+  `odoo_module` with `action: "install"` once. Use `odoo_shell` to create
+  representative records and read back the values to check after upgrade.
+  Specify the user's XML ID for access checks. For complex actions and multi-step
+  outcomes, write an addon test.
+- After each applicable change run `odoo_verify` with the addon directory alone.
+  Fix static failures before stacking changes. Avoid reformatting unrelated lines.
+- To reproduce a failure or check a fix, use `odoo_test` with a selector such as
+  `TestLoan.test_portal_edit` or `hoot`. Use `mode: "upgrade"` for stored fields,
+  XML or data changes. Default `run` assumes an up-to-date installed schema.
+  Investigate skips. A focused run cannot establish that related workflows pass.
+- For manual UI diagnosis use `odoo_server`. Restart after edits and stop it before
+  verification. Use `odoo_i18n` for translation checks and `odoo_data` only for
+  scenarios requiring synthetic data, duplication or neutralization.
+- For the final `odoo_verify` pass the populated `database` and use `visual: true`
+  for UI requirements. Compare the upgraded records with expected outcomes,
+  inspect required images and save review results last. Changing fixtures or
+  rerunning an upgrade requires fresh verification.
 
 ## Use failures to guide the next fix
 
@@ -112,5 +81,6 @@ fix attempts, reopen the applicable guidelines and source and change approach.
 After a fix, rerun the affected scenario and check related workflows. Record the
 observed business outcome against its requirement ID in the existing review.
 Report the review score, checks and evidence, assumptions, unresolved issues,
-commit hashes, commands, log paths and final test result. Drop the task database
-after successful review and stop your server.
+commit hashes and final test result. Reference the verification report for commands
+and logs. Keep the task database through review. Use `odoo_db` for cleanup only
+after successful review.

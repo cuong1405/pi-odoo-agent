@@ -73,20 +73,18 @@
  * starts review again. Work and lifecycle state are stored with `pi.appendEntry` and
  * restored on `session_start` and `session_tree`.
  *
- * Install: copy this file and odoo_tools/ to ~/.pi/agent/extensions/ and run /reload.
+ * Install: copy this file, odoo-tools.ts and odoo_tools/ to ~/.pi/agent/extensions/ and run /reload.
  * Env: ODOO_LOG_DIR overrides the log directory (default ~/src/odoo/log);
  *      PI_SKILLS_DIR overrides the skills directory (default ~/.pi/agent/skills).
  *      ODOO_SKILLS_DIR overrides official checkout skills (default ~/src/odoo/odoo/skills).
  */
 
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { REVIEW_CONTEXT, type ReviewRequest, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MIN_FIXED_RATIO = 0.9;
@@ -321,60 +319,6 @@ function newestRequirementsFile(): string | undefined {
 }
 
 // ------------------------------------------------------------------ git
-
-function git(root: string, args: string[]): string | undefined {
-  try {
-    return execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf8",
-      timeout: 15_000,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return undefined;
-  }
-}
-
-function repoRoot(dir: string): string | undefined {
-  return existsSync(dir) ? git(dir, ["rev-parse", "--show-toplevel"])?.trim() : undefined;
-}
-
-/** Files changed since `base` (committed, uncommitted and untracked), per repo root. */
-function changedSince(roots: Set<string>, base: string): { root: string; file: string }[] {
-  const out: { root: string; file: string }[] = [];
-  for (const root of roots) {
-    if (git(root, ["cat-file", "-e", `${base}^{commit}`]) === undefined) continue;
-    const tracked = git(root, ["diff", "--no-renames", "--name-only", "-z", base, "--"]);
-    const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
-    if (tracked === undefined || untracked === undefined) {
-      throw new Error(`Cannot list changed files in ${root}`);
-    }
-    for (const f of new Set([...tracked.split("\0"), ...untracked.split("\0")])) {
-      if (f) out.push({ root, file: f });
-    }
-  }
-  return out;
-}
-
-/** Hash actual task inputs, including untracked and deleted files. A commit
- * alone doesn't invalidate tests, but another edit to a reviewed file does. */
-function verificationScope(roots: Set<string>, base: string) {
-  const hash = createHash("sha256").update(base);
-  const addons = new Map<string, string>();
-  const files = changedSince(roots, base).map(({ root, file }) => ({ root, abs: path.join(root, file) }));
-  files.sort((a, b) => a.abs.localeCompare(b.abs));
-  for (const { root, abs } of files) {
-    if (/\.(md|rst|txt)$/i.test(abs) && !abs.includes("/static/")) continue;
-    hash.update(JSON.stringify([abs, existsSync(abs) ? createHash("sha256").update(readFileSync(abs)).digest("hex") : null]));
-    for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
-      if (existsSync(path.join(dir, "__manifest__.py"))) {
-        addons.set(dir, root);
-        break;
-      }
-      if (dir === root || path.dirname(dir) === dir) break;
-    }
-  }
-  return { addons, digest: hash.digest("hex") };
-}
 
 /** A `fixed` finding must name a real commit that is reachable from HEAD. */
 function hasRealCommit(sha: string | null, roots: Set<string>): boolean {
@@ -745,10 +689,6 @@ export default function (pi: ExtensionAPI) {
   };
 
   const { active: inTask } = trackTask(pi, {
-    name: "odoo_verify",
-    promptGuidelines: [
-      "Use odoo_verify after each applicable addon change. For final verification, run odoo_verify on each changed addon with its populated test_* database. Use visual=true for UI requirements.",
-    ],
     reset: restore,
     user(active, ctx) {
       clearSkillInvocation();
@@ -871,82 +811,40 @@ export default function (pi: ExtensionAPI) {
     const file = plan?.file ?? (task.status !== "open" ? task.file : undefined);
     return file && existsSync(file) ? file : undefined;
   };
-  pi.registerTool({
-    name: "odoo_verify",
-    label: "Verify Odoo addon",
-    promptSnippet: "Run static checks or verify a changed addon on an installed test database",
-    description: "Check addon changes since the task base, or uncommitted changes outside a task. Omit database for static checks. With an installed test_* database, also check fresh installation, native registry lint, upgrade, full suite and applicable web checks.",
-    executionMode: "sequential",
-    parameters: Type.Object({
-      addon: Type.String({ minLength: 1, description: "Addon directory containing __manifest__.py" }),
-      database: Type.Optional(Type.String({ pattern: "^test_[A-Za-z0-9_]{1,58}$" })),
-      port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
-      visual: Type.Optional(Type.Boolean({ description: "Require visual tests for a UI requirement." })),
-    }),
-    async execute(_id, params, signal, onUpdate, ctx) {
-      const addon = expand(params.addon, ctx.cwd);
-      const root = repoRoot(addon);
-      if (!root) throw new Error("Addon must belong to a Git repository.");
-      let base: string;
-      if (inTask()) {
-        const file = currentFile();
-        if (!file) throw new Error("Missing task requirements.");
-        const current = parseTask(file).task;
-        if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
-        base = current.base.commit;
-        if (git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) === undefined) {
-          throw new Error("Addon must belong to a repository containing the task base.");
-        }
-      } else {
-        base = git(root, ["rev-parse", "HEAD"])?.trim() ?? "";
-        if (!base) throw new Error("The addon repository has no HEAD commit.");
-      }
-      const roots = inTask() ? reposEdited(ctx.cwd) : new Set<string>();
-      roots.add(root);
-      const before = verificationScope(roots, base);
-      if (!before.addons.has(addon)) throw new Error("No changed addon at " + addon);
-      const checkout = path.dirname(ODOO_SKILLS_DIR);
-      const workspace = path.dirname(checkout);
-      const runner = fileURLToPath(new URL("./odoo_tools/check_addon.py", import.meta.url));
-      const argv = ["PYTHONPATH=" + checkout, path.join(workspace, ".venv/bin/python"), "-B", runner, addon, "--base", base];
-      if (params.database !== undefined) {
-        if (!/^test_[a-zA-Z0-9_]{1,58}$/.test(params.database)) throw new Error("Expected a test_* database.");
-        verified.delete(addon);
-        failedChecks.delete(addon);
-        argv.push("--database", params.database, "--config", path.join(workspace, "config/odoo.conf"), "--logs", LOG_DIR);
-        if (params.port) argv.push("--port", String(params.port));
-        if (params.visual) argv.push("--visual");
-      }
-      const since = inTask() ? requestSeq : 0;
-      onUpdate?.({ content: [{ type: "text", text: "Checking " + addon }], details: {} });
-      const result = await pi.exec("env", argv, { cwd: checkout, signal, maxBuffer: 1024 * 1024 });
-      signal?.throwIfAborted();
-      const fail = (detail: string): never => {
-        if (params.database && since && since === requestSeq) {
-          failedChecks.set(addon, { digest: before.digest, reason: clip(detail.split("\n")[0], 500) });
-        }
-        throw new Error("Verification failed for " + addon + "\n" + detail);
+  // Only odoo-tools can submit a full run. Keep the contract, review lifetime
+  // and screenshot bookkeeping here, independent of command execution.
+  pi.events.on(REVIEW_CONTEXT, data => {
+    if (!inTask()) return;
+    (data as ReviewRequest).resolve = (addon, cwd) => {
+      const file = currentFile();
+      if (!file) throw new Error("Missing task requirements.");
+      const current = parseTask(file).task;
+      if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
+      const generation = reviewGeneration;
+      const since = requestSeq;
+      return {
+        base: current.base.commit,
+        roots: reposEdited(cwd),
+        invalidate() {
+          verified.delete(addon);
+          failedChecks.delete(addon);
+        },
+        record(digest, outcome) {
+          if (!since || since !== requestSeq || generation !== reviewGeneration || !inTask()) return;
+          if ("reason" in outcome) {
+            failedChecks.set(addon, { digest, reason: clip(outcome.reason.split("\n")[0], 500) });
+            return;
+          }
+          verified.set(addon, { digest, screenshots: outcome.screenshots });
+          requirementsRevisionAtEvidence = fileRevision(file);
+          for (const image of outcome.screenshots) inspected.delete(image);
+          if (!editedDirs.has(addon)) {
+            editedDirs.add(addon);
+            persist();
+          }
+        },
       };
-      if (result.code || result.killed || result.truncated) {
-        fail((result.stderr || result.stdout || "Verifier exited without output").trim().slice(-3000));
-      }
-      const report = JSON.parse(result.stdout) as { module: string; checks: string[]; commands?: string[]; screenshots: string[] };
-      if (report.module !== path.basename(addon) || !report.checks.length || (params.database && !report.commands?.length)) {
-        throw new Error("Incomplete verification result for " + addon);
-      }
-      if (params.database && since && since === requestSeq) {
-        if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        verified.set(addon, { digest: before.digest, screenshots: report.screenshots });
-        if (plan) requirementsRevisionAtEvidence = fileRevision(plan.file);
-        for (const image of report.screenshots) inspected.delete(image);
-        if (!editedDirs.has(addon)) {
-          editedDirs.add(addon);
-          persist();
-        }
-      }
-      const text = [report.module, ...report.checks, ...report.screenshots, ...(report.commands ?? [])].join("\n");
-      return { content: [{ type: "text", text: clip(text, 12_000) }], details: report };
-    },
+    };
   });
 
   const staleReviews = () => {

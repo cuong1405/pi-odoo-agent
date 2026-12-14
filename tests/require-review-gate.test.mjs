@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { injection, withTaskScope } from "./task-scope.mjs";
+import { injection, withTaskScope, toolsSource } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
@@ -32,7 +32,7 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const repo = path.join(root, "repo");
     const skills = path.join(root, "skills");
-    const upstream = path.join(root, "upstream-skills");
+    const upstream = path.join(root, "odoo", "skills");
     const logs = path.join(root, "log");
     const file = path.join(logs, "migration_requirements.json");
     function put(target, text) {
@@ -64,8 +64,9 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         previous[key] = process.env[key];
         process.env[key] = value;
     }
-    let extension;
+    let extension, tools;
     try {
+        tools = await import(`data:text/javascript;base64,${Buffer.from(toolsSource).toString("base64")}#${root}`);
         extension = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${root}`);
     } finally {
         for (const [key, value] of Object.entries(previous)) {
@@ -74,14 +75,30 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         }
     }
     const handlers = new Map();
+    const bus = new Map();
     const pi = {
-        registerTool: tool => { h.verify = params => tool.execute("check", params, undefined, undefined, ctx); },
+        events: { on: (name, fn) => bus.set(name, fn), emit: (name, data) => bus.get(name)?.(data) },
+        registerTool: tool => {
+            (h.tools ??= {})[tool.name] = params => tool.execute("check", params, undefined, undefined, ctx);
+            h.verify = h.tools.odoo_verify;
+        },
         exec: (...args) => h.exec(...args),
-        on: (name, handler) => { handlers.set(name, handler); return () => handlers.delete(name); },
+        on: (name, handler) => {
+            if (!handlers.has(name)) handlers.set(name, new Set());
+            handlers.get(name).add(handler);
+            return () => handlers.get(name)?.delete(handler);
+        },
         appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data: structuredClone(data) }),
         sendMessage: message => h.messages.push(message),
     };
-    extension.default(pi);
+    const load = () => {
+        handlers.clear();
+        bus.clear();
+        extension.default(pi);
+        assert.equal(h.verify, undefined, "review gate must not register the verifier");
+        tools.default(pi);
+    };
+    load();
     const ctx = h.ctx = {
         cwd: repo,
         isIdle: () => false,
@@ -93,12 +110,15 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
             h.compaction = h.emit("session_compact").then(onComplete);
         },
     };
-    h.emit = (name, event = {}) => {
+    h.emit = async (name, event = {}) => {
         if (name === "before_agent_start") {
-            event.systemPromptOptions = { selectedTools: ["odoo_verify"], toolGuidelines: {} };
-            h.rules = event.systemPromptOptions.toolGuidelines;
+            event.systemPromptOptions = { selectedTools: ["odoo_verify"], sections: {} };
+            h.rules = event.systemPromptOptions.sections;
         }
-        return handlers.get(name)?.(event, ctx);
+        for (const handler of handlers.get(name) ?? []) {
+            const result = await handler(event, ctx);
+            if (result) return result;
+        }
     };
     let call = 0;
     h.write = async (target, text, isError = false) => {
@@ -138,7 +158,8 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         return decision;
     };
     h.reload = async (resume = true) => {
-        extension.default(pi);
+        delete h.verify;
+        load();
         await h.emit("session_start");
         if (resume) await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
     };
@@ -400,7 +421,7 @@ async function addonFixture(t) {
     h.commit();
     await h.saveReview({ ...h.review(), reviewedFiles: ["__manifest__.py", "models/loan.py"] });
     h.params = { addon: h.repo, database: "test_repo" };
-    h.report = { module: "repo", checks: ["passed"], commands: ["odoo-bin -u repo"], screenshots: [] };
+    h.report = { module: "repo", checks: ["passed"], log: "/logs/qa.json", commands: ["odoo-bin -u repo"], screenshots: [] };
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
         assert.ok(args.includes(h.task.base.commit));
@@ -647,7 +668,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
 
 test("normal prompts and recovery cannot resume an open task or record new work", async t => {
     const h = await harness(t);
-    assert.match(h.rules.odoo_verify[0], /odoo_verify/);
+    assert.match(h.rules.odoo_workflow, /odoo_verify/);
     const entries = h.entries.length;
     const messages = h.messages.length;
     await h.reload(false);
@@ -706,6 +727,71 @@ test("voluntary verification uses only working changes and never submits task ev
     await h.finish();
     await h.read(reviewSkill);
     await h.read(guideline);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+});
+
+test("only the full verifier submits evidence and a fixture change revokes it", async t => {
+    const h = await addonFixture(t);
+    const verify = h.exec;
+    const addon = h.repo;
+    const run = (tool, input) => {
+        h.exec = (command, args) => {
+            assert.equal(command, "env");
+            assert.ok(args.some(arg => arg.endsWith("/odoo_tools/operations.py")));
+            assert.equal(args.at(-5), tool);
+            assert.equal(args.at(-4), addon);
+            assert.deepEqual(JSON.parse(args.at(-1)), input);
+            return { code: 0, stdout: "OK" };
+        };
+        return h.tools[tool]({ addon, ...input });
+    };
+    await run("odoo_test", { selector: "TestLoan.test_read" });
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    h.exec = verify;
+    const result = await h.verify(h.params);
+    assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
+    await run("odoo_shell", { action: "create", model: "res.partner", values: { name: "Fixture" } });
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    h.exec = verify;
+    await h.verify(h.params);
+    await run("odoo_test", { selector: "TestLoan.test_read" });
+    await run("odoo_shell", { action: "read", model: "res.partner", fields: ["name"] });
+    h.task.review.results[0].evidence = "Read the partner name after upgrade.";
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("verification is bound to the addon database and active contract", async t => {
+    const h = await addonFixture(t);
+    h.exec = () => assert.fail("invalid scope must never start a process");
+    await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /test_repo/);
+    await assert.rejects(h.verify({ addon: h.repo, visual: true }), /database/);
+    h.task.task = "Replace the task";
+    writeFileSync(h.file, JSON.stringify(h.task));
+    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "install" }), /original contract/);
+});
+
+test("tool errors preserve a short diagnosis and log location", async t => {
+    const h = await addonFixture(t);
+    h.exec = () => ({ code: 1, stderr: "suite failed (/logs/qa.log)\n" + "frame\n".repeat(2000) + "AccessError" });
+    await assert.rejects(h.verify(h.params), error => {
+        assert.match(error.message, /qa.log/);
+        assert.match(error.message, /AccessError$/);
+        return error.message.length < 1300;
+    });
+});
+
+test("failed focused replay invalidates full evidence even without a source edit", async t => {
+    const h = await addonFixture(t);
+    await h.verify(h.params);
+    h.exec = () => ({ code: 1, stderr: "TestLoan.test_read failed" });
+    await assert.rejects(h.tools.odoo_test({ addon: h.repo, selector: "TestLoan.test_read" }), /test_read failed/);
     await h.saveReview(h.task.review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);

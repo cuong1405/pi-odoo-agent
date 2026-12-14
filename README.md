@@ -63,82 +63,60 @@ a skill mention, a file read or a previous task alone cannot activate it.
 Automatic review and recovery turns inherit the task. A plain user prompt,
 including steering, turns off the workflow and leaves the saved task intact.
 
-Both Odoo tools remain available on ordinary prompts. Pi can call them as
-needed without automatic indexing, script checks, requirements tracking or
+Odoo tools remain available on ordinary prompts. Pi can call them as
+needed without Odoo shell routing, requirements tracking or
 review reminders. Outside a task, `odoo_verify` checks uncommitted changes
 against HEAD and records no review evidence. The shell edit guard, Kilo
 recovery and screenshot tool remain global.
 
-## Finding Odoo tools
+## Running Odoo operations
 
-Install `extensions/odoo_tools/task-scope.ts` with both TypeScript extensions
-and `extensions/odoo_tools/cli_help.py` alongside it for discovery.
-Each can run independently. For an injected task, `odoo-tools.ts` indexes the
-reference checkout before the first model request. Pi lists the Odoo tools
-alongside its built-ins and adds their task rules to the system prompt.
-Use `odoo_tools` to find Odoo commands and framework APIs,
-`read` to inspect files and `git grep` to trace callers across addon repositories.
-The inventory stays out of session messages. Later calls reuse it until Git HEAD
-changes. Use `refresh: true` for local changes to tracked files.
+Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
+`require-review-gate.ts` together. Reload Pi after copying them. The tools
+extension owns execution and shell routing. In an injected task,
+addon operations use the review gate's pinned contract and Git base. The gate
+accepts evidence only from the full verifier during a live review.
 
-Before custom scripting, search `odoo_tools` with a nonempty `query` for the
-operation. A completed search with zero matches counts. Startup indexing,
-category listings and failed searches do not. Use an applicable native tool
-when available and reuse Odoo APIs for work that still needs a script.
+Each addon call takes `addon`, the directory of a single custom module. Database
+operations derive `test_<module>` and use the workspace config and a fresh log.
+Only full verification takes an explicit `database` and it must match the addon.
+The model sees concise results and paths to details. Execution tools run sequentially.
 
-In an Odoo task, the extension checks temporary script writes, edits and common
-shell invocations, including inline Python and heredocs. One search covers the
-current task prompt and its automatic review retries. A new skill invocation,
-session reload, tree switch or newly indexed checkout revision requires a fresh
-search. Native Odoo commands, addon edits and ordinary file reads stay available.
-The hook checks that a search ran. Pi judges which results fit the task.
+| Tool | When to use | Example inputs in addition to `addon` |
+|---|---|---|
+| `odoo_module` | Check status, install without demo, upgrade or preview module changes | `{"action":"preview-upgrade"}` |
+| `odoo_shell` | Count or read records under an actor, or commit one fixture | `{"action":"read","model":"res.partner","fields":["name"],"limit":2}` |
+| `odoo_test` | Reproduce or retest a Python failure or run the addon's Hoot tests | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
+| `odoo_verify` | Check edits or run the full suite for review | `{}` or `{"database":"test_loan"}` |
+| `odoo_server` | Start a loopback browser session or stop its process | `{"action":"start"}` |
+| `odoo_data` | Run an installed populate blueprint, multiply existing records or neutralize QA data | `{"action":"duplicate","model":"res.partner","factor":2}` |
+| `odoo_db` | Initialize, dump with filestore, or drop the QA database after review | `{"action":"dump"}` |
+| `odoo_i18n` | Activate a language, import from the addon, or export to logs | `{"action":"import","language":"vi","file":"i18n/vi.po"}` |
+| `odoo_source` | Count lines or preview a scaffold or one migration in a private copy | `{"action":"upgrade_code","script":"20.0-00-search-date-filters.py"}` |
+| `odoo_web` | Refresh private web config or rebuild isolated tooling | `{"action":"refresh"}` without `addon` |
 
-Pi chooses interactive answers from the requirements, guidelines and source.
-It supplies flags or stdin itself. Discovery grants no permission to change
-protected databases or run unrelated administrative scripts.
+For `odoo_shell`, use `user` for a non-superuser XML ID. It defaults to
+`base.user_admin`. Use addon tests for workflows requiring arbitrary business
+actions. For scaffolding, pass the intended unused directory. Apply selected
+preview changes with Pi's edit and write tools. Stop the session's server before
+testing, upgrading or dropping a database.
 
-Start with `odoo_tools {}` to browse or search directly. The extension uses
-Odoo's `help` registry and requests `--help` from registered Community commands
-in one Python process. It walks nested parsers and indexes shared server
-flags once under `server`. Use a trusted checkout because this runs CLI help
-handlers. The extension reads standalone scripts as text without executing them.
-
-| Call to `odoo_tools` | Result |
-|---|---|
-| `{}` | Checkout revision, counts, CLI commands, subcommands and script names |
-| `{"kind":"script","query":"icon fonts material symbols"}` | Find a script by its purpose, even when the name omits some terms |
-| `{"path":"addons/web/tooling","kind":"shell"}` | Shell scripts and hooks throughout this directory |
-| `{"kind":"cli","query":"test tags run single test class method"}` | Ranked partial matches including the native test selector and its syntax |
-| `{"command":"module"}` | The command, all subcommands and their options |
-| `{"command":"module upgrade","query":"newer version"}` | Narrow to an option by its description |
-| `{"path":"addons/mail","kind":"python","source":true,"query":"notification resend"}` | Search file contents recursively within one addon |
-| `{"kind":"python","query":"def convert_xml_import","source":true}` | Python files containing both literal terms |
-
-Queries match case-insensitive literal substrings in paths, names, CLI help
-and script contents. Each script search combines the path with terms found
-in the same block of text between blank lines. This keeps unrelated words
-in large files from hiding useful results. Use `source: true` to match terms
-anywhere in one file. If no result contains every term, Pi sees partial matches
-ordered by how many distinct terms matched. Each partial result lists those
-terms. Set `partial: false` to require every term. Filters always apply.
-
-The `script` filter groups shell scripts, hooks, Python entry point candidates,
-upgrade scripts and npm scripts. Results retain their individual kinds.
-`python` includes every tracked `.py` file. Counts overlap. Use `source: true`
-for a contents-only search across indexed files, including framework helpers.
-Use `path` relative to Community to narrow any search. Search custom addons
-in their own repository. Results use `limit` and `offset`, with 15 entries by
-default and at most 50 entries or 12 KiB per page.
+Pi exposes the operation schemas directly. An injected task adds a short workflow
+section and routes recognized Bash launches of native commands, scripts and
+checks to the dedicated tools. The hook covers common invocations and does
+not provide shell isolation. Use `read` to inspect files and `git grep` to trace
+callers. For migration previews, select the exact script filename from the
+Community checkout's `odoo/upgrade_code/` directory.
 
 ## Automated verification
 
-The review gate registers `odoo_verify`. Copy its Python helpers alongside the
-extension. Run the setup script with Git, npm, uv and the workspace virtualenv
-available. It runs the checkout's web installer in a separate Git directory,
+The tools extension registers `odoo_verify`. Run the setup script with Git,
+npm, uv and the workspace virtualenv available. It runs the checkout's web
+installer in a separate Git directory,
 answers its Enterprise prompt with `n`, and installs the Pylint and docstring
 dependencies there. The checks use that installation for all custom addons.
 The reference checkout, its Git hooks and the addon repositories stay unchanged.
-Rerun setup after web tooling changes. The default location is
+For stale config use `odoo_web` refresh. Rebuild after package changes. The default location is
 `~/src/odoo/.pi-odoo-checks/current`. Set `ODOO_CHECK_TOOLS` to override the parent
 directory for both setup and Pi. Older build directories stay available for rollback.
 
@@ -149,7 +127,7 @@ directory for both setup and Pi. Older build directories stay available for roll
 | Add `"visual":true` | Require a visual class and PNGs. Existing `Test...Visual` classes always run separately. |
 
 The paths above are relative to Pi's working directory. Use an absolute path if
-needed. The tool accepts an optional HTTP `port`. It drops only the random scratch
+needed. The tool chooses a free port or accepts an HTTP `port`. It drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
 The checker verifies installation and test execution. The `odoo-verification`
 skill covers business scenarios, populated upgrades and failure diagnosis.
@@ -216,7 +194,7 @@ the trigger to that window minus the reserve; unknown usage skips gate compactio
 This changes only the gate's budget, not the model's actual context capacity or
 Pi's native compaction settings. The separate `auto-recover` policy below still applies.
 
-Run the isolated extension lifecycle tests with Node 22.20 or later:
+Run the isolated extension lifecycle tests with Node 22.20 or later built with TypeScript stripping support.
 
 ```bash
 node --test tests/*.test.mjs

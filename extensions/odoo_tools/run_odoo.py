@@ -1,9 +1,11 @@
-"""Execute the final Odoo checks. Only the generated scratch database is disposable."""
+"""Native runner shared by focused operations and final checks."""
 
 import ast
+import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,13 +46,30 @@ def installed(database, name):
             raise ValueError(f'Install {name} on {database} before running its suite')
 
 
-def verify(args, manifest, registry, changes, report, build):
-    module = manifest.name
-    addon = Path(manifest.path)
+def prerequisites(database):
+    """Check availability before creation. Repair missing pg_trgm in the QA DB only."""
+    exists = db.exist(database)
+    with sql_db.db_connect(database if exists else tools.config['db_system']).cursor() as cr:
+        cr.execute("SELECT name, installed_version FROM pg_available_extensions WHERE name IN ('pg_trgm', 'unaccent')")
+        available = dict(cr.fetchall())
+        required = {'pg_trgm', 'unaccent'} if tools.config['unaccent'] else {'pg_trgm'}
+        if missing := required - available.keys():
+            raise ValueError(f'Missing PostgreSQL extensions: {sorted(missing)}')
+        if exists:
+            if not available['pg_trgm']:
+                cr.execute('CREATE EXTENSION IF NOT EXISTS pg_trgm')
+            if not db.has_trigram(cr) or (tools.config['unaccent'] and not db.has_unaccent(cr)):
+                raise ValueError(f'Check pg_trgm and configured unaccent on {database}')
+
+
+def free_port(port):
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', port or 0))
+        return sock.getsockname()[1]
+
+
+def runner(args, module, report, build):
     checkout = Path(tools.config.root_path).parent
-    if not db.exist(args.database):
-        raise ValueError(f'Create and populate {args.database} with -i {module} --without-demo first')
-    installed(args.database, module)
     args.logs.mkdir(parents=True, exist_ok=True)
     browser = '/snap/chromium/current/usr/lib/chromium-browser/chrome'
     env = {
@@ -65,33 +84,64 @@ def verify(args, manifest, registry, changes, report, build):
         entry = [str(checkout / 'odoo-bin')]
         if stage == 'install_lint':
             entry = [str(Path(__file__).with_name('scoped_lint.py')), module]
-        argv = [sys.executable, '-B', *entry, *command, '-c', str(args.config), '-d', database, *options]
+        config = ['-c', str(args.config)]
+        if command == ('db',):
+            argv = [sys.executable, '-B', *entry, 'db', *config, *options]
+        else:
+            discovery = ['--addons-path=addons'] if command == ('populate',) else []
+            argv = [sys.executable, '-B', *entry, *discovery, *command, *config, '-d', database, *options]
         if not command or command == ('shell',):
-            argv += ['--log-handler=:INFO', f'--logfile={log}']
-            if args.port:
-                argv += [f'--http-port={args.port}']
+            argv += ['--log-handler=:INFO', f'--logfile={log}', f'--db-filter=^{database}$', '--http-interface=127.0.0.1']
             if not command:
-                argv += ['--stop-after-init']
+                argv += ['--stop-after-init', f'--http-port={free_port(args.port)}']
         if tags:
             argv += ['--test-enable', '--test-tags', tags]
-        with log.open('x') as output:
-            result = subprocess.run(
-                argv, input=script, text=True, env=env, check=False,
-                stdout=subprocess.PIPE if not command or script else output, stderr=subprocess.STDOUT,
-            )
+        log.touch(exist_ok=False)
+        report.setdefault('logs', []).append(str(log))
+        result = subprocess.run(
+            argv, input=script, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env={**env, 'PGDATABASE': database, 'ODOO_LOGFILE': str(log)},
+        )
+        if result.stdout:
+            with log.open('a') as output:
+                output.write(result.stdout)
         text = log.read_text(errors='replace')
-        if result.returncode and not text:
-            raise ValueError(f'{stage} exit {result.returncode} ({log}): {(result.stdout or "")[-1200:]}')
         try:
             summary = check_log(text, database, module, tests=bool(tags))
         except ValueError as exc:
             raise ValueError(f'{stage} failed ({log})\n{exc}') from exc
         if result.returncode:
             raise ValueError(f'{stage} exit {result.returncode} ({log}): {(result.stdout or text)[-1200:]}')
-        report['checks'].append(summary or f'{stage} passed ({log})')
+        count = re.search(r'of (\d+) tests', summary)
+        report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))
         return text
 
+    return run
+
+
+def executed(text, module):
+    starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', text)
+    skipped = re.findall(r': skipped (\w+\.\w+) :', text)
+    return set(starts).difference(skipped), skipped
+
+
+def hoot_result(text):
+    result = re.findall(r'\[HOOT\] Passed ([1-9]\d*) tests? \(([1-9]\d*) assertions?', text)
+    if not result:
+        message = 'No passing Hoot assertions'
+        raise ValueError(message)
+    return f'Hoot {sum(int(n) for n, _ in result)} tests, {sum(int(n) for _, n in result)} assertions'
+
+
+def verify(args, manifest, registry, changes, report, build):
+    module = manifest.name
+    addon = Path(manifest.path)
+    if not db.exist(args.database):
+        raise ValueError(f'Create and populate {args.database} with odoo_module install and odoo_shell first')
+    prerequisites(args.database)
+    installed(args.database, module)
+    run = runner(args, module, report, build)
     # The install process scopes native checks to declarations from this addon.
     # Test the real task database separately, so lint counts can never satisfy the suite.
     scratch = 'test_pi_' + uuid.uuid4().hex
@@ -111,7 +161,7 @@ def verify(args, manifest, registry, changes, report, build):
         started = set(re.findall(r': Starting (\w+\.\w+) \.\.\.', text))
         skipped = set(re.findall(r': skipped (\w+\.\w+) :', text))
         if missing := required - (started - skipped):
-            raise ValueError(f'Native checks did not run: {sorted(missing)}')
+            raise ValueError(f'Native checks did not run ({report["logs"][-1]}): {sorted(missing)}')
         if manifest.get('assets'):
             script = Path(__file__).with_name('check_bundles.py').read_text()
             run('assets', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
@@ -137,20 +187,24 @@ def verify(args, manifest, registry, changes, report, build):
     tags = [f'/{module}', *(f'-:{cls}' for cls in visuals)]
     suite = run('suite', args.database, '-u', module, tags=','.join(tags))
     # Cross-module Hoot wrappers can return early and inflate the Python result count.
-    starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', suite)
-    skipped = re.findall(r': skipped (\w+\.\w+) :', suite)
+    ran, skipped = executed(suite, module)
     if skipped:
         report['checks'].append(f'Skipped: {skipped[:10]}')
-    if not set(starts).difference(skipped) and not hoot:
-        raise ValueError(f'No executed test from {module} in the module suite. {report["commands"][-1]}')
+    if not ran and not hoot:
+        raise ValueError(f'No executed test from {module} in the module suite. {report["logs"][-1]}')
     if hoot:
         web = run('hoot', args.database, tags=f'hoot/{module}')
-        if not re.search(r'\[HOOT\] Passed [1-9]\d* tests? \([1-9]\d* assertions?', web):
-            raise ValueError(f'No passing Hoot assertions for {module}. {report["commands"][-1]}')
-        report['checks'].extend(re.findall(r'\[HOOT\] Passed .+', web))
+        report['checks'][-1] = hoot_result(web)
     for cls in visuals:
         visual = run('visual', args.database, '-u', module, tags=f'/{module}:{cls}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.M)
         if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
-            raise ValueError(f'{cls}: skipped or missing PNG. {report["commands"][-1]}')
+            raise ValueError(f'{cls}: skipped or missing PNG. {report["logs"][-1]}')
         report['screenshots'].extend(images)
+
+    # Keep the command list and stage paths off the model's context.
+    log = args.logs / f'{module}_verify_{uuid.uuid4().hex}.json'
+    log.write_text(json.dumps(report, indent=2))
+    report.pop('commands')
+    report.pop('logs')
+    report['log'] = str(log)

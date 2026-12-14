@@ -1,6 +1,5 @@
 """Integration tests against the reference checkout and private tooling. No database needed."""
 
-import json
 import subprocess
 import sys
 import tempfile
@@ -10,7 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from check_addon import CHECKOUT, lint_cases
-from run_odoo import check_log
+from operations import lifecycle, shell_script, validate
+from run_odoo import check_log, hoot_result
 from scoped_lint import AddonRegistry, scoped_method
 
 from odoo import models
@@ -18,18 +18,48 @@ from odoo import models
 from odoo.addons.test_lint.tests import test_override_signatures
 
 
-class CliHelpTest(unittest.TestCase):
-    def test_odoo_registry_options_and_subcommands(self):
-        script = Path(__file__).resolve().parents[1] / 'extensions/odoo_tools/cli_help.py'
-        rows = json.loads(subprocess.check_output([sys.executable, '-B', script], cwd=CHECKOUT))
-        tags = [(name, help_text) for _, name, flag, help_text in rows if '--test-tags' in flag]
-        self.assertEqual([name for name, _ in tags], ['server'])
-        self.assertIn('[:class][.method]', tags[0][1])
-        self.assertTrue(any(name == 'module upgrade' and flag == '--outdated' for _, name, flag, _ in rows))
-        self.assertTrue(any(name == 'db init' and flag == '--with-demo' for _, name, flag, _ in rows))
-        self.assertTrue(any(file == 'addons/populate/cli/populate.py' and name == 'populate' and flag
-                            for file, name, flag, _ in rows))
-        self.assertFalse(any('admin_passwd' in flag for _, _, flag, _ in rows))
+class OperationTest(unittest.TestCase):
+    def test_rejects_cross_scope_and_mismatched_arguments(self):
+        for tool, params in [
+            ('odoo_db', {'action': 'drop', 'database': 'pouet'}),
+            ('odoo_module', {'action': 'install', 'flags': '-u all'}),
+            ('odoo_test', {'selector': 'TestA.test_foo,/base'}),
+            ('odoo_test', {'selector': 'TestA', 'mode': 'reset'}),
+            ('odoo_shell', {'action': 'read', 'model': 'res.partner'}),
+            ('odoo_shell', {'action': 'count', 'model': 'res.partner', 'values': {}}),
+            ('odoo_data', {'action': 'duplicate', 'model': 'res.partner'}),
+            ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po'}),
+            ('odoo_source', {'action': 'upgrade_code'}),
+            ('odoo_server', {'action': 'start', 'port': 65536}),
+        ]:
+            with self.subTest(tool=tool), self.assertRaises(ValueError):
+                validate(tool, params)
+
+    @patch('operations.installed')
+    def test_focused_execution_needs_the_requested_test(self, _installed):
+        started = ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...'
+        for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('test_send', 'test_read'),
+                     started + '\n: skipped TestLoan.test_send : disabled'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'did not execute'):
+                lifecycle(lambda *a, **kw: text, 'probe', 'test_probe', 'run', 'TestLoan.test_send')
+        for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe', '--without-demo'))]:
+            def run(stage, database, *args, tags):
+                self.assertEqual((stage, database, args, tags), ('focused', 'test_probe', options, '/probe:TestLoan.test_send'))
+                return started
+
+            self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan.test_send'))
+
+    def test_hoot_requires_assertions_and_summarizes_both_browsers(self):
+        with self.assertRaises(ValueError):
+            hoot_result('[HOOT] Passed 2 tests (0 assertions)')
+        text = '[HOOT] Passed 2 tests (4 assertions, total time: 00:00:02)\n[HOOT] Passed 1 test (1 assertion)'
+        self.assertEqual(hoot_result(text), 'Hoot 3 tests, 5 assertions')
+
+    def test_shell_treats_fixture_input_as_data(self):
+        values = {'name': "O'Connor\nraise RuntimeError()"}
+        code = shell_script({'action': 'create', 'model': 'res.partner', 'values': values})
+        compile(code, '<odoo shell>', 'exec')
+        self.assertIn(repr(values), code)
 
 
 class AddonScopeTest(unittest.TestCase):
