@@ -431,6 +431,66 @@ async function addonFixture(t) {
     return h;
 }
 
+function nextSteps(h) {
+    const message = h.messages.at(-1).content;
+    assert.match(message, /Next steps, highest priority first:/);
+    return message.match(/^\d+\. .+$/gm);
+}
+
+test("one follow-up covers the final run, any images and the last evidence save", async t => {
+    const h = await addonFixture(t);
+    await h.finish();
+    const steps = nextSteps(h);
+    assert.equal(steps.length, 3);
+    assert.match(steps[0], /^1\. Run odoo_verify .*database=test_repo/);
+    assert.match(steps[1], /^2\. Inspect any returned screenshots with describe_screenshot/);
+    assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
+    await h.emit("session_compact");
+    assert.deepEqual(nextSteps(h), steps);
+
+    const count = h.messages.length;
+    h.report.screenshots = ["/tmp/thread.png", "/tmp/attachment.png"];
+    await h.verify({ ...h.params, visual: true });
+    for (const image of h.report.screenshots) {
+        await h.emit("tool_result", { toolName: "describe_screenshot", input: { path: image }, isError: false });
+    }
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.equal(h.messages.length, count);
+    assert.equal(h.state().status, "complete");
+});
+
+test("an absent review is requested before verification and saved last", async t => {
+    const h = await addonFixture(t);
+    await h.saveReview(null);
+    await h.finish();
+    const steps = nextSteps(h);
+    assert.match(steps[0], /^1\. Resume the requested odoo-review/);
+    assert.match(steps[1], /^2\. Run odoo_verify/);
+    assert.match(steps[2], /^3\. Inspect any .*describe_screenshot/);
+    assert.match(steps[3], /^4\. Save a fresh review .*after all checks/);
+    assert.notEqual(h.state().status, "complete");
+});
+
+test("a business failure after a passing suite explains when to rerun it", async t => {
+    const h = await addonFixture(t);
+    await h.verify(h.params);
+    h.task.review.results[0].passes = false;
+    await h.saveReview(h.task.review);
+    await h.finish();
+    const steps = nextSteps(h);
+    assert.match(steps[0], /Every MUST must pass/);
+    assert.match(steps.at(-3), /If fixes change code or fixtures, rerun full odoo_verify/);
+    assert.match(steps.at(-2), /describe_screenshot/);
+    assert.match(steps.at(-1), /save review\.results last/);
+
+    // Correcting a verdict without changing the code leaves the verified run valid.
+    h.task.review.results[0].passes = true;
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
 test("a green JSON review and static checks cannot substitute for the final suite", async t => {
     const h = await addonFixture(t);
     await h.verify({ addon: h.repo });
@@ -449,6 +509,8 @@ test("a green JSON review and static checks cannot substitute for the final suit
     await h.finish();
     assert.notEqual(h.state().status, "complete", "The previous review predates the fix and the final suite");
     assert.match(h.messages.at(-1).content, /review.results.*after/i);
+    assert.equal(nextSteps(h).length, 1);
+    assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|Run odoo_verify/);
     h.task.review.results[0].evidence = "Portal write on the confirmed loan raised AccessError on the final run";
     await h.saveReview(h.task.review);
     await h.finish();
@@ -482,10 +544,16 @@ test("a failed verification retains its blocker across compaction and fresh log 
         await h.finish();
         const content = h.messages.at(-1).content;
         assert.match(content, /install_lint failed/);
-        assert.doesNotMatch(content, /save review\.results/);
+        if (attempt < 4) {
+            const steps = nextSteps(h);
+            assert.match(steps[0], /Diagnose .*Run odoo_verify/);
+            assert.match(steps[1], /describe_screenshot/);
+            assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
+        }
         assert.notEqual(h.state().status, "complete");
     }
     assert.match(h.messages.at(-1).content, /Review gate stalled/);
+    assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|save review\.results/i);
 });
 
 test("inspection is required only for actual screenshots from a verified run", async t => {
@@ -497,7 +565,11 @@ test("inspection is required only for actual screenshots from a verified run", a
     await inspect("/tmp/second.png", true);
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /second\.png/);
+    const steps = nextSteps(h);
+    assert.equal(steps.length, 2);
+    assert.match(steps[0], /^1\. Inspect .*describe_screenshot.*second\.png/);
+    assert.doesNotMatch(steps[0], /first\.png/);
+    assert.match(steps[1], /^2\. .*save review\.results last/);
     await inspect("/tmp/second.png", false);
     await h.finish();
     assert.notEqual(h.state().status, "complete", "The recorded verdict predates inspection of the second image");
@@ -647,7 +719,10 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     await h.saveReview(review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Every MUST must pass/);
+    const steps = nextSteps(h);
+    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*Run odoo_verify.*describe_screenshot.*save review\.results last/s);
     await h.emit("session_compact");
+    assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Portal users cannot edit a confirmed loan/);
     assert.match(h.messages.at(-1).content, /F1/);

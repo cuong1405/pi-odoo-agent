@@ -49,8 +49,8 @@
  *  - Task state: requirements (MUST/SHOULD counts), the review if it was written (met count,
  *    each unmet MUST with its text and Check, open findings), and per repo the commits since
  *    `base.commit` and the uncommitted files.
- *  - Next steps, highest priority first: no review -> write it; unmet MUSTs; open findings;
- *    the 90% bar; changed files missing from the review; format problems.
+ *  - Next steps: review corrections, final addon runs, any returned screenshots, then
+ *    the evidence save. Conditional instructions do not count as unresolved problems.
  *
  * Compaction. Before sending a continuation, the gate compacts the session (`ctx.compact`,
  * from `agent_settled`) when measured context exceeds a simulated 262,144-token window
@@ -393,9 +393,9 @@ function list(items: string[], cap = 25): string {
 /**
  * What is wrong with the review, most urgent first: work on the task itself (unmet MUSTs, open
  * findings, the 90% bar), then the files the review misses, then problems of its format. With
- * no review written since the request the one step is to write it.
+ * no fresh review, resume it before final verification and save it last.
  */
-function checkReview(c: ReviewContext): { problems: Problem[]; review?: Review } {
+function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; review?: Review; mayNeedFix?: boolean } {
   const problems: Problem[] = [];
   const add = (priority: number, text: string) => problems.push({ priority, text });
   const file = c.requirementsFile;
@@ -410,14 +410,13 @@ function checkReview(c: ReviewContext): { problems: Problem[]; review?: Review }
   const { review } = task;
   const fresh = c.freshness;
   const stale = fresh && review && isStaleReview(review, mtime, fresh.requestTime, fresh.staleReviews);
-  if (!review || stale) {
-    add(0, `Record a fresh review in the review field of ${file}, using ${REQUIREMENTS_SCHEMA}.`);
-  }
-
   if (fresh && !fresh.skillReadAfterRequest) {
-    add(5, `Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
+    add(0, `Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
   }
-  if (!review || stale) return { problems };
+  if (!review || stale) {
+    add(0, "Resume the requested odoo-review. Check the full diff and each requirement.");
+    return { problems, task, mayNeedFix: true };
+  }
 
   if (fresh) {
     const unread = [...new Set(review.guidelinesRead)].filter((f) => !fresh.guidelineReadsAfterRequest.has(f));
@@ -442,7 +441,8 @@ function checkReview(c: ReviewContext): { problems: Problem[]; review?: Review }
     add(1, `Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
   }
   const met = task.requirements.length - notMet.length;
-  if (met / task.requirements.length < MIN_MET_RATIO) {
+  const belowTarget = met / task.requirements.length < MIN_MET_RATIO;
+  if (belowTarget) {
     add(3, `Only ${met}/${task.requirements.length} requirements pass with evidence ` +
       `(need ${MIN_MET_RATIO * 100}%). Unmet: ${list(notMet.map(label))}.`);
   }
@@ -475,20 +475,24 @@ function checkReview(c: ReviewContext): { problems: Problem[]; review?: Review }
   }
   const open = review.findings.filter((f) => f.status !== "fixed" || !hasRealCommit(f.fixCommit, c.roots));
   const fixed = review.findings.length - open.length;
-  if (review.findings.length && fixed / review.findings.length < MIN_FIXED_RATIO) {
+  const needsFix = review.findings.length > 0 && fixed / review.findings.length < MIN_FIXED_RATIO;
+  if (needsFix) {
     const details = open.map((f) => `#${f.id} ${f.file}:${f.location} ` +
       `(${f.status === "fixed" ? "unreachable or missing fixCommit" : f.status})`);
     add(2, `Only ${fixed}/${review.findings.length} findings are fixed with a reachable commit ` +
       `(need ${MIN_FIXED_RATIO * 100}%). Open: ${list(details)}.`);
   }
-  return { problems: problems.sort((x, y) => x.priority - y.priority), review };
+  return {
+    problems: problems.sort((x, y) => x.priority - y.priority), task, review,
+    mayNeedFix: unmetMust.length > 0 || belowTarget || needsFix,
+  };
 }
 
 // ------------------------------------------------------- task state
 
 interface Snapshot {
   text: string; // facts, read from the file and git
-  steps: string[]; // what to do next, most urgent first
+  steps: string[]; // implementation reminders before the gate requests review
 }
 
 /**
@@ -522,9 +526,7 @@ function snapshot(c: { requirementsFile: string; roots: Set<string>; reviewSince
   if (!review || isStaleReview(review, mtime, c.reviewSince, c.staleReviews)) {
     lines.push("- Review: pending fresh verification.");
     if (must.length) lines.push(`- MUST requirements: ${list(must.map(reqLine), 12)}.`);
-    if (c.reviewing) {
-      steps.push("Resume the requested odoo-review. Check the full diff and each requirement, then record the review after final verification.");
-    } else {
+    if (!c.reviewing) {
       steps.push("Deliver all MUST requirements and commit as you go.");
       steps.push("At completion the gate requests a fresh review.");
     }
@@ -539,20 +541,22 @@ function snapshot(c: { requirementsFile: string; roots: Set<string>; reviewSince
     );
     if (unmetMust.length) {
       lines.push(`- Unmet MUST requirements: ${list(unmetMust.map(reqLine), 8)}.`);
-      steps.push("Resolve the unmet MUST requirements, re-run their checks, and update review.results.");
     }
     if (open.length) {
       lines.push(`- Findings still open: ${list(open.map((f) => `#${f.id} ${f.file}:${f.location} (${f.status})`), 8)}.`);
-      steps.push("Fix and commit open findings and record their fixCommit hashes.");
     }
-    if (!unmetMust.length && (task.requirements.length - unmet.length) / task.requirements.length < MIN_MET_RATIO) {
-      steps.push(`Meet enough SHOULD requirements to reach ${MIN_MET_RATIO * 100}% overall.`);
-    }
-    try {
-      const unmapped = missingReviewedFiles(review, c.roots, task.base.commit);
-      if (unmapped.length) steps.push(`Add the changed files missing from review.reviewedFiles: ${list(unmapped, 6)}.`);
-    } catch (error) {
-      steps.push(errorMessage(error));
+    if (!c.reviewing) {
+      if (unmetMust.length) steps.push("Resolve the unmet MUST requirements and re-run their checks.");
+      if (open.length) steps.push("Fix and commit open findings and record their fixCommit hashes.");
+      if (!unmetMust.length && (task.requirements.length - unmet.length) / task.requirements.length < MIN_MET_RATIO) {
+        steps.push(`Meet enough SHOULD requirements to reach ${MIN_MET_RATIO * 100}% overall.`);
+      }
+      try {
+        const unmapped = missingReviewedFiles(review, c.roots, task.base.commit);
+        if (unmapped.length) steps.push(`Add the changed files missing from review.reviewedFiles: ${list(unmapped, 6)}.`);
+      } catch (error) {
+        steps.push(errorMessage(error));
+      }
     }
   }
 
@@ -852,41 +856,78 @@ export default function (pi: ExtensionAPI) {
     return reviewAtRequest ? [...task.staleReviews, reviewAtRequest] : task.staleReviews;
   };
 
-  const verificationProblems = (roots: Set<string>, current: Task): Problem[] => {
-    const problems: Problem[] = [];
+  // Show the whole sequence in one turn. Only observed blockers affect completion and retries.
+  const reviewFollowUp = (roots: Set<string>, requirementsFile: string) => {
+    const reads = new Set<string>();
+    for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
+    const { problems, task: current, review, mayNeedFix } = checkReview({
+      freshness: {
+        requestTime,
+        skillReadAfterRequest: skillSeq > requestSeq,
+        guidelineReadsAfterRequest: reads,
+        staleReviews: staleReviews(),
+      },
+      roots,
+      requirementsFile,
+    });
+    const changedContract = current && contractDigest(current) !== plan?.digest;
+    if (changedContract) {
+      problems.unshift({ priority: 0, text: "Restore the original contract. Only review may change during review." });
+    }
+    const steps = problems.map(p => p.text);
+    if (!current || changedContract) return { problems, steps, review };
+
+    const blocker = (text: string, retryKey?: string) => {
+      problems.push({ priority: 1, text, retryKey });
+      steps.push(text);
+    };
     try {
       const { addons, digest } = verificationScope(roots, current.base.commit);
+      for (const root of new Set(addons.values())) {
+        if (git(root, ["status", "--porcelain"]) !== "") {
+          blocker("Commit intended changes and check git status in " + root);
+        }
+      }
+      let needsRun = false;
+      const images: string[] = [];
       for (const addon of addons.keys()) {
         const pass = verified.get(addon);
         if (pass?.digest !== digest) {
+          needsRun = true;
           const failure = failedChecks.get(addon);
+          const run = `Run odoo_verify with addon=${addon}, database=test_${path.basename(addon)} on the final changes. ` +
+            "Use visual=true for UI requirements.";
           if (failure?.digest === digest) {
-            problems.push({
-              priority: 1, retryKey: addon + ":" + failure.reason.split(" (")[0],
-              text: `odoo_verify failed for ${addon}: ${failure.reason}. Diagnose the failure before retrying. ` +
-                "Standalone checks cannot complete verification.",
-            });
+            blocker(`odoo_verify failed: ${failure.reason}. Diagnose and fix the failure. ${run}`,
+              addon + ":" + failure.reason.split(" (")[0]);
           } else {
-            problems.push({ priority: 1, text: "Run odoo_verify with addon " + addon + " and the installed test_* database on the final changes." });
+            blocker(run);
           }
           continue;
         }
-        const missing = pass.screenshots.filter(image => !inspected.has(image));
-        if (missing.length) problems.push({ priority: 1, text: "Inspect with describe_screenshot: " + list(missing) });
+        images.push(...pass.screenshots.filter(image => !inspected.has(image)));
       }
-      if (!problems.length && addons.size && current.review && plan &&
-          fileRevision(plan.file) === requirementsRevisionAtEvidence) {
-        problems.push({ priority: 1, text: "Final verification and required image inspections are already recorded. Save review.results with those outcomes in the requirements file after the last check." });
+      const conditionalRun = mayNeedFix && addons.size > 0 && !needsRun;
+      if (conditionalRun) {
+        steps.push("If fixes change code or fixtures, rerun full odoo_verify on the final changes.");
       }
-      for (const root of new Set(addons.values())) {
-        if (git(root, ["status", "--porcelain"]) !== "") {
-          problems.push({ priority: 2, text: "Commit intended changes and check git status in " + root });
-        }
+      if (images.length) {
+        const extra = needsRun || conditionalRun ? " any newly returned images and these pending screenshots" : "";
+        blocker("Inspect with describe_screenshot" + extra + ": " + list(images));
+      } else if (needsRun || conditionalRun) {
+        steps.push("Inspect any returned screenshots with describe_screenshot.");
+      }
+      if (!review) {
+        steps.push(`Save a fresh review with review.results after all checks in ${requirementsFile}, using ${REQUIREMENTS_SCHEMA}.`);
+      } else if (needsRun || conditionalRun || images.length) {
+        steps.push("After verification passes and all returned images are inspected, recheck affected outcomes and save review.results last.");
+      } else if (addons.size && fileRevision(requirementsFile) === requirementsRevisionAtEvidence) {
+        blocker("Final verification and required image inspections are already recorded. Save review.results with those outcomes in the requirements file after the last check.");
       }
     } catch (error) {
-      problems.push({ priority: 0, text: errorMessage(error) });
+      blocker(errorMessage(error));
     }
-    return problems;
+    return { problems, steps, review };
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
@@ -915,27 +956,13 @@ export default function (pi: ExtensionAPI) {
     const roots = reposEdited(ctx.cwd);
     const isRequest = requestSeq === 0;
     let problems: Problem[];
+    let steps: string[] = [];
     if (isRequest) {
       problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
     } else {
-      const reads = new Set<string>();
-      for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
-      const checked = checkReview({
-        freshness: {
-          requestTime,
-          skillReadAfterRequest: skillSeq > requestSeq,
-          guidelineReadsAfterRequest: reads,
-          staleReviews: staleReviews(),
-        },
-        roots,
-        requirementsFile,
-      });
+      const checked = reviewFollowUp(roots, requirementsFile);
       problems = checked.problems;
-      const current = readTask(requirementsFile);
-      if (current && contractDigest(current) !== plan?.digest) {
-        problems.unshift({ priority: 0, text: "Restore the original contract. Only review may change during review." });
-      }
-      if (current && !problems.length) problems.push(...verificationProblems(roots, current));
+      steps = checked.steps;
       if (!problems.length && checked.review) {
         markComplete(requirementsFile, checked.review);
         return undefined;
@@ -970,14 +997,15 @@ export default function (pi: ExtensionAPI) {
     const state = snapshot({
       requirementsFile,
       roots,
+      reviewing: true,
       reviewSince: isRequest ? Number.POSITIVE_INFINITY : requestTime,
       staleReviews: staleReviews(),
     });
     const content = isRequest
       ? `Review gate: you are about to finish.\n\n${state.text}\n\n${problems[0].text}`
       : `Review gate: you are not done yet (check #${nudges}).\n\n${state.text}\n\n` +
-        `Next steps, highest priority first:\n${numbered(problems.map((p) => p.text))}\n\n` +
-        `Do not report completion until the review bar is met. If something blocks you, ` +
+        `Next steps, highest priority first:\n${numbered(steps)}\n\n` +
+        `Complete all applicable steps before reporting back. If something blocks you, ` +
         `record it in review, try another approach, and keep working on the rest.`;
     outbox = { content, requestFile: isRequest ? requirementsFile : undefined };
     return undefined;
@@ -1052,10 +1080,7 @@ export default function (pi: ExtensionAPI) {
         reviewSince: requestTime || (task.status === "reopened" ? Number.POSITIVE_INFINITY : promptTime),
         staleReviews: staleReviews(),
       });
-      if (!state.steps.length && requestSeq) {
-        const current = readTask(requirementsFile);
-        if (current) state.steps.push(...verificationProblems(roots, current).map(p => p.text));
-      }
+      if (requestSeq) state.steps = reviewFollowUp(roots, requirementsFile).steps;
       if (!state.steps.length) state.steps.push("Try to finish so the gate can check the recorded review.");
       pi.sendMessage(
         {
