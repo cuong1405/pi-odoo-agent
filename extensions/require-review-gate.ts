@@ -15,7 +15,8 @@
  * writes with the odoo-task-requirements skill. Pin the path and planning digest when that
  * write succeeds. Before review the agent can refine assumptions and scope mappings and
  * add requirements and checks. Each accepted revision protects those additions. A new
- * skill injection permits a change to the underlying commitments.
+ * skill injection permits a change to the underlying commitments. An allowed script
+ * can revise the bound file under the same rules as Pi's edit and write tools.
  *
  *  0. If no requirements file exists when the agent tries to finish, the gate does not run:
  *     the agent is sent back once, only to tell the human in its final message that the file
@@ -648,7 +649,7 @@ interface GateState {
   requirementsTouched?: boolean;
   editedDirs?: string[];
   task?: TaskLifecycle;
-  plan?: { file: string; digest: string; originalIds?: string[] };
+  plan?: { file: string; digest: string; addon?: string; originalIds?: string[] };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -672,8 +673,7 @@ export default function (pi: ExtensionAPI) {
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
   let plan: GateState["plan"];
-  // Keep the validated plan in memory. Session entries need only its digest and
-  // the original IDs once new requirements have been added.
+  // The trusted body is available on reload only when the saved digest matches.
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
   let requirementsRevisionAtEvidence: string | undefined;
@@ -682,6 +682,7 @@ export default function (pi: ExtensionAPI) {
   const inspected = new Set<string>();
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
+  const scriptStarts = new Map<string, string | undefined>();
 
   const persist = () =>
     pi.appendEntry<GateState>(STATE_ENTRY, {
@@ -718,6 +719,25 @@ export default function (pi: ExtensionAPI) {
   const clearSkillInvocation = () => {
     trackRequirementsWrites = false;
     plannedWrites.clear();
+    scriptStarts.clear();
+  };
+
+  const checkPlanWrite = (file: string, next: Task, authorized: boolean) => {
+    if (next.review !== null) throw new Error("Set review to null when writing a new or revised contract.");
+    const sameFile = plan?.file === file;
+    const previous = sameFile ? acceptedPlan : undefined;
+    if (authorized) {
+      if (!next.addon) throw new Error("Set addon to the single target module's technical name.");
+      const target = sameFile ? plan?.addon ?? previous?.addon : undefined;
+      if (target && next.addon !== target) {
+        throw new Error(`This task targets ${target}. Use a separate task file for another addon.`);
+      }
+      checkScope(next, previous);
+    } else if (previous) {
+      checkPlanUpdate(previous, next);
+    } else if (contractDigest(next) !== plan?.digest) {
+      throw new Error("Restore the original contract before updating the plan.");
+    }
   };
 
   const pinPlan = (file: string, current: Task) => {
@@ -725,30 +745,29 @@ export default function (pi: ExtensionAPI) {
     const prior = plan?.file === file ? plan.originalIds ?? acceptedPlan?.requirements.map(row => row.id) : undefined;
     const ids = new Set(current.requirements.map(row => row.id));
     const originalIds = prior && prior.length < ids.size && prior.every(id => ids.has(id)) ? prior : undefined;
-    plan = { file, digest: contractDigest(current), originalIds };
+    plan = { file, digest: contractDigest(current), addon: current.addon, originalIds };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
     if (task.status === "reopened") task = { ...task, file };
     clearSkillInvocation();
   };
 
-  // A script can also update the JSON. Accept only the same monotonic changes
-  // as Pi's edit/write preview, and freeze the complete plan at review time.
-  const syncPlan = () => {
-    if (!plan || requestSeq || !acceptedPlan || task.status === "complete") return;
+  // Only a successful script that saved this file during the injected turn
+  // may use the same one-time revision permission as edit/write.
+  const syncPlan = (authorized = false) => {
+    if (!plan || requestSeq || task.status === "complete") return;
     const revision = fileRevision(plan.file);
     if (revision === lastPlanRevision) return;
     const current = readTask(plan.file);
     if (!current || current.review !== null) return;
-    if (contractDigest(current) === plan.digest) {
+    if (!authorized && acceptedPlan && contractDigest(current) === plan.digest) {
       lastPlanRevision = revision;
       return;
     }
     try {
-      checkPlanUpdate(acceptedPlan, current);
-    } catch {
-      // Keep the trusted digest. Verification and review will reject this file.
-      return;
+      checkPlanWrite(plan.file, current, authorized);
+    } catch (error) {
+      return errorMessage(error);
     }
     pinPlan(plan.file, current);
     persist();
@@ -826,12 +845,16 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    if (!inTask() || (event.toolName !== "edit" && event.toolName !== "write")) return;
+    if (!inTask()) return;
+    if (event.toolName === "bash" && plan && trackRequirementsWrites) {
+      scriptStarts.set(event.toolCallId, fileRevision(plan.file));
+    }
+    if (event.toolName !== "edit" && event.toolName !== "write") return;
     const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
     if (!isRequirementsFile(file)) {
-      const target = acceptedPlan?.addon;
+      const target = plan?.addon ?? acceptedPlan?.addon;
       const owner = target && addonDirectory(file);
       if (owner && path.basename(owner) !== target) {
         return { block: true, reason: `Edit only ${target}. Use ${path.basename(owner)} as a read-only reference.` };
@@ -854,20 +877,8 @@ export default function (pi: ExtensionAPI) {
       if (!trackRequirementsWrites && plan?.file !== file) {
         return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
-      if (next.review !== null) return { block: true, reason: "Set review to null when writing a new or revised contract." };
       validateTask(next);
-      if (trackRequirementsWrites) {
-        if (!next.addon) throw new Error("Set addon to the single target module's technical name.");
-        const previous = plan?.file === file ? acceptedPlan : undefined;
-        if (previous?.addon && next.addon !== previous.addon) {
-          throw new Error(`This task targets ${previous.addon}. Use a separate task file for another addon.`);
-        }
-        checkScope(next, previous);
-      } else if (acceptedPlan) {
-        checkPlanUpdate(acceptedPlan, next);
-      } else if (digest !== plan?.digest) {
-        throw new Error("Restore the original contract before updating the plan.");
-      }
+      checkPlanWrite(file, next, trackRequirementsWrites);
       plannedWrites.set(event.toolCallId, { file, digest });
     } catch (error) {
       return { block: true, reason: `Repair the proposed requirements JSON using ${REQUIREMENTS_SCHEMA}. ${errorMessage(error)}` };
@@ -876,9 +887,21 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", async (event, ctx) => {
     if (!inTask()) return;
+    if (event.toolName === "bash") {
+      const started = scriptStarts.get(event.toolCallId);
+      const tracked = scriptStarts.delete(event.toolCallId);
+      if (!plan || requestSeq) return;
+      const revision = fileRevision(plan.file);
+      if (event.isError) {
+        // A later read-only command must not adopt a partially written plan.
+        lastPlanRevision = revision;
+        return;
+      }
+      syncPlan(tracked && started !== revision);
+      return;
+    }
     const write = plannedWrites.get(event.toolCallId);
     plannedWrites.delete(event.toolCallId);
-    if (event.toolName === "bash") syncPlan();
     if (event.isError) return;
     const raw = inputPath(event.input as Record<string, unknown>);
     if (raw) {
@@ -940,9 +963,14 @@ export default function (pi: ExtensionAPI) {
     (data as ReviewRequest).resolve = (addon, cwd) => {
       const file = currentFile();
       if (!file) throw new Error("Missing task requirements.");
-      syncPlan();
+      const rejection = syncPlan();
       const current = parseTask(file).task;
-      if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
+      if (contractDigest(current) !== plan?.digest) {
+        const reason = rejection ?? (trackRequirementsWrites
+          ? "Re-save the authorized revision in the same file with review set to null."
+          : "Restore the original contract before verification.");
+        throw new Error(`Unregistered change in ${file}. ${reason}`);
+      }
       if (current.addon && path.basename(addon) !== current.addon) {
         throw new Error(`This task targets ${current.addon}. Use its addon directory.`);
       }

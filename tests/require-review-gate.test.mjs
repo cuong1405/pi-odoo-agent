@@ -144,6 +144,14 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         put(file, before.replace(oldText, newText));
         await h.emit("tool_result", { ...event, isError: false });
     };
+    h.scriptPlan = async (next, isError = false) => {
+        const script = path.join(root, "update_contract.mjs");
+        put(script, 'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], process.argv[3]);');
+        const event = { toolName: "bash", toolCallId: `script-${++call}`, input: { command: `node ${script}` } };
+        assert.equal(await h.emit("tool_call", event), undefined);
+        execFileSync(process.execPath, [script, file, JSON.stringify(next)]);
+        return h.emit("tool_result", { ...event, isError });
+    };
     h.saveReview = async review => {
         task.review = review;
         await h.write(file, JSON.stringify(task));
@@ -655,8 +663,7 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
     assert.equal(h.state().status, "complete");
 });
 
-test("the CRM baseline discovery updates an older plan in place without starting review", async t => {
-    const h = await harness(t, { planning: true });
+async function legacyPlan(h) {
     const old = structuredClone(h.task);
     delete old.addon;
     old.assumptions = ["The baseline may require a substitute fixture."];
@@ -666,6 +673,12 @@ test("the CRM baseline discovery updates an older plan in place without starting
     h.entries.at(-1).data.plan = { file: h.file, digest: createHash("sha256").update(sorted).digest("hex") };
     writeFileSync(h.file, JSON.stringify(old));
     await h.reload();
+    return old;
+}
+
+test("the CRM baseline discovery updates an older plan in place without starting review", async t => {
+    const h = await harness(t, { planning: true });
+    const old = await legacyPlan(h);
     const verified = ["Original addon installed. Upgrade from the populated CRM baseline."];
     assert.equal(await h.editPlan(JSON.stringify(old.assumptions), JSON.stringify(verified)), undefined);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), { ...old, assumptions: verified });
@@ -676,6 +689,72 @@ test("the CRM baseline discovery updates an older plan in place without starting
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.write(h.file, JSON.stringify(bound)), undefined);
     assert.match(await h.write(h.file, JSON.stringify(old)), /contract field addon/);
+});
+
+test("an injected script binds the legacy CRM plan before upgrade and verification", async t => {
+    const h = await harness(t, { planning: true });
+    const old = await legacyPlan(h);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    const updated = { ...old, addon: "repo", assumptions: ["Installed baseline"], changes: ["Verified CRM registry"] };
+    await h.scriptPlan(updated);
+    await h.write(path.join(h.repo, "__manifest__.py"), "{}");
+    const calls = [];
+    h.exec = (_cmd, args) => {
+        const check = args.some(arg => arg.endsWith("/check_addon.py"));
+        calls.push(check ? "verify" : JSON.parse(args.at(-1)).action);
+        return { code: 0, stdout: check ? JSON.stringify({ module: "repo", checks: ["static"], screenshots: [] }) : "OK" };
+    };
+    await h.tools.odoo_module({ addon: h.repo, action: "upgrade" });
+    await h.reload();
+    await h.verify({ addon: h.repo });
+    assert.deepEqual(calls, ["upgrade", "verify"]);
+    assert.equal(h.messages.length, 0);
+});
+
+test("an injected script can revise commitments once and cannot switch the target", async t => {
+    const h = await harness(t, { planning: true });
+    const digest = () => h.entries.at(-1).data.plan.digest;
+    const before = digest();
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    await h.scriptPlan({ ...h.task, addon: "other" });
+    assert.equal(digest(), before);
+    const revised = structuredClone(h.task);
+    revised.acceptance.push("Show the refusal to the portal user.");
+    revised.requirements[0].checks = ["Check the refusal in the portal."];
+    revised.changes.push("User requested a portal check.");
+    await h.scriptPlan(revised);
+    const accepted = digest();
+    assert.notEqual(accepted, before);
+    await h.scriptPlan(h.task);
+    assert.equal(digest(), accepted);
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract field acceptance/);
+    await h.scriptPlan(revised);
+    await h.finish();
+    await h.scriptPlan({ ...revised, assumptions: ["Attempt during review"] });
+    assert.equal(digest(), accepted);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Restore the original contract/);
+});
+
+test("a stale or failed script requires a successful save under the injection", async t => {
+    const h = await harness(t, { planning: true });
+    const revised = { ...h.task, acceptance: ["New user request"] };
+    const before = h.entries.at(-1).data.plan.digest;
+    await h.scriptPlan(revised);
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    const readOnly = { toolName: "bash", toolCallId: "status", input: { command: "git status" } };
+    await h.emit("tool_call", readOnly);
+    await h.emit("tool_result", { ...readOnly, isError: false });
+    assert.equal(h.entries.at(-1).data.plan.digest, before);
+    await h.scriptPlan({ ...revised, addon: "another" });
+    assert.equal(h.entries.at(-1).data.plan.digest, before, "Reload must preserve the original addon after a stale save");
+    await h.scriptPlan(revised, true);
+    await h.emit("tool_call", readOnly);
+    await h.emit("tool_result", { ...readOnly, isError: false });
+    assert.equal(h.entries.at(-1).data.plan.digest, before);
+    await h.scriptPlan(revised);
+    assert.notEqual(h.entries.at(-1).data.plan.digest, before);
 });
 
 test("new checks and requirements survive revision, compaction and reload and need final evidence", async t => {
@@ -773,7 +852,7 @@ test("failed writes do not bind a revision and script additions get the same pro
     writeFileSync(h.file, JSON.stringify(h.task));
     await h.emit("tool_result", { toolName: "bash", input: { command: "replace task" }, isError: false });
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
-    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "status" }), /original contract/);
+    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "status" }), /Keep contract requirement 1 and its checks intact/);
     await h.finish();
     await h.finish();
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
