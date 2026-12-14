@@ -2,8 +2,7 @@
 
 - **Never base any decision on memory.** Check the relevant sources first.
 - Treat `~/src/odoo/odoo/` (20.0) as read-only.
-- **Protect `pouet`, the deployment database. Never test on it, overwrite it, drop it,
-  reinstall it or repurpose it.** Use only task-owned `test_<module>` databases for QA.
+- Use only task-owned `test_<module>` databases for QA.
   Stop only processes started by this session. Choose another port if necessary.
 - Use `~/src/odoo/.venv/bin/python` and `~/src/odoo/config/odoo.conf` for Odoo. Install packages
   with `uv pip install --python ~/src/odoo/.venv/bin/python`. Keep logs in `~/src/odoo/log/`.
