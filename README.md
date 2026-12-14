@@ -71,7 +71,8 @@ recovery and screenshot tool remain global.
 
 ## Finding Odoo tools
 
-Install `extensions/odoo_tools/task-scope.ts` with both TypeScript extensions.
+Install `extensions/odoo_tools/task-scope.ts` with both TypeScript extensions
+and `extensions/odoo_tools/cli_help.py` alongside it for discovery.
 Each can run independently. For an injected task, `odoo-tools.ts` indexes the
 reference checkout before the first model request. Pi lists the Odoo tools
 alongside its built-ins and adds their task rules to the system prompt.
@@ -96,23 +97,38 @@ Pi chooses interactive answers from the requirements, guidelines and source.
 It supplies flags or stdin itself. Discovery grants no permission to change
 protected databases or run unrelated administrative scripts.
 
-Odoo's `help` command discovers registered commands, including addon commands.
-The extension combines that list with Git's tracked files, script entry points,
-the web package scripts and the lint methods declared in imported test files.
-Discovery never invokes the scripts it finds. Use a trusted checkout because
-Odoo imports CLI modules to generate help.
+Start with `odoo_tools {}` to browse or search directly. The extension uses
+Odoo's `help` registry and requests `--help` from registered Community commands
+in one Python process. It walks nested parsers and indexes shared server
+flags once under `server`. Use a trusted checkout because this runs CLI help
+handlers. The extension reads standalone scripts as text without executing them.
 
 | Call to `odoo_tools` | Result |
 |---|---|
-| `{}` | Checkout revision and counts by kind |
-| `{"kind":"shell","query":"web/tooling"}` | All matching scripts and hooks |
-| `{"kind":"cli","query":"module"}` | Matching commands with help text and paths |
+| `{}` | Checkout revision, counts, CLI commands, subcommands and script names |
+| `{"kind":"script","query":"icon fonts material symbols"}` | Find a script by its purpose, even when the name omits some terms |
+| `{"path":"addons/web/tooling","kind":"shell"}` | Shell scripts and hooks throughout this directory |
+| `{"kind":"cli","query":"test tags run single test class method"}` | Ranked partial matches including the native test selector and its syntax |
+| `{"command":"module"}` | The command, all subcommands and their options |
+| `{"command":"module upgrade","query":"newer version"}` | Narrow to an option by its description |
+| `{"path":"addons/mail","kind":"python","source":true,"query":"notification resend"}` | Search file contents recursively within one addon |
 | `{"kind":"python","query":"def convert_xml_import","source":true}` | Python files containing both literal terms |
 
-Search by path, name or command by default. `source` searches file contents.
-`script` identifies likely Python entry points. `python` includes every tracked
-`.py` file so helper modules remain searchable. Counts overlap. Results use
-`limit` and `offset`, with 15 entries by default and at most 50 per page.
+Queries match case-insensitive literal substrings in paths, names, CLI help
+and script contents. Each script search combines the path with terms found
+in the same block of text between blank lines. This keeps unrelated words
+in large files from hiding useful results. Use `source: true` to match terms
+anywhere in one file. If no result contains every term, Pi sees partial matches
+ordered by how many distinct terms matched. Each partial result lists those
+terms. Set `partial: false` to require every term. Filters always apply.
+
+The `script` filter groups shell scripts, hooks, Python entry point candidates,
+upgrade scripts and npm scripts. Results retain their individual kinds.
+`python` includes every tracked `.py` file. Counts overlap. Use `source: true`
+for a contents-only search across indexed files, including framework helpers.
+Use `path` relative to Community to narrow any search. Search custom addons
+in their own repository. Results use `limit` and `offset`, with 15 entries by
+default and at most 50 entries or 12 KiB per page.
 
 ## Automated verification
 

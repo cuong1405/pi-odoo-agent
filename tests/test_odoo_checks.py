@@ -1,5 +1,6 @@
 """Integration tests against the reference checkout and private tooling. No database needed."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,20 @@ from scoped_lint import AddonRegistry, scoped_method
 from odoo import models
 
 from odoo.addons.test_lint.tests import test_override_signatures
+
+
+class CliHelpTest(unittest.TestCase):
+    def test_odoo_registry_options_and_subcommands(self):
+        script = Path(__file__).resolve().parents[1] / 'extensions/odoo_tools/cli_help.py'
+        rows = json.loads(subprocess.check_output([sys.executable, '-B', script], cwd=CHECKOUT))
+        tags = [(name, help_text) for _, name, flag, help_text in rows if '--test-tags' in flag]
+        self.assertEqual([name for name, _ in tags], ['server'])
+        self.assertIn('[:class][.method]', tags[0][1])
+        self.assertTrue(any(name == 'module upgrade' and flag == '--outdated' for _, name, flag, _ in rows))
+        self.assertTrue(any(name == 'db init' and flag == '--with-demo' for _, name, flag, _ in rows))
+        self.assertTrue(any(file == 'addons/populate/cli/populate.py' and name == 'populate' and flag
+                            for file, name, flag, _ in rows))
+        self.assertFalse(any('admin_passwd' in flag for _, _, flag, _ in rows))
 
 
 class AddonScopeTest(unittest.TestCase):

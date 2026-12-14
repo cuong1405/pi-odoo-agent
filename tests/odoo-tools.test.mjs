@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -6,7 +7,9 @@ import path from "node:path";
 import test from "node:test";
 import { injection, withTaskScope } from "./task-scope.mjs";
 
-const source = withTaskScope(stripTypeScriptTypes(readFileSync(new URL("../extensions/odoo-tools.ts", import.meta.url), "utf8")))
+const extensionUrl = new URL("../extensions/odoo-tools.ts", import.meta.url);
+const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "utf8")))
+    .replaceAll("import.meta.url", JSON.stringify(extensionUrl.href))
     .replace(/^import .* from "@earendil-works\/pi-ai";/m, "const StringEnum = v => v;")
     .replace(/^import .* from "@earendil-works\/pi-coding-agent";/m, `
         const truncateHead = content => ({content});
@@ -20,12 +23,22 @@ async function fixture(t) {
     const checkout = path.join(root, "odoo");
     const lint = "odoo/addons/test_lint/tests/";
     const files = {
-        "addons/web/tooling/enable.sh": "exit 1",
-        "addons/web/tooling/hooks/pre-commit": "#!/bin/bash\nexit 1",
-        "addons/web/tooling/_package.json": '{"scripts":{"lint-diff":"eslint"}}',
+        "addons/web/tooling/enable.sh": "exit 1\ncp _eslintrc.json .eslintrc.json\nnpm install",
+        "addons/web/tooling/hooks/pre-commit": "#!/bin/bash\nexit 1\nnpm run format-staged\n",
+        "addons/web/tooling/reload.sh": "exit 1\n./disable.sh\n./enable.sh",
+        "addons/web/tooling/refresh.sh": "exit 1\n# installed tooling\ncp _eslintrc.json .eslintrc.json",
+        "addons/web/tooling/_package.json": '{"scripts":{"lint-diff":"eslint"},"dependencies":{"prettier":"3"}}',
+        "addons/web/tooling/icons/generate_icons.py": '#!/usr/bin/env python3\n"""Generate material symbols and icon fonts."""',
+        "odoo/upgrade_code/20.0-00-search-date-filters.py": '"""Remove month/year ranges."""\n\ndef upgrade(files): pass',
+        "odoo/upgrade_code/helpers.py": "def main(): pass",
         "setup/odoo": "#!/usr/bin/python3",
         "setup/start.py": "if __name__ == '__main__': pass",
-        "odoo/tools/convert.py": "",
+        "odoo/tools/convert.py": "def convert_xml_import():\n    return '--option'",
+        "odoo/cli/server.py": "#!/usr/bin/python3\ndef main():\n    run()",
+        "odoo/cli/module.py": "def upgrade_module(): pass",
+        "addons/mail/models/mail_notification.py": "mail notification\nresend",
+        "addons/mail/wizard/compose.py": "mail notification\nwizard resend",
+        "addons/mail_extra/wizard/notify.py": "mail notification\nwizard resend",
         "addons/sample/models/foo.py": "",
         "addons/sample/cli/hello.py": "",
         [lint + "__init__.py"]: "from . import test_rules",
@@ -37,6 +50,8 @@ async function fixture(t) {
         mkdirSync(path.dirname(name), { recursive: true });
         writeFileSync(name, content);
     }
+    execFileSync("git", ["init", "-q"], { cwd: checkout });
+    execFileSync("git", ["add", "."], { cwd: checkout });
     const src = source.replace("process.env.ODOO_SKILLS_DIR", JSON.stringify(path.join(checkout, "skills")));
     const ext = await import("data:text/javascript;base64," + Buffer.from(src).toString("base64"));
     const h = { root, calls: [], messages: [], revision: "a".repeat(40) };
@@ -49,14 +64,22 @@ async function fixture(t) {
             assert.equal(opts.cwd, checkout);
             let stdout;
             if (cmd === "git" && args[0] === "rev-parse") stdout = h.revision;
-            else if (cmd === "git" && args[0] === "ls-files") stdout = Object.keys(files).join("\0");
-            else if (cmd === "git" && args.includes("--all-match")) stdout = "odoo/tools/convert.py\0";
-            else if (cmd === "git" && args[0] === "grep") stdout = ["addons/web/tooling/hooks/pre-commit", "setup/odoo", "setup/start.py"].join("\0");
-            else {
+            else if (cmd === "git") {
+                const result = spawnSync(cmd, args, { cwd: checkout, encoding: "utf8" });
+                return { stdout: result.stdout, stderr: result.stderr, code: result.status };
+            } else {
                 assert.equal(cmd, path.join(root, ".venv/bin/python"));
-                assert.deepEqual(args, ["-B", "odoo-bin", "--addons-path=addons", "help"]);
+                assert.deepEqual(args, ["-B", new URL("./odoo_tools/cli_help.py", extensionUrl).pathname]);
                 if (h.fail) return { code: 1, stderr: "missing dependency" };
-                stdout = "Available commands:\n    hello    Say hello\n";
+                stdout = JSON.stringify([
+                    ["addons/sample/cli/hello.py", "hello", "", "Say hello"],
+                    ["odoo/cli/module.py", "module", "", "Manage modules"],
+                    ["odoo/cli/module.py", "module upgrade", "", "Upgrade selected modules"],
+                    ["odoo/cli/module.py", "module upgrade", "--outdated", "Only update modules that have a newer version"],
+                    ["odoo/cli/server.py", "server", "", "Start server"],
+                    ["odoo/cli/server.py", "server", "--test-enable", "Enable unit tests"],
+                    ["odoo/cli/server.py", "server", "-t STRING, --test-tags=STRING", "Filter tests by\n module, class and method"],
+                ]);
             }
             return { stdout, stderr: "", code: 0 };
         },
@@ -93,7 +116,7 @@ test("planning gets the catalog before any tool call, then continuations reuse i
     assert.match(first, /cli, shell, script, lint/);
     assert.doesNotMatch(first, /hello|odoo_verify|ruff\.toml|enable\.sh|eslint/i);
     assert.equal(await h.start("custom"), first);
-    assert.equal((await h.search({})).counts.python, 7);
+    assert.equal((await h.search({})).counts.python, 15);
     const scans = () => h.calls.filter(([, arg]) => arg === "ls-files").length;
     assert.equal(scans(), 1);
     h.revision = "b".repeat(40);
@@ -198,7 +221,8 @@ test("script discovery includes hooks, non-executables, registered addon command
     const first = await h.search({ kind: "shell", limit: 1 });
     assert.equal(first.items[0].file, "addons/web/tooling/enable.sh");
     assert.equal((await h.search({ kind: "shell", offset: first.next })).items[0].file, "addons/web/tooling/hooks/pre-commit");
-    assert.equal((await h.search({ kind: "script" })).total, 2);
+    assert.equal((await h.search({ kind: "script" })).total, 10);
+    assert.equal((await h.search({ kind: "script", query: "helpers.py" })).total, 0);
     assert.equal((await h.search({ kind: "cli", query: "HELLO" })).items[0].file, "addons/sample/cli/hello.py");
     assert.equal((await h.search({ kind: "lint" })).total, 1);
     assert.equal((await h.search({ query: "example result" })).total, 1);
@@ -206,6 +230,89 @@ test("script discovery includes hooks, non-executables, registered addon command
     assert.equal((await h.search({ kind: "npm" })).total, 1);
     assert.equal((await h.search({ query: "def --option", source: true })).items[0].file, "odoo/tools/convert.py");
     assert.deepEqual(h.calls.at(-1).slice(-5), ["-e", "def", "-e", "--option", "--"]);
+});
+
+test("starter lists native commands and scripts without granting permission to script", async t => {
+    const h = await fixture(t);
+    assert.match(await h.start(), /Start with odoo_tools \{\}/);
+    const overview = await h.search({});
+    assert.ok(overview.commands.includes("module upgrade"));
+    assert.ok(overview.scripts.shell.includes("reload.sh"));
+    assert.ok(overview.scripts.script.includes("generate_icons.py"));
+    assert.ok(overview.scripts.npm.includes("npm run lint-diff"));
+    await h.search({ command: "module" });
+    await h.search({ path: "addons/web" });
+    assert.equal(h.bash("python3 /tmp/check.py").block, true);
+});
+
+test("CLI queries rank individual flags and their own help, then narrow through subcommands", async t => {
+    const h = await fixture(t);
+    const query = { kind: "cli", query: "test tags run single test class method" };
+    const result = await h.search(query);
+    assert.equal(result.partial, true);
+    assert.deepEqual(result.items[0].matched, ["test", "tags", "class", "method"]);
+    assert.match(result.items[0].label, /odoo-bin server .*--test-tags=.*Filter tests by module, class and method/);
+    assert.equal((await h.search({ ...query, partial: false })).total, 0);
+    assert.equal((await h.search({ kind: "cli", query: "odoo-bin missingxyz" })).total, 0);
+    const exact = await h.search({ query: "odoo-bin test-enable" });
+    assert.equal(exact.partial, false);
+    assert.deepEqual(exact.items.map(i => i.option), ["--test-enable"]);
+    const parent = await h.search({ command: "module" });
+    assert.deepEqual(parent.items.map(i => i.command), ["module", "module upgrade", "module upgrade"]);
+    const child = await h.search({ command: "module upgrade", query: "newer vers" });
+    assert.deepEqual(child.items.map(i => i.option), ["--outdated"]);
+    assert.equal((await h.search({ command: "module", query: "--test-tags" })).total, 0);
+    assert.equal((await h.search({ kind: "cli", source: true, query: "run" })).total, 1);
+    writeFileSync(path.join(h.root, "odoo/setup/start.py"), "#!/usr/bin/python3\ntest tags\n\nrun single\n\nclass method");
+    const allKinds = await h.search({ query: query.query, refresh: true });
+    assert.match(allKinds.items[0].option, /--test-tags/);
+    const fullFile = await h.search({ query: query.query, source: true });
+    assert.deepEqual(fullFile.items.map(item => item.file), ["setup/start.py"]);
+});
+
+test("script discovery searches paths, comments, options and calls without running scripts", async t => {
+    const h = await fixture(t);
+    const scripts = query => h.search({ kind: "script", query });
+    const result = await scripts("web tooling eslint install");
+    assert.equal(result.partial, false);
+    assert.equal(result.items[0].file, "addons/web/tooling/enable.sh");
+    assert.match(result.items[0].label, /eslint.*line 2/);
+    assert.equal((await scripts("enable disable")).items[0].file, "addons/web/tooling/reload.sh");
+    assert.equal((await scripts("format staged")).items[0].file, "addons/web/tooling/hooks/pre-commit");
+    assert.equal((await scripts("month year ranges")).items[0].kind, "upgrade");
+    assert.equal((await scripts("lint diff")).items[0].kind, "npm");
+    assert.equal((await h.search({ kind: "script", source: true, query: "prettier" })).total, 0);
+    const npm = await h.search({ kind: "npm", source: true, query: "eslint prettier" });
+    assert.deepEqual(npm.items[0].matched, ["eslint"]);
+    const icons = await h.search({ query: "icon fonts material symbols" });
+    assert.equal(icons.items[0].file, "addons/web/tooling/icons/generate_icons.py");
+    const partial = await scripts("material symb unavailable");
+    assert.deepEqual(partial.items[0].matched, ["material", "symb"]);
+    assert.equal(h.calls.filter(([cmd]) => cmd !== "git").length, 1);
+    writeFileSync(path.join(h.root, "odoo/addons/web/tooling/enable.sh"), "exit 1\n# new-script-keyword");
+    assert.equal((await scripts("new-script-keyword")).total, 0);
+    assert.equal((await h.search({ query: "new-script-keyword", refresh: true })).total, 1);
+});
+
+test("recursive source fallback counts terms across lines and honors literal subtree boundaries", async t => {
+    const h = await fixture(t);
+    const params = { kind: "python", source: true, query: "mail notification zalo resend wizard", path: "./addons/mail/" };
+    const first = await h.search({ ...params, limit: 1 });
+    assert.equal(first.partial, true);
+    assert.equal(first.total, 2);
+    assert.equal(first.items[0].file, "addons/mail/wizard/compose.py");
+    assert.deepEqual(first.items[0].matched, ["mail", "notification", "resend", "wizard"]);
+    const second = await h.search({ ...params, offset: first.next });
+    assert.equal(second.items[0].file, "addons/mail/models/mail_notification.py");
+    assert.equal((await h.search({ ...params, partial: false })).total, 0);
+    const exact = await h.search({ ...params, query: "MAIL wizard" });
+    assert.equal(exact.partial, false);
+    assert.equal(exact.total, 1);
+    assert.equal((await h.search({ ...params, path: "addons/mail*" })).total, 0);
+    assert.equal((await h.search({ ...params, query: "no-such-operation" })).total, 0);
+    for (const scope of ["/tmp", "../addons", "addons/../odoo"]) {
+        await assert.rejects(h.search({ ...params, path: scope }), /relative/);
+    }
 });
 
 test("unrelated sessions and disabled tools stay quiet, startup errors recover", async t => {
