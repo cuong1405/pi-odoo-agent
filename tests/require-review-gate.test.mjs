@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { injection, withTaskScope } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
 const example = JSON.parse(readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.example.json"), "utf8"));
 const extensionUrl = new URL("../extensions/require-review-gate.ts", import.meta.url);
-const source = stripTypeScriptTypes(readFileSync(extensionUrl, "utf8"))
+const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "utf8")))
     .replace(/import \{ createEditTool.*from "@earendil-works\/pi-coding-agent";/, `
         const createEditTool = (_cwd, { operations }) => ({
             async execute(_id, { path, edits }) {
@@ -26,8 +27,6 @@ const source = stripTypeScriptTypes(readFileSync(extensionUrl, "utf8"))
 const guideline = "odoo-guidelines/guidelines/orm.md";
 const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
-const injection = '<skill name="odoo-task-requirements" location="/skills/odoo-task-requirements/SKILL.md">\nInjected instructions\n</skill>\n\nProtect confirmed loans';
-
 async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_048_576, planning = false } = {}) {
     const root = mkdtempSync(path.join(tmpdir(), "pi-review-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -78,12 +77,12 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
     const pi = {
         registerTool: tool => { h.verify = params => tool.execute("check", params, undefined, undefined, ctx); },
         exec: (...args) => h.exec(...args),
-        on: (name, handler) => handlers.set(name, handler),
+        on: (name, handler) => { handlers.set(name, handler); return () => handlers.delete(name); },
         appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data: structuredClone(data) }),
         sendMessage: message => h.messages.push(message),
     };
     extension.default(pi);
-    const ctx = {
+    const ctx = h.ctx = {
         cwd: repo,
         isIdle: () => false,
         sessionManager: { getBranch: () => h.entries },
@@ -94,7 +93,13 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
             h.compaction = h.emit("session_compact").then(onComplete);
         },
     };
-    h.emit = (name, event = {}) => handlers.get(name)?.(event, ctx);
+    h.emit = (name, event = {}) => {
+        if (name === "before_agent_start") {
+            event.systemPromptOptions = { selectedTools: ["odoo_verify"], toolGuidelines: {} };
+            h.rules = event.systemPromptOptions.toolGuidelines;
+        }
+        return handlers.get(name)?.(event, ctx);
+    };
     let call = 0;
     h.write = async (target, text, isError = false) => {
         const event = { toolName: "write", toolCallId: `write-${++call}`, input: { path: target, content: text } };
@@ -132,9 +137,10 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         }
         return decision;
     };
-    h.reload = async () => {
+    h.reload = async (resume = true) => {
         extension.default(pi);
         await h.emit("session_start");
+        if (resume) await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
     };
     h.state = () => h.entries.at(-1)?.data.task;
     h.review = () => ({
@@ -142,6 +148,7 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         reviewedFiles: ["models/loan.py"], guidelinesRead: [guideline], findings: [],
     });
     await h.emit("session_start");
+    h.entries.push({ type: "message", message: { role: "user", content: injection } });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.write(file, JSON.stringify(task)), undefined);
     if (planning) return h;
@@ -235,7 +242,7 @@ test("metadata rewrites cannot keep an unchanged rejection looping", async t => 
     assert.match(h.messages.at(-1).content, /stalled/i, "Repeated identical problems must stop automatic retries even if review metadata changes");
     assert.match(h.messages.at(-1).content, /not.*complete|did not pass/i, "The stalled exit must explicitly disclose that review has not passed");
     assert.notEqual(h.state().status, "complete");
-    await h.emit("before_agent_start", { messageType: "user", prompt: "Resume and read the missing guideline" });
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.finish();
     await h.read(reviewSkill);
     await h.read(guideline);
@@ -500,7 +507,7 @@ test("Pi edit can submit the review but cannot downgrade the portal MUST in the 
     assert.equal(JSON.parse(readFileSync(h.file)).review, null, "The preview must never write to disk");
 });
 
-test("a completed task remains read-only until an injected revision resets review", async t => {
+test("a normal prompt leaves the completed gate dormant until an injected revision", async t => {
     const h = await harness(t);
     await h.read(guideline);
     await h.saveReview(h.review());
@@ -509,7 +516,9 @@ test("a completed task remains read-only until an injected revision resets revie
     await h.emit("before_agent_start", { messageType: "user", prompt: "Tell me about the portal rule" });
     h.task.review = null;
     h.task.requirements[0].checks.push("Check that the stored values are unchanged.");
-    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract/);
+    const entries = h.entries.length;
+    assert.equal(await h.emit("tool_call", { toolName: "write", input: { path: h.file, content: JSON.stringify(h.task) } }), undefined);
+    assert.equal(h.entries.length, entries);
     assert.equal(h.state().status, "complete");
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
@@ -530,7 +539,6 @@ test("the first planning write protects the business check through implementatio
     changed.requirements[0].checks = ["Check that the source mentions AccessError."];
     assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
     await h.reload();
-    await h.emit("before_agent_start", { messageType: "user", prompt: "Continue odoo-task-requirements" });
     assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
     const alternate = path.join(path.dirname(h.file), "other_requirements.json");
     assert.match(await h.write(alternate, JSON.stringify(changed)), /contract/);
@@ -549,11 +557,14 @@ test("a mention cannot start a new contract and a failed planning write can be r
     await h.reload();
     const content = JSON.stringify(h.task);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Read odoo-task-requirements" });
-    assert.match(await h.write(h.file, content), /contract/);
+    assert.equal(await h.write(h.file, content), undefined);
+    assert.equal(h.entries.length, 0, "A normal prompt cannot bind a task");
+    await h.finish();
+    assert.equal(h.messages.length, 0);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [] })), /requirements.*at least/);
     await h.write(h.file, content, true);
-    assert.equal(h.entries.at(-1).data.plan, undefined);
+    assert.equal(h.entries.at(-1)?.data?.plan, undefined);
     assert.equal(await h.write(h.file, content), undefined);
     assert.equal(h.entries.at(-1).data.plan.file, h.file);
     await h.finish();
@@ -614,4 +625,70 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     const { review: recorded, ...finalPlan } = JSON.parse(readFileSync(h.file));
     assert.deepEqual(finalPlan, original);
     assert.deepEqual(recorded.findings, [finding]);
+});
+
+test("normal prompts and recovery cannot resume an open task or record new work", async t => {
+    const h = await harness(t);
+    assert.match(h.rules.odoo_verify[0], /odoo_verify/);
+    const entries = h.entries.length;
+    const messages = h.messages.length;
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Continue" });
+    assert.deepEqual(h.rules, {});
+    await h.emit("tool_result", { toolName: "edit", input: { path: "/virtual/unrelated.py" }, isError: false });
+    await h.emit("session_compact");
+    await h.finish();
+    await h.emit("before_agent_start", { messageType: "custom", message: { customType: "auto-recover" } });
+    await h.finish();
+    assert.equal(h.messages.length, messages);
+    assert.equal(h.entries.length, entries);
+    assert.equal(h.compactions, 0);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /review your own work first/);
+});
+
+test("idle compaction never queues a task reminder for the next user prompt", async t => {
+    const h = await harness(t);
+    const messages = h.messages.length;
+    h.ctx.isIdle = () => true;
+    await h.emit("session_compact");
+    assert.equal(h.messages.length, messages);
+});
+
+test("plain steering cancels a pending review continuation without completing the task", async t => {
+    const h = await harness(t, { planning: true, contextTokens: 300_000 });
+    let pending;
+    h.ctx.compact = options => { pending = options; };
+    await h.finish();
+    await h.emit("message_start", { message: { role: "user", content: "Explain this function" } });
+    await h.emit("session_compact");
+    pending.onComplete();
+    await h.finish();
+    assert.equal(h.messages.length, 0);
+    assert.equal(h.state().status, "open");
+});
+
+test("voluntary verification uses only working changes and never submits task evidence", async t => {
+    const h = await addonFixture(t);
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
+    const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    assert.notEqual(head, h.task.base.commit);
+    await assert.rejects(h.verify({ addon: h.repo }), /No changed addon/);
+    await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
+    h.exec = (_cmd, args) => {
+        assert.equal(args[args.indexOf("--base") + 1], head);
+        return { code: 0, stdout: JSON.stringify(h.report) };
+    };
+    const count = h.messages.length;
+    await h.verify(h.params);
+    await h.finish();
+    assert.equal(h.messages.length, count);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });

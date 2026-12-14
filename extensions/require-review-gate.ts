@@ -1,5 +1,6 @@
 /**
- * require-review-gate: the agent may not stop working until it has reviewed its own work with
+ * Only a user prompt with the expanded odoo-task-requirements skill starts this gate.
+ * The agent may not stop working until it has reviewed its own work with
  * the odoo-review skill against the task requirements and the review bar is met. While the
  * task is open, compaction is followed by its current state and next steps.
  *
@@ -59,9 +60,8 @@
  * summary preserves requirement ids and open problems. The continuation is a custom message that
  * starts a new turn (not a user prompt, so the review stage is not restarted). If compaction
  * fails or has nothing to do, the message is sent anyway.
- * Any other compaction (the human's /compact, Pi's automatic one) is followed by a "task
- * state + next steps" message with the same content, delivered with the next LLM call
- * (steered into a running turn; stored for the next prompt when Pi is idle).
+ * After other compactions, steer the current task with its state and next steps.
+ * Never queue an idle reminder that could leak into an unrelated user prompt.
  *
  * A review with no findings has an empty `review.findings` array.
  *
@@ -69,11 +69,11 @@
  * bar is met, and the human interrupts the session if it is stuck. The one exception is a
  * stalled agent: after 3 repeated checks with unchanged problems and no successful code
  * edits, the gate stops automatic retries and requires a report of the unresolved review.
- * Metadata-only rewrites and failed edits do not count as progress. A new user prompt starts the
- * review stage again while the task is open. Work and lifecycle state are stored with
- * `pi.appendEntry` and restored on `session_start`.
+ * Metadata-only rewrites and failed edits do not count as progress. A new skill invocation
+ * starts review again. Work and lifecycle state are stored with `pi.appendEntry` and
+ * restored on `session_start` and `session_tree`.
  *
- * Install: copy to ~/.pi/agent/extensions/require-review-gate.ts and run /reload.
+ * Install: copy this file and odoo_tools/ to ~/.pi/agent/extensions/ and run /reload.
  * Env: ODOO_LOG_DIR overrides the log directory (default ~/src/odoo/log);
  *      PI_SKILLS_DIR overrides the skills directory (default ~/.pi/agent/skills).
  *      ODOO_SKILLS_DIR overrides official checkout skills (default ~/src/odoo/odoo/skills).
@@ -85,8 +85,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createEditTool, type EditToolInput, type ExtensionAPI, type WriteToolInput } from "@earendil-works/pi-coding-agent";
+import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MIN_FIXED_RATIO = 0.9;
 const MIN_MET_RATIO = 0.9;
@@ -114,12 +115,6 @@ const ODOO_SKILLS_DIR = path.resolve(
 );
 const REQUIREMENTS_SUFFIX = "_requirements.json";
 const REQUIREMENTS_SCHEMA = path.join(SKILLS_DIR, "odoo-task-requirements", "requirements.schema.json");
-
-function expandedRequirementsSkillArguments(prompt: string): string | undefined {
-  // Pi appends the user's arguments after the skill body, which is already expanded here.
-  const invocation = prompt.match(/^<skill name="odoo-task-requirements" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/);
-  return invocation ? (invocation[1] ?? "").trim() : undefined;
-}
 
 function expand(p: string, cwd: string): string {
   if (p === "~" || p.startsWith("~/")) p = path.join(os.homedir(), p.slice(1));
@@ -692,7 +687,9 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
+  let reviewGeneration = 0;
   const resetReview = () => {
+    reviewGeneration++;
     requestSeq = requestTime = skillSeq = nudges = 0;
     reviewAtRequest = undefined;
     submittedReview = undefined;
@@ -713,7 +710,8 @@ export default function (pi: ExtensionAPI) {
     plannedWrites.clear();
   };
 
-  pi.on("session_start", async (_event, ctx) => {
+  let legacyTask: GateState | undefined;
+  const restore = (ctx: ExtensionContext) => {
     seq = lastEdit = 0;
     requirementsTouched = false;
     promptTime = 0;
@@ -737,49 +735,40 @@ export default function (pi: ExtensionAPI) {
 
     task = saved?.task ?? { status: "open" };
     plan = saved?.plan;
-    if (plan) return;
-    // Adopt a pre-upgrade task once. Never choose another file by mtime after binding.
-    const file = task.status === "open" ? newestRequirementsFile() : task.file;
-    if (file) {
-      plan = existingPlan(file);
-      if (saved?.task) {
-        persist();
-        return;
-      }
-      // Version-1 files have review evidence but no record of the original review run.
-      const checked = checkReview({ requirementsFile: file, roots: reposEdited(ctx.cwd) });
-      if (checked.review && !checked.problems.length) {
-        markComplete(file, checked.review);
-        return;
-      }
-    }
-    persist();
-  });
-
-  const reopenFromSkill = (prompt: string) => {
-    clearSkillInvocation();
-    if (expandedRequirementsSkillArguments(prompt) === undefined) return;
-    if (task.status === "complete") {
-      task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
-      persist();
-    }
-    resetReview();
-    trackRequirementsWrites = true;
+    legacyTask = plan ? undefined : saved;
   };
 
-  pi.on("before_agent_start", async (event) => {
-    if (event.messageType === "user") {
+  const { active: inTask } = trackTask(pi, {
+    name: "odoo_verify",
+    promptGuidelines: [
+      "Use odoo_verify after each applicable addon change. For final verification, run odoo_verify on each changed addon with its populated test_* database. Use visual=true for UI requirements.",
+    ],
+    reset: restore,
+    user(active, ctx) {
+      clearSkillInvocation();
       resetReview();
+      if (!active) return;
       promptTime = Date.now();
-      reopenFromSkill(event.prompt);
-    }
-  });
-
-  pi.on("message_start", async ({ message }) => {
-    // Steering and queued follow-ups enter the current run without before_agent_start.
-    if (message.role !== "user") return;
-    if (typeof message.content === "string") reopenFromSkill(message.content);
-    else if (message.content[0]?.type === "text") reopenFromSkill(message.content[0].text);
+      // Only an opted-in legacy session may look up an unbound requirements file.
+      if (legacyTask) {
+        const previous = legacyTask;
+        legacyTask = undefined;
+        const file = task.status === "open" ? newestRequirementsFile() : task.file;
+        if (file) {
+          plan = existingPlan(file);
+          if (!previous.task) {
+            const checked = checkReview({ requirementsFile: file, roots: reposEdited(ctx.cwd) });
+            if (checked.review && !checked.problems.length) markComplete(file, checked.review);
+          }
+          if (plan && task.status === "open") persist();
+        }
+      }
+      if (task.status === "complete") {
+        task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
+        persist();
+      }
+      trackRequirementsWrites = true;
+    },
   });
 
   const noteSkillRead = (abs: string) => {
@@ -793,7 +782,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    if (event.toolName !== "edit" && event.toolName !== "write") return;
+    if (!inTask() || (event.toolName !== "edit" && event.toolName !== "write")) return;
     const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
@@ -817,6 +806,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", async (event, ctx) => {
+    if (!inTask()) return;
     const write = plannedWrites.get(event.toolCallId);
     plannedWrites.delete(event.toolCallId);
     if (event.isError) return;
@@ -880,10 +870,7 @@ export default function (pi: ExtensionAPI) {
     name: "odoo_verify",
     label: "Verify Odoo addon",
     promptSnippet: "Run static checks or verify a changed addon on an installed test database",
-    promptGuidelines: [
-      "Use odoo_verify after each applicable addon change. For final verification, run odoo_verify on each changed addon with its populated test_* database. Use visual=true for UI requirements.",
-    ],
-    description: "Omit database for static checks. With an installed test_* database, also check fresh installation, native registry lint, upgrade, full suite and applicable web checks.",
+    description: "Check addon changes since the task base, or uncommitted changes outside a task. Omit database for static checks. With an installed test_* database, also check fresh installation, native registry lint, upgrade, full suite and applicable web checks.",
     executionMode: "sequential",
     parameters: Type.Object({
       addon: Type.String({ minLength: 1, description: "Addon directory containing __manifest__.py" }),
@@ -892,17 +879,24 @@ export default function (pi: ExtensionAPI) {
       visual: Type.Optional(Type.Boolean({ description: "Require visual tests for a UI requirement." })),
     }),
     async execute(_id, params, signal, onUpdate, ctx) {
-      const file = currentFile();
-      if (!file) throw new Error("Missing task requirements.");
-      const current = parseTask(file).task;
-      if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
-      const base = current.base.commit;
       const addon = expand(params.addon, ctx.cwd);
       const root = repoRoot(addon);
-      if (!root || git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) === undefined) {
-        throw new Error("Addon must belong to a repository containing the task base.");
+      if (!root) throw new Error("Addon must belong to a Git repository.");
+      let base: string;
+      if (inTask()) {
+        const file = currentFile();
+        if (!file) throw new Error("Missing task requirements.");
+        const current = parseTask(file).task;
+        if (contractDigest(current) !== plan?.digest) throw new Error("Restore the original contract before verification.");
+        base = current.base.commit;
+        if (git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) === undefined) {
+          throw new Error("Addon must belong to a repository containing the task base.");
+        }
+      } else {
+        base = git(root, ["rev-parse", "HEAD"])?.trim() ?? "";
+        if (!base) throw new Error("The addon repository has no HEAD commit.");
       }
-      const roots = reposEdited(ctx.cwd);
+      const roots = inTask() ? reposEdited(ctx.cwd) : new Set<string>();
       roots.add(root);
       const before = verificationScope(roots, base);
       if (!before.addons.has(addon)) throw new Error("No changed addon at " + addon);
@@ -918,7 +912,7 @@ export default function (pi: ExtensionAPI) {
         if (params.port) argv.push("--port", String(params.port));
         if (params.visual) argv.push("--visual");
       }
-      const since = requestSeq;
+      const since = inTask() ? requestSeq : 0;
       onUpdate?.({ content: [{ type: "text", text: "Checking " + addon }], details: {} });
       const result = await pi.exec("env", argv, { cwd: checkout, signal, maxBuffer: 1024 * 1024 });
       signal?.throwIfAborted();
@@ -992,7 +986,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    if (task.status === "complete") return undefined;
+    if (!inTask() || task.status === "complete") return undefined;
     if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
     if (event.outcome !== "completed") return undefined; // errors/aborts are hard exits (provider errors: auto-recover.ts)
@@ -1056,7 +1050,7 @@ export default function (pi: ExtensionAPI) {
         `Rewriting review metadata or repeating failed tool calls does not count as progress.\n\n` +
         `Unresolved:\n${numbered(problems.map((p) => p.text))}\n\n` +
         `Stop automatic retries. Report the unresolved review and unverified work in your final response; ` +
-        `do not claim completion or change requirements to bypass the gate. A new user prompt resumes review.`;
+        `do not claim completion or change requirements to bypass the gate. Inject odoo-task-requirements again to resume review.`;
       ctx.ui?.notify?.(
         `require-review-gate: review stalled; task remains open. ${problems.map((p) => p.text).join(" | ").slice(0, 400)}`,
         "warning",
@@ -1089,10 +1083,11 @@ export default function (pi: ExtensionAPI) {
     clearSkillInvocation();
     const msg = outbox;
     outbox = undefined;
-    if (!msg || event.aborted) return;
+    if (!inTask() || !msg || event.aborted) return;
+    const generation = reviewGeneration;
     let sent = false;
     const send = () => {
-      if (sent) return;
+      if (sent || !inTask() || generation !== reviewGeneration) return;
       sent = true;
       if (msg.requestFile) {
         requestSeq = ++seq;
@@ -1136,11 +1131,12 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_compact", async (_event, ctx) => {
+    if (!inTask()) return;
     if (gateCompacting) {
       gateCompacting = false; // the gate's own compaction: its message follows with the state
       return;
     }
-    if (task.status === "complete" || !inFlight()) return;
+    if (ctx.isIdle() || task.status === "complete" || !inFlight()) return;
     const requirementsFile = currentFile();
     if (!requirementsFile) return;
     try {
@@ -1165,7 +1161,7 @@ export default function (pi: ExtensionAPI) {
             `${state.text}\n\nNext steps, highest priority first:\n${numbered(state.steps)}`,
           display: true,
         },
-        ctx.isIdle() ? { triggerTurn: false } : { deliverAs: "steer" },
+        { deliverAs: "steer" },
       );
     } catch {
       // the reminder is a courtesy; a broken requirements file must not break compaction

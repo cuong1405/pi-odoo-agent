@@ -55,13 +55,27 @@ session run `diff -r extensions ~/.pi/agent/extensions` and `diff AGENTS.md ~/sr
 `describe_screenshot` models can be overridden with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
 
+## Starting an Odoo task
+
+Use `/skill:odoo-task-requirements <request>` to start or resume the automated
+workflow. Pi must expand the skill in the user prompt. The working directory,
+a skill mention, a file read or a previous task alone cannot activate it.
+Automatic review and recovery turns inherit the task. A plain user prompt,
+including steering, turns off the workflow and leaves the saved task intact.
+
+Both Odoo tools remain available on ordinary prompts. Pi can call them as
+needed without automatic indexing, script checks, requirements tracking or
+review reminders. Outside a task, `odoo_verify` checks uncommitted changes
+against HEAD and records no review evidence. The shell edit guard, Kilo
+recovery and screenshot tool remain global.
+
 ## Finding Odoo tools
 
-The standalone TypeScript extension `odoo-tools.ts` works without the review gate.
-It uses Pi's `before_agent_start` hook to index the reference checkout before the
-first model request in the Odoo workspace or a task started by the injected skill.
-Pi lists the Odoo tools alongside its built-ins and includes their usage rules
-in the system prompt. Use `odoo_tools` to find Odoo commands and framework APIs,
+Install `extensions/odoo_tools/task-scope.ts` with both TypeScript extensions.
+Each can run independently. For an injected task, `odoo-tools.ts` indexes the
+reference checkout before the first model request. Pi lists the Odoo tools
+alongside its built-ins and adds their task rules to the system prompt.
+Use `odoo_tools` to find Odoo commands and framework APIs,
 `read` to inspect files and `git grep` to trace callers across addon repositories.
 The inventory stays out of session messages. Later calls reuse it until Git HEAD
 changes. Use `refresh: true` for local changes to tracked files.
@@ -73,7 +87,7 @@ when available and reuse Odoo APIs for work that still needs a script.
 
 In an Odoo task, the extension checks temporary script writes, edits and common
 shell invocations, including inline Python and heredocs. One search covers the
-current user request and its automatic review retries. A new user request,
+current task prompt and its automatic review retries. A new skill invocation,
 session reload, tree switch or newly indexed checkout revision requires a fresh
 search. Native Odoo commands, addon edits and ordinary file reads stay available.
 The hook checks that a search ran. Pi judges which results fit the task.
@@ -176,7 +190,7 @@ guideline entries. The gate reports invalid metadata separately from missing rea
 requirements, checks and the base commit stay unchanged. Repeated identical problems
 without successful code edits stop automatic retries after three retries, even if
 review metadata is rewritten. The task stays open and the agent reports that review
-did not pass; a new user prompt resumes review.
+did not pass. Inject `odoo-task-requirements` again to resume review.
 
 For its own compaction decisions, the review gate uses a simulated 262,144-token
 window with a 16,384-token reserve. It compacts before a review continuation only

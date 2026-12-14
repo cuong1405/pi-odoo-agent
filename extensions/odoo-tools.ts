@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, type ExtensionContext, isToolCallEventType, truncateHead } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, isToolCallEventType, truncateHead } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/odoo/skills")));
 const python = path.resolve(checkout, "../.venv/bin/python");
@@ -82,7 +83,6 @@ function guidance(items: Item[], revision: string) {
   ].join("\n");
 }
 
-const requirementsSkill = '<skill name="odoo-task-requirements"';
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const scratchDirs = ["/tmp", "/var/tmp", os.tmpdir(), logDir];
 const scriptSuffix = /\.(?:pyw?|sh|bash|dash|zsh|ksh|[cm]?[jt]s|rb|pl|php)$/i;
@@ -93,11 +93,6 @@ function scratchPath(file: string, cwd: string) {
     .replace(/^\$(?:TMPDIR|\{TMPDIR\})\//, os.tmpdir() + "/");
   const absolute = path.resolve(cwd, target);
   return !absolute.startsWith(checkout + path.sep) && scratchDirs.some(dir => absolute.startsWith(dir + path.sep));
-}
-
-function startsTask(content: string | readonly { type: string; text?: string }[]) {
-  const prompt = typeof content === "string" ? content : content.find(part => part.type === "text")?.text;
-  return prompt?.startsWith(requirementsSkill) ?? false;
 }
 
 // Recognize common shell invocations without treating quoted search terms or
@@ -150,50 +145,35 @@ export default function (pi: ExtensionAPI) {
     return cache;
   };
 
-  let active = false;
-  let enabled = false;
   let searchedRevision: string | undefined;
-  const reset = (_event: unknown, ctx: ExtensionContext) => {
-    // Restore task scope outside the workspace on resume, but require fresh discovery.
-    active = ctx.sessionManager.getBranch().some(entry => entry.type === "message" &&
-      entry.message.role === "user" && startsTask(entry.message.content));
-    enabled = false;
-    searchedRevision = undefined;
-  };
-  pi.on("session_start", reset);
-  pi.on("session_tree", reset);
-  pi.on("before_agent_start", async (event, ctx) => {
-    const { selectedTools, sections } = event.systemPromptOptions;
-    enabled = selectedTools.includes("odoo_tools");
-    if (!enabled) return;
-    const relative = path.relative(path.dirname(checkout), ctx.cwd);
-    const workspace = !relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative);
-    if (workspace || (event.messageType === "user" && startsTask(event.prompt))) active = true;
-    if (!active) return;
-    if (event.messageType === "user") searchedRevision = undefined;
-    try {
-      // Await discovery before the first model request, including a resumed review.
-      // A stable section survives prompt rebuilding without appending chat messages.
-      const { items, revision } = await inventory(ctx.signal);
-      sections.odoo_tools = guidance(items, revision);
-    } catch (error) {
+  const task = trackTask(pi, {
+    name: "odoo_tools",
+    promptGuidelines: [
+      "For Odoo work, use odoo_tools to find native commands, scripts and framework APIs. Check their help or source and use them whenever applicable.",
+      "Before custom scripting for Odoo, complete an odoo_tools query for the operation. Reuse Odoo APIs for any remaining gap.",
+    ],
+    reset() {
       searchedRevision = undefined;
-      ctx.signal?.throwIfAborted();
-      const message = "Odoo tools unavailable. Retry odoo_tools with refresh=true. " + String(error).slice(0, 350);
-      sections.odoo_tools = message;
-      ctx.ui.notify(message, "warning");
-    }
-  });
-
-  pi.on("message_start", ({ message }) => {
-    // A steering message can start a new task inside an existing run.
-    if (message.role !== "user") return;
-    if (startsTask(message.content)) active = true;
-    searchedRevision = undefined;
+    },
+    user() {
+      searchedRevision = undefined;
+    },
+    async section(ctx) {
+      try {
+        const { items, revision } = await inventory(ctx.signal);
+        return guidance(items, revision);
+      } catch (error) {
+        searchedRevision = undefined;
+        ctx.signal?.throwIfAborted();
+        const message = "Odoo tools unavailable. Retry odoo_tools with refresh=true. " + String(error).slice(0, 350);
+        ctx.ui.notify(message, "warning");
+        return message;
+      }
+    },
   });
 
   pi.on("tool_result", event => {
-    if (event.toolName !== "odoo_tools" || event.isError || !active || !enabled) return;
+    if (event.toolName !== "odoo_tools" || event.isError || !task.active() || !task.enabled()) return;
     if (typeof event.input.query !== "string" || !event.input.query.trim()) return;
     const result = event.structuredContent;
     if (result && typeof result === "object" && "revision" in result && result.revision === cache?.revision) {
@@ -202,7 +182,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", (event, ctx) => {
-    if (!active || !enabled || (searchedRevision && searchedRevision === cache?.revision)) return;
+    if (!task.active() || !task.enabled() || (searchedRevision && searchedRevision === cache?.revision)) return;
     if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {
       if (!scratchPath(event.input.path, ctx.cwd)) return;
       if (!scriptSuffix.test(event.input.path) &&
@@ -220,10 +200,6 @@ export default function (pi: ExtensionAPI) {
     name: "odoo_tools",
     label: "Find Odoo tools",
     promptSnippet: "Find Odoo CLI commands, scripts, checks and Python helpers in the reference checkout",
-    promptGuidelines: [
-      "For Odoo work, use odoo_tools to find native commands, scripts and framework APIs. Check their help or source and use them whenever applicable.",
-      "Before custom scripting for Odoo, complete an odoo_tools query for the operation. Reuse Odoo APIs for any remaining gap.",
-    ],
     description: "Read-only search of tracked Community tools. Empty arguments show counts. Returns up to 50 hits or 12 KiB per page. Inspect script candidates before use.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: Type.Object({
