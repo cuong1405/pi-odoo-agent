@@ -261,6 +261,12 @@ function readTask(file: string): Task | undefined {
   }
 }
 
+function fileRevision(file: string) {
+  // Detect both in-place saves and atomic replacements, even for identical JSON.
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
 function contractDigest(task: Task) {
   const { review, ...contract } = task;
   return jsonDigest(contract);
@@ -666,7 +672,7 @@ export default function (pi: ExtensionAPI) {
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
   let plan: GateState["plan"];
-  let submittedReview: string | undefined;
+  let requirementsRevisionAtEvidence: string | undefined;
   const verified = new Map<string, { digest: string; screenshots: string[] }>();
   const failedChecks = new Map<string, { digest: string; reason: string }>();
   const inspected = new Set<string>();
@@ -692,7 +698,7 @@ export default function (pi: ExtensionAPI) {
     reviewGeneration++;
     requestSeq = requestTime = skillSeq = nudges = 0;
     reviewAtRequest = undefined;
-    submittedReview = undefined;
+    requirementsRevisionAtEvidence = undefined;
     verified.clear();
     failedChecks.clear();
     inspected.clear();
@@ -816,7 +822,9 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName === "read") noteSkillRead(abs);
       if (event.toolName === "describe_screenshot" && requestSeq && !inspected.has(abs)) {
         inspected.add(abs);
-        if ([...verified.values()].some(pass => pass.screenshots.includes(abs))) submittedReview = undefined;
+        if (plan && [...verified.values()].some(pass => pass.screenshots.includes(abs))) {
+          requirementsRevisionAtEvidence = fileRevision(plan.file);
+        }
       }
       if (event.toolName === "edit" || event.toolName === "write") {
         let changed = false;
@@ -827,9 +835,6 @@ export default function (pi: ExtensionAPI) {
             if (task.status === "reopened") task = { ...task, file: abs };
             clearSkillInvocation();
             changed = true;
-          }
-          if (requestSeq && abs === plan?.file) {
-            submittedReview = saved?.review ? jsonDigest(saved.review) : undefined;
           }
           if (!requirementsTouched) changed = true;
           requirementsTouched = true;
@@ -932,7 +937,7 @@ export default function (pi: ExtensionAPI) {
       if (params.database && since && since === requestSeq) {
         if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
         verified.set(addon, { digest: before.digest, screenshots: report.screenshots });
-        submittedReview = undefined;
+        if (plan) requirementsRevisionAtEvidence = fileRevision(plan.file);
         for (const image of report.screenshots) inspected.delete(image);
         if (!editedDirs.has(addon)) {
           editedDirs.add(addon);
@@ -971,8 +976,9 @@ export default function (pi: ExtensionAPI) {
         const missing = pass.screenshots.filter(image => !inspected.has(image));
         if (missing.length) problems.push({ priority: 1, text: "Inspect with describe_screenshot: " + list(missing) });
       }
-      if (!problems.length && addons.size && current.review && submittedReview !== jsonDigest(current.review)) {
-        problems.push({ priority: 1, text: "Recheck affected business outcomes and save review.results after final verification and any required image inspections." });
+      if (!problems.length && addons.size && current.review && plan &&
+          fileRevision(plan.file) === requirementsRevisionAtEvidence) {
+        problems.push({ priority: 1, text: "Final verification and required image inspections are already recorded. Save review.results with those outcomes in the requirements file after the last check." });
       }
       for (const root of new Set(addons.values())) {
         if (git(root, ["status", "--porcelain"]) !== "") {

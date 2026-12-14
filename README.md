@@ -168,8 +168,9 @@ same file. The extension uses the JSON schema shipped with the skill.
 Pi saves the file path and a digest of the planning fields in the session. It
 previews requirements edits in memory. To revise a contract, inject the skill
 again and save the complete revision with `review` set to `null`. The gate
-accepts only review edits during review. Submit the review after the last full
-verification and required screenshot inspections. Code fixes need fresh checks
+accepts only review edits during review. Save the review after the last full
+verification and required screenshot inspections. The gate checks the saved
+file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.
 
 Install the extension, the full requirements skill directory, and `AGENTS.md`

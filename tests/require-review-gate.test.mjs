@@ -485,6 +485,24 @@ test("inspection is required only for actual screenshots from a verified run", a
     assert.equal(h.state().status, "complete");
 });
 
+test("a script can submit the review after the final screenshot", async t => {
+    const h = await addonFixture(t);
+    h.report.screenshots = ["/tmp/final.png"];
+    const saveWithScript = () => execFileSync(process.execPath, [
+        "-e", "require('node:fs').writeFileSync(process.argv[1], process.argv[2])",
+        h.file, JSON.stringify(h.task),
+    ]);
+    await h.verify(h.params);
+    saveWithScript();
+    await h.emit("tool_result", { toolName: "describe_screenshot", input: { path: "/tmp/final.png" }, isError: false });
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /already recorded.*Save review.results/);
+    assert.notEqual(h.state().status, "complete");
+    saveWithScript();
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
 test("review cannot replace a requirement's check", async t => {
     const h = await harness(t);
     await h.read(guideline);
