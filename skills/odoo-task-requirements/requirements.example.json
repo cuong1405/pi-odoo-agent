@@ -15,18 +15,12 @@
       "guidelines": [
         "odoo-guidelines/guidelines/python.md#imports",
         "odoo-guidelines/guidelines/orm.md#methods-and-extension-points"
-      ],
-      "examples": [
-        "odoo-guideline-examples/examples/examples_python.md",
-        "odoo-guideline-examples/examples/examples_orm.md"
       ]
     }
   ],
   "planningReads": [
     "odoo-guidelines/guidelines/python.md",
-    "odoo-guidelines/guidelines/orm.md",
-    "odoo-guideline-examples/examples/examples_python.md",
-    "odoo-guideline-examples/examples/examples_orm.md"
+    "odoo-guidelines/guidelines/orm.md"
   ],
   "requirements": [
     {

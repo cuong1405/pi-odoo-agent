@@ -28,7 +28,6 @@ The house rules live in the sibling skills, read fresh for every task:
 | `../odoo-guidelines/SKILL.md` | every file outside `static/`; its table maps file types to sections in `guidelines/` |
 | `../odoo-web-guidelines/SKILL.md` | every file under `static/`: JavaScript, Owl templates, SCSS, hoot tests |
 | `../odoo-security/SKILL.md` | controllers, `ir.access` rows, `sudo()`, raw SQL, `eval`, public or RPC-callable methods |
-| `../odoo-guideline-examples/SKILL.md` | real Odoo code, good and bad, for each guideline section; its table maps a file type to an example file |
 
 ## Process
 
@@ -36,19 +35,13 @@ The house rules live in the sibling skills, read fresh for every task:
    one addon. Read its `__manifest__.py`, related code and recent commits. For a new
    addon, choose its technical name and `depends`. Inspect dependencies, overrides
    and consumers across Community, Enterprise and custom addons as read-only references.
-2. **Map.** List every file or area the task will create or change (models, views, security,
-   data, controllers, reports, tests, `static/`) with the guideline sections that apply to it,
-   taken from the sibling tables, and with the example file of `odoo-guideline-examples` for
-   that file type. For a new feature or module, map the target addon's architecture
-   first. Every file maps to at least one section: Python always gets
-   Imports and Naming, anything under `static/` gets the web guidelines, a `tests/` file gets
-   Tests, security files and controllers get `odoo-security`, and a released Odoo version as
-   the target adds the `odoo-stable-policy` skill. A file left without a section is a mapping mistake to
-   fix, never a file without rules. Record the map in the file.
-3. **Read.** Open every mapped section before writing the first row, and the mapped example
-   files: the guidelines say what the rule is, the examples show real code that follows it and
-   real code that breaks it. The files sit in the sibling folders and are short; `cat` them
-   whole.
+2. **Map.** Use the sibling skills' tables to map each file or area the task will
+   create or change to the applicable Odoo guideline sections. For a new feature
+   or module, map the target addon's architecture first. Every file maps to at
+   least one section. Include Imports and Naming for Python, the web guidelines
+   for `static/`, Tests for `tests/`, and `odoo-security` for security files and
+   controllers. For changes to a released Odoo version, add `odoo-stable-policy`.
+3. **Read.** Read every mapped guideline section before writing the first row.
 4. **Rules pass.** Go through the stated requirements against the sections read, then add a
    row for every requirement the rules impose that the prompt does not state. Typical ones:
    access rights (ACL rows and record rules for every new model, who must not read or
@@ -65,11 +58,10 @@ The house rules live in the sibling skills, read fresh for every task:
    every existing method, field, view, template or key the task changes or extends, find its
    consumers and overrides across every addons path (`git grep`) and add a row for each that
    can break. Give this pass the same legwork as the rules pass.
-6. **Report.** Write the file (below). Every row carries a verbatim Source and a Check. List
-   every guideline and example file opened in `planningReads`, using paths relative to a
-   skills root, including the skill directory (for example
-   `odoo-guidelines/guidelines/orm.md`). Use the same prefix in `scope.guidelines` and
-   `scope.examples`; only scope mappings may include section anchors.
+6. **Report.** Write the file (below). Every row carries a verbatim Source and a Check.
+   Record each area in `scope` with its `guidelines`. List each guideline file read
+   in `planningReads`. Use skills-relative paths such as `odoo-guidelines/guidelines/orm.md`.
+   Only `scope[].guidelines` may include section anchors.
 
 The mapping is complete when every file the task needs is mapped, every mapped section has
 been read, every requirement has had both passes, and every row has its Source and Check.
@@ -135,13 +127,12 @@ Edit only `review`; keep the task's requirements, priorities, checks and base co
   both the original requirements and the complete set.
 - `reviewedFiles`: exact repository-relative paths for every file changed since `base.commit`,
   including committed, uncommitted and untracked work.
-- `guidelinesRead`: only guideline, skill instruction and example **Markdown files** read
+- `guidelinesRead`: only guideline and skill instruction **Markdown files** read
   after the request. Use normalized skills-relative paths including the skill directory,
-  such as `odoo-guidelines/guidelines/orm.md`, `odoo-review/SKILL.md` or
-  `odoo-guideline-examples/examples/examples_orm.md`. Use forward slashes and no absolute
-  paths, dot segments, duplicate separators or section anchors. Exclude
-  `requirements.schema.json`, `requirements.example.json` and task files. Read the JSON
-  schema to format the review, but do not list it as a coding guideline.
+  such as `odoo-guidelines/guidelines/orm.md` or `odoo-review/SKILL.md`.
+  Use forward slashes. Exclude absolute paths, dot segments, duplicate separators
+  and section anchors. Use `requirements.schema.json` to format the review.
+  Keep JSON and task files out of `guidelinesRead`.
 - `findings`: use `[]` when none. Each finding records its ID, file, location, defect,
   scenario, fix, guideline or judgement, status, and `fixCommit` (a reachable commit for a
   fixed finding, otherwise `null`). At least 90% must be fixed with real fix commits.
@@ -172,7 +163,7 @@ Continue in the same turn. Keep only details useful to the next step.
 
 - Replace disproven `assumptions` with verified facts. For example, once the
   original addon installs, record the populated upgrade baseline.
-- Revise `scope` within the target addon. Read relevant guidelines and examples
+- Revise `scope` within the target addon. Read relevant guidelines
   before working in a new area and add their paths to `planningReads`.
 - Add checks to existing rows or add a requirement with a new ID for a
   newly discovered business case. Keep all existing IDs, priorities, sources,

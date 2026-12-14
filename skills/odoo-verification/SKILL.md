@@ -22,8 +22,8 @@ confirmation, check the expected refusal and verify that the stored values staye
 intact. A blanket denial would fail the draft case. Use only permissions supported
 by the task and actual record rules.
 
-Use the applicable test sections of `odoo-guidelines` or `odoo-web-guidelines`
-and matching examples. For access decisions also read `odoo-security`. Trace the
+Use the applicable test sections of `odoo-guidelines` or `odoo-web-guidelines`.
+For access decisions also read `odoo-security`. Trace the
 actual action through its callers and overrides with `git grep`. Check what the
 user can see or change under their own access rights. For UI requirements follow
 [`odoo-browser-tests`](../odoo-browser-tests/SKILL.md). Backend logic alone needs

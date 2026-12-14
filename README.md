@@ -38,13 +38,12 @@ Check and install any missing prerequisites on the VPS before running the setup 
 | `skills/odoo-task-requirements/` | `~/.pi/agent/skills/` |
 | `skills/odoo-verification/` | `~/.pi/agent/skills/` |
 | `skills/odoo-browser-tests/` | `~/.pi/agent/skills/` |
-| `skills/odoo-guideline-examples/` | `~/.pi/agent/skills/` |
 
 ```bash
 cp AGENTS.md ~/src/odoo/AGENTS.md
 cp extensions/*.ts ~/.pi/agent/extensions/
 cp -r extensions/odoo_tools ~/.pi/agent/extensions/
-cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests skills/odoo-guideline-examples ~/.pi/agent/skills/
+cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests ~/.pi/agent/skills/
 bash tools/setup_odoo_checks.sh                 # outside Pi, then restart Pi
 ```
 
@@ -154,10 +153,10 @@ PYTHONPATH="$HOME/src/odoo/odoo:$PWD/extensions/odoo_tools" ~/src/odoo/.venv/bin
 
 ## Task review
 
-For each task, `odoo-task-requirements` records acceptance checks and applicable
-guidelines in `~/src/odoo/log/<task>_requirements.json`. When Pi tries to finish,
-`require-review-gate` requests a fresh `odoo-review` and checks the results in the
-same file. The extension uses the JSON schema shipped with the skill.
+For each task, `odoo-task-requirements` records acceptance checks and maps each
+area of work to Odoo guideline sections in `~/src/odoo/log/<task>_requirements.json`.
+When Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
+and checks the results in the same file using the skill's JSON schema.
 
 Set `addon` to the technical name of the single target module. The gate checks
 addon edits, module-specific Odoo tools and the reviewed Git diff against it.
@@ -235,9 +234,5 @@ The browser skill uses the Ubuntu snap path (`/snap/chromium/current/...`), so i
 meant for the Ubuntu VPS. Your sandbox script must expose that path (bind `/snap`). Smoke test
 after install: one unit-test run with N > 0, one browser test, one `describe_screenshot` call.
 
-`odoo-guideline-examples` is generated: `python3 tools/build_guideline_examples.py` copies the code
-blocks verbatim from `git show <commit>:<path>` of the Odoo checkout (`~/src/odoo/odoo`), so the
-curated part is only which file and line range illustrates which guideline section. Rerun it after
-re-checking the ranges when Odoo's source or its guidelines change. The `odoo-*` skills installed
-in `~/.pi/agent/skills` should be refreshed from the checkout's `skills/` directory too (the
-guidelines grew, and `odoo-stable-policy` is new).
+Keep the official Odoo skills in `~/.pi/agent/skills/` in sync with the checkout's
+`skills/` directory.

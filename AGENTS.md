@@ -13,18 +13,17 @@ Apply the rules below only when the latest user prompt injects `odoo-task-requir
 including automatic continuations of that prompt. For ordinary prompts, use Odoo
 tools and skills only when relevant.
 
-- Before deciding, read the task requirements, relevant Odoo guidelines, matching
-  examples and actual source code.
+- Before deciding, read the task requirements, relevant Odoo guidelines and source code.
 - Work on one addon per task. Record the contract before editing. Adapt the plan
   autonomously within that addon. Use the injected `odoo-task-requirements` skill
   for new tasks and user changes to existing commitments.
 - Find and read applicable official and custom skills in `~/.pi/agent/skills/`.
 - Before writing or reviewing addon code, read the applicable Odoo guideline
-  sections and matching `odoo-guideline-examples`. Verify APIs in the checkout.
+  sections and verify APIs in the checkout.
 - Before extending or changing existing behavior, inspect its definition, overrides
   and consumers across available Community, Enterprise and custom addons.
-- After compaction or a scope change, reopen the task file and the guidelines,
-  examples and source relevant to the next decision.
+- After compaction or a scope change, reopen the task file, guidelines and source
+  relevant to the next decision.
 - Follow `odoo-verification` for addon implementation and review. Never weaken tests,
   permissions or acceptance criteria to pass a check.
 - Commit verified changes in small steps. Preserve unrelated work, remove your temporary

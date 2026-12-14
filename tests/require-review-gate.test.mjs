@@ -666,6 +666,8 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
 async function legacyPlan(h) {
     const old = structuredClone(h.task);
     delete old.addon;
+    old.scope[0].examples = ["retired-skill/examples/orm.md"];
+    old.planningReads.push(...old.scope[0].examples);
     old.assumptions = ["The baseline may require a substitute fixture."];
     const { review, ...contract } = old;
     const sorted = JSON.stringify(contract, (_key, value) => value && typeof value === "object" && !Array.isArray(value)

@@ -50,6 +50,8 @@
             }
           },
           "examples": {
+            "description": "Legacy scope metadata. Omit from new plans.",
+            "deprecated": true,
             "type": "array",
             "items": {
               "$ref": "#/$defs/nonblank"
@@ -58,8 +60,7 @@
         },
         "required": [
           "area",
-          "guidelines",
-          "examples"
+          "guidelines"
         ],
         "additionalProperties": false
       }
@@ -255,7 +256,7 @@
     "skillMarkdownPath": {
       "type": "string",
       "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[a-z0-9][a-z0-9-]*(?:/[^/\\\\\\s#]+)+\\.md$",
-      "description": "Use a normalized skills-relative Markdown path including its skill directory, such as odoo-guidelines/guidelines/orm.md. Remove JSON schemas, JSON examples and task files from review.guidelinesRead. Use no absolute paths, dot segments, backslashes or section anchors; keep actual guideline, instruction and example Markdown files."
+      "description": "Use a normalized skills-relative Markdown path including its skill directory, such as odoo-guidelines/guidelines/orm.md. Remove JSON files and task files from review.guidelinesRead. Keep guideline and skill instruction paths without absolute paths, dot segments, backslashes or section anchors."
     },
     "nonblank": {
       "type": "string",

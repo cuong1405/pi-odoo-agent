@@ -169,7 +169,7 @@ interface Task {
   base: { branch: string; commit: string };
   acceptance: string[];
   outOfScope: string[];
-  scope: { area: string; guidelines: string[]; examples: string[] }[];
+  scope: { area: string; guidelines: string[]; examples?: string[] }[];
   assumptions: string[];
   planningReads: string[];
   changes: string[];
@@ -399,7 +399,7 @@ function reviewRequest(requirementsFile: string): string {
     `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
     `   d. After fixes, recheck affected business outcomes and repeat final verification before recording results. ` +
     `Replace only the review field in the same JSON file, following ${REQUIREMENTS_SCHEMA}. ` +
-    `List only guideline, skill instruction and example Markdown files in review.guidelinesRead, ` +
+    `List only guideline and skill instruction Markdown files in review.guidelinesRead, ` +
     `using normalized skills-relative paths such as odoo-guidelines/guidelines/python.md. ` +
     `Exclude JSON schemas, JSON examples and task files; no absolute paths or section anchors. ` +
     `After this request, successfully open every listed file with the read tool; shell commands ` +
