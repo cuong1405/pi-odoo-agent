@@ -7,24 +7,41 @@
 - Use `~/src/odoo/.venv/bin/python` and `~/src/odoo/config/odoo.conf` for Odoo. Install packages
   with `uv pip install --python ~/src/odoo/.venv/bin/python`. Keep logs in `~/src/odoo/log/`.
 
-## Odoo tasks
+## Required Odoo skills
+
+At each stage, identify every applicable skill below. Each is required when
+its conditions apply, including on ordinary prompts. Before starting that work,
+use Pi's `read` tool to open `~/.pi/agent/skills/<skill>/SKILL.md` and the
+relevant linked sections. Continue truncated reads to the end. Follow the
+instructions in those files. Never infer conventions from repository history
+or model memory.
+
+| Skill | When to read it and what to apply |
+| --- | --- |
+| `odoo-task-requirements` | At the start of an injected task, on resume, and when the user changes commitments. Record or reopen the single-addon contract and keep its plan current. |
+| `odoo-git` | Before choosing or naming a branch, drafting or amending a commit message, or preparing a pull request. Follow its conventions for custom addons too. Ground each message in the task, diff, and test results. |
+| `odoo-stable-policy` | When targeting a released Odoo branch, check which changes are allowed before planning the fix and again during review. |
+| `odoo-guidelines` | Before planning, writing, or reviewing addon files outside `static/`, map each file to its guideline sections, including Python, ORM, XML, data, and tests. |
+| `odoo-web-guidelines` | Before planning, writing, or reviewing frontend code and assets under `static/`, including JavaScript, Owl templates, SCSS, and Hoot tests. |
+| `odoo-security` | Before designing or reviewing access rights, controllers, public methods, privileged operations, raw SQL, or handling untrusted input. Follow its audit steps for security reviews. |
+| `odoo-verification` | When defining acceptance checks, implementing changes, investigating failures, and reviewing results. Verify business outcomes, including on a populated upgrade. |
+| `odoo-browser-tests` | For every UI requirement, plan the browser checks, capture the relevant states, and inspect each screenshot with `describe_screenshot`. |
+| `odoo-review` | Before reviewing a diff, commit, PR, or addon. When the review gate requests a review, read this skill and the applicable guidelines afresh and check the full diff against the contract. |
+
+## Managed Odoo tasks
 
 Apply the rules below only when the latest user prompt injects `odoo-task-requirements`,
-including automatic continuations of that prompt. For ordinary prompts, use Odoo
-tools and skills only when relevant.
+including automatic continuations of that prompt.
 
 - Before deciding, read the task requirements, relevant Odoo guidelines and source code.
 - Work on one addon per task. Record the contract before editing. Adapt the plan
   autonomously within that addon. Use the injected `odoo-task-requirements` skill
   for new tasks and user changes to existing commitments.
-- Find and read applicable official and custom skills in `~/.pi/agent/skills/`.
-- Before writing or reviewing addon code, read the applicable Odoo guideline
-  sections and verify APIs in the checkout.
+- Before writing or reviewing addon code, verify APIs in the checkout.
 - Before extending or changing existing behavior, inspect its definition, overrides
   and consumers across available Community, Enterprise and custom addons.
-- After compaction or a scope change, reopen the task file, guidelines and source
+- After compaction or a scope change, reopen the task file, skills, guidelines and source
   relevant to the next decision.
-- Follow `odoo-verification` for addon implementation and review. Never weaken tests,
-  permissions or acceptance criteria to pass a check.
+- Never weaken tests, permissions or acceptance criteria to pass a check.
 - Commit verified changes in small steps. Preserve unrelated work, remove your temporary
   files and report any unresolved or unverified work.
