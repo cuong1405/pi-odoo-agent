@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { injection, withTaskScope, toolsSource } from "./task-scope.mjs";
+import { injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
@@ -85,7 +85,8 @@ async function harness(t, {
     const pi = {
         events: { on: (name, fn) => bus.set(name, fn), emit: (name, data) => bus.get(name)?.(data) },
         registerTool: tool => {
-            (h.tools ??= {})[tool.name] = params => tool.execute("check", params, undefined, undefined, ctx);
+            (h.tools ??= {})[tool.name] = async params => tool.execute("check",
+                validateToolArguments(tool, { name: tool.name, arguments: params }), undefined, undefined, ctx);
             h.verify = h.tools.odoo_verify;
         },
         exec: (...args) => h.exec(...args),
@@ -561,7 +562,7 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     let calls = 0;
     h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
     for (const database of ["pouet", "test_a,pouet", "test_a --dev=all", ""]) {
-        await assert.rejects(h.verify({ addon: h.repo, database }), /test_\*/);
+        await assert.rejects(h.verify({ addon: h.repo, database }), /database: expected to match .*test_/);
     }
     assert.equal(calls, 0);
     await assert.rejects(h.verify(h.params), /never imported/);
@@ -1135,6 +1136,24 @@ test("Odoo tools derive paths per call and do not depend on a configuration file
     await h.tools.odoo_shell({ addon, code: "print(env.user)" });
     const root = "ODOO_ADDONS_PATH=" + path.dirname(addon);
     assert.deepEqual(paths, [root + "," + extra, root + "," + extra, root]);
+});
+
+test("invalid calls never launch a runner or invalidate completed verification", async t => {
+    const h = await addonFixture(t);
+    await h.verify(h.params);
+    h.exec = () => assert.fail("invalid calls must never launch");
+    const addon = h.repo;
+    await assert.rejects(h.tools.odoo_module({
+        addon, action: "status", with_demo: false, load_language: "vi",
+        pre_upgrade_scripts: ["unused"], disposable: true,
+    }), /with_demo: unknown field/);
+    await assert.rejects(h.tools.odoo_module({ addon, action: "upgrade", with_demo: false }), /with_demo/);
+    await assert.rejects(h.tools.odoo_populate({
+        addon, action: "duplicate", models: "res.partner", factors: [2, 3],
+    }), /one factor per model/);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
 });
 
 test("only the full verifier submits evidence and a fixture change revokes it", async t => {

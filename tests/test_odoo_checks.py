@@ -171,6 +171,20 @@ class CheckoutCoverageTest(unittest.TestCase):
 
 
 class OperationTest(unittest.TestCase):
+    def test_action_field_validation(self):
+        for action in ('status', 'list'):
+            self.assertEqual(validate('odoo_module', {'action': action}), action)
+            with self.assertRaisesRegex(ValueError, 'omit disposable, with_demo'):
+                validate('odoo_module', {'action': action, 'disposable': True, 'with_demo': False})
+        with self.assertRaisesRegex(ValueError, 'requires archive'):
+            validate('odoo_db', {'action': 'load'})
+        for fields in ({'script': 'migration.py'}, {'from': '19.0', 'to': '20.0'}):
+            self.assertEqual(validate('odoo_source', {'action': 'upgrade_code', **fields}), 'upgrade_code')
+        for action in JS_ACTIONS:
+            self.assertEqual(validate('odoo_source', {'action': action, 'base': 'abcdef0'}), action)
+        with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
+            validate('odoo_server', {'action': 'stop'})
+
     def test_native_tag_filters_stay_in_addon(self):
         self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
         self.assertEqual(scoped_tags('probe', [':TestA.test_case', '-slow', '*/probe.test_other[a,b]']),

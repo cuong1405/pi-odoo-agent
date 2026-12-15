@@ -41,6 +41,7 @@ For browser checks follow the browser skill's prerequisites.
 Use the same `addon` and any extra `addons_path` directories through review.
 The tools derive `test_<module>` from the addon.
 Check `odoo_module` with `action: "status"` when the initial state is unclear.
+Pass only `addon`, `action` and any needed `addons_path` for `status` or `list`.
 It checks PostgreSQL prerequisites without changing the database.
 Report missing host packages or privileges you cannot restore
 and continue independent checks.

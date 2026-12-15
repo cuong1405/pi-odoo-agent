@@ -106,6 +106,12 @@ Pass the custom module directory as `addon`. Pi derives `test_<module>` and
 includes Community and sibling addons. For dependencies elsewhere, pass
 `"addons_path":["../shared/addons"]` on each relevant call through verification.
 Paths resolve from Pi's working directory. Options apply to one call.
+For tools with an `action`, choose it first. The field description lists
+allowed arguments for each action. Brackets mark optional fields and
+`script|from` means choose exactly one. Omit unrelated fields, even when
+their value would be `false` or `0`. Pi and the runner share
+[`actions.json`](extensions/odoo_tools/actions.json). Copy the whole
+`odoo_tools/` directory when updating.
 Only full verification takes an explicit `database` and it must match the addon.
 The model sees concise results and paths to details. Execution tools run sequentially.
 Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
@@ -127,7 +133,10 @@ and workflow limits.
 
 ### Choose an operation
 
-- **Module lifecycle.** Odoo 20 installs without demo data by default.
+- **Module lifecycle.** Check the baseline with
+  `{"addon":"addons/loan","action":"status"}`. Both `status` and `list`
+  take only `addon`, `action` and optional `addons_path`.
+  Odoo 20 installs without demo data by default.
   Set `with_demo: true` to include it. Use `skip_auto_install` to expose hidden dependencies or
   `load_language` for one or more language codes. Upgrade accepts
   `i18n_overwrite` for intentional replacement and `pre_upgrade_scripts` for
@@ -342,7 +351,9 @@ the trigger to that window minus the reserve; unknown usage skips gate compactio
 This changes only the gate's budget, not the model's actual context capacity or
 Pi's native compaction settings. The separate `auto-recover` policy below still applies.
 
-Run the isolated extension lifecycle tests with Node 22.20 or later built with TypeScript stripping support.
+Run the isolated extension lifecycle tests with Node 22.20 or later built
+with TypeScript stripping support and the npm-installed `pi` on PATH.
+The tests use Pi's argument validator and TypeBox.
 
 ```bash
 node --test tests/*.test.mjs

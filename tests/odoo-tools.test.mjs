@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import test from "node:test";
-import { injection, toolsSource } from "./task-scope.mjs";
+import { injection, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const checkout = homedir() + "/src/odoo/odoo";
 const source = toolsSource.replace("process.env.ODOO_SKILLS_DIR", JSON.stringify(checkout + "/skills"));
@@ -44,6 +44,107 @@ function fixture() {
     return { tools, emit, start, bash, steer, ctx };
 }
 
+function schemaChecks() {
+    const { tools } = fixture();
+    return (name, fields, valid = true) => {
+        const args = { addon: "addons/loan", addons_path: ["shared"], ...fields };
+        const check = () => validateToolArguments(tools.get(name), { name, arguments: args });
+        const message = name + " " + JSON.stringify(fields);
+        if (valid) assert.deepEqual(check(), args, message);
+        else assert.throws(check, /Validation failed/, message);
+    };
+}
+
+test("Pi enforces every action's required and allowed fields, including explicit false and zero", () => {
+    const check = schemaChecks();
+    const actions = JSON.parse(readFileSync(new URL("../extensions/odoo_tools/actions.json", import.meta.url)));
+    const samples = {
+        with_demo: false, skip_auto_install: false, load_language: "vi", i18n_overwrite: false,
+        pre_upgrade_scripts: ["migrations/pre.py"], dry_run: false, outdated: false, disposable: false,
+        verbose: false, paths: ["models"], template: "default", script: "migration.py", from: "19.0", to: "20.0", glob: "**/*.xml",
+        country: "VN", no_filestore: false, archive: "loan.zip", neutralize: false, move: false, stdout: false,
+        port: 8069, dev: ["qweb"], debug: "odoo.http", max_cron_threads: 0,
+        blueprint: "loan.demo", seed: 0, scale: 0.1, jobs: "auto", session: 7, profile: false,
+        models: "res.partner", factors: 2, sep: "_", language: "vi", file: "i18n/vi.po", overwrite: false,
+    };
+    const { tools } = fixture();
+    for (const [name, spec] of Object.entries(actions)) {
+        const { properties } = tools.get(name).parameters;
+        const fields = Object.keys(properties).filter(k => !["addon", "addons_path", "action"].includes(k));
+        const values = { ...samples, format: name === "odoo_db" ? "zip" : "po" };
+        for (const [action, rule] of Object.entries(spec)) {
+            const keys = rule.split(" ").filter(Boolean);
+            const required = keys.filter(k => !k.startsWith("?") && !k.includes("|"));
+            const base = { action, ...Object.fromEntries(required.map(k => [k, values[k]])) };
+            if (action === "upgrade_code") base.from = "19.0";
+            check(name, base);
+            for (const key of required) {
+                const missing = { ...base };
+                delete missing[key];
+                check(name, missing, false);
+            }
+            for (const key of fields) {
+                assert.ok(key in values, key);
+                const call = { ...base, [key]: values[key] };
+                if (action === "upgrade_code" && key === "script") delete call.from;
+                check(name, call, keys.some(k => k.replace(/^\?/, "").split("|").includes(key)));
+            }
+            assert.ok(properties.action.description.split("\n").some(line => line.split(" ")[0] === action));
+        }
+    }
+});
+
+test("Pi enforces native modes, filters and incompatible combinations before execution", () => {
+    const check = schemaChecks();
+    for (const [tool, calls] of Object.entries({
+        odoo_module: [
+            { action: "upgrade", dry_run: true, outdated: true },
+            { action: "install", with_demo: true, skip_auto_install: true, load_language: ["vi", "fr"] },
+            { action: "upgrade", pre_upgrade_scripts: "pre.py", load_language: "fr", i18n_overwrite: true },
+        ],
+        odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
+        odoo_test: [
+            {}, { mode: "standalone", tag: "my-tag" }, { mode: "run", selector: "hoot", port: 8069 },
+            { mode: "install", file: "tests/test_loan.py", screencasts: "video" },
+            { mode: "upgrade", selector: "TestLoan.test_confirm", tag: "*" },
+            { test_tags: [":TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"], debug: ["odoo.http"] },
+        ],
+        odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
+        odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],
+        odoo_i18n: [
+            { action: "export", format: "csv", language: ["fr", "vi"] },
+            { action: "import", file: ["i18n/fr.po", "i18n/fr.csv"], language: "fr", overwrite: true },
+        ],
+        odoo_shell: [{ code: "import odoo\nprint(env.user)", user: "base.user_demo", debug: "odoo.sql_db" }],
+        odoo_verify: [{}, { database: "test_loan", visual: true, port: 8069 }],
+    })) for (const call of calls) check(tool, call);
+    for (const [tool, calls] of Object.entries({
+        odoo_module: [
+            { action: "install", dry_run: true, with_demo: false },
+            { action: "upgrade", outdated: true, skip_auto_install: false },
+            { action: "uninstall", dry_run: true, disposable: false },
+            { action: "upgrade", pre_upgrade_scripts: "../bad.py" },
+        ],
+        odoo_test: [
+            { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
+            { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
+            { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },
+        ],
+        odoo_source: [
+            { action: "upgrade_code" }, { action: "upgrade_code", script: "a.py", from: "19" },
+            { action: "upgrade_code", script: "a.py", to: "20" }, { action: "upgrade_code", from: "19", glob: "../*" },
+            { action: "format-staged", base: "HEAD" },
+        ],
+        odoo_db: [{ action: "dump", format: "dump", no_filestore: true }],
+        odoo_i18n: [
+            { action: "import", language: ["vi"], file: "i18n/vi.po" },
+            { action: "export", format: "csv" }, { action: "export", format: "csv", language: ["vi", "pot"] },
+        ],
+        odoo_shell: [{}, { code: "  " }, { code: "print(0)\0" }, { code: "pass", action: "read" }],
+        odoo_verify: [{ visual: true }, { port: 8069 }],
+    })) for (const call of calls) check(tool, call, false);
+});
+
 test("Pi registers only dedicated operations and starts without a lookup", () => {
     const h = fixture();
     assert.deepEqual([...h.tools.keys()].sort(), [
@@ -63,12 +164,13 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "addons_path", "code", "debug", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
+        odoo_i18n: ["loadlang", "import", "export"],
         odoo_db: ["init", "dump", "load", "neutralize", "drop"],
         odoo_module: ["status", "list", "install", "upgrade", "reinit", "uninstall", "force-demo"],
         odoo_server: ["start", "stop"],
         odoo_source: ["cloc", "scaffold", "upgrade_code", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
     })) {
-        assert.deepEqual(h.tools.get(tool).parameters.properties.action, actions);
+        assert.deepEqual(h.tools.get(tool).parameters.properties.action.enum, actions);
     }
     const section = h.start();
     assert.match(section, /odoo_test.*\nRun odoo_verify/);

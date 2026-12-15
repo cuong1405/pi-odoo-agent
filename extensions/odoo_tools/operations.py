@@ -26,32 +26,14 @@ from odoo.tests.tag_selector import TagsSelector
 
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
-# Required and optional fields per action. Reject a misplaced argument before opening a DB.
-JS_ACTIONS = ('lint-all', 'format-all', 'lint-diff', 'format-diff', 'format-staged')
-ACTIONS = {
-    'odoo_module': {
-        'status': '', 'list': '', 'install': '?dry_run ?with_demo ?skip_auto_install ?load_language',
-        'upgrade': '?dry_run ?outdated ?skip_auto_install ?load_language ?i18n_overwrite ?pre_upgrade_scripts',
-        'reinit': '?skip_auto_install ?load_language',
-        'uninstall': '?dry_run ?disposable', 'force-demo': '?disposable',
-    },
-    'odoo_source': {
-        'cloc': '?verbose ?paths', 'scaffold': '?template', 'upgrade_code': '?script ?from ?to ?glob ?dry_run',
-        **dict.fromkeys(JS_ACTIONS, 'base'),
-    },
-    'odoo_test': '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?debug',
-    'odoo_db': {
-        'init': '?language ?country ?with_demo', 'dump': '?format ?no_filestore', 'drop': '',
-        'load': 'archive ?neutralize ?move', 'neutralize': '?stdout',
-    },
-    'odoo_server': {'start': '?port ?dev ?debug ?max_cron_threads'},  # Pi owns stop.
-    'odoo_shell': 'code ?user ?debug',
-    'odoo_populate': {
-        'prepare': '', 'generate': 'blueprint ?seed ?scale ?jobs ?profile', 'resume': '?session ?profile',
-        'duplicate': 'models factors ?sep',
-    },
-    'odoo_i18n': {'export': '?language ?format', 'loadlang': 'language', 'import': 'language file ?overwrite'},
-}
+# Public action fields shared with Pi. Stop is handled by Pi, and the Git base
+# for JavaScript previews comes from the review context, never from the model.
+ACTIONS = json.loads(Path(__file__).with_name('actions.json').read_text())
+del ACTIONS['odoo_server']['stop']
+JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith(('lint-', 'format-')))
+ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
+ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?debug'
+ACTIONS['odoo_shell'] = 'code ?user ?debug'
 
 
 def many(value):
@@ -117,10 +99,15 @@ def validate(tool, params):
         if action not in spec:
             raise ValueError(f'Unsupported operation: {tool} {action}')
         schema = ['action', *spec[action].split()]
-    required = {key for key in schema if not key.startswith('?')}
-    allowed = {key.lstrip('?') for key in schema}
-    if required - params.keys() or params.keys() - allowed:
-        raise ValueError(f'{action} expects {" ".join(schema) or "no extra fields"} (? means optional)')
+    required = {key for key in schema if not key.startswith('?') and '|' not in key}
+    allowed = {key for field in schema for key in field.lstrip('?').split('|')}
+    for field in schema:
+        if '|' in field and len(params.keys() & set(field.split('|'))) != 1:
+            raise ValueError(f'{tool} {action} requires exactly one of {field}')
+    if missing := required - params.keys():
+        raise ValueError(f'{tool} {action} requires {", ".join(sorted(missing))}')
+    if extra := params.keys() - allowed:
+        raise ValueError(f'{tool} {action}: omit {", ".join(sorted(extra))}')
     if 'port' in params and not 1 <= params['port'] <= 65535:
         message = 'Invalid HTTP port'
         raise ValueError(message)
@@ -170,7 +157,7 @@ def validate(tool, params):
         if 'script' in params and not re.fullmatch(r'[A-Za-z0-9_.-]+\.py', params['script']):
             msg = 'Expected a script filename'
             raise ValueError(msg)
-        if ('script' in params) == ('from' in params) or ('to' in params and 'from' not in params):
+        if 'to' in params and 'from' not in params:
             msg = 'Choose script or from with optional to'
             raise ValueError(msg)
         if any(not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', params[key]) for key in ('from', 'to') if key in params):

@@ -1,0 +1,43 @@
+{
+  "odoo_module": {
+    "status": "",
+    "list": "",
+    "install": "?dry_run ?with_demo ?skip_auto_install ?load_language",
+    "upgrade": "?dry_run ?outdated ?skip_auto_install ?load_language ?i18n_overwrite ?pre_upgrade_scripts",
+    "reinit": "?skip_auto_install ?load_language",
+    "uninstall": "?dry_run ?disposable",
+    "force-demo": "?disposable"
+  },
+  "odoo_source": {
+    "cloc": "?verbose ?paths",
+    "scaffold": "?template",
+    "upgrade_code": "script|from ?to ?glob ?dry_run",
+    "lint-diff": "",
+    "format-diff": "",
+    "lint-all": "",
+    "format-all": "",
+    "format-staged": ""
+  },
+  "odoo_db": {
+    "init": "?language ?country ?with_demo",
+    "dump": "?format ?no_filestore",
+    "load": "archive ?neutralize ?move",
+    "neutralize": "?stdout",
+    "drop": ""
+  },
+  "odoo_server": {
+    "start": "?port ?dev ?debug ?max_cron_threads",
+    "stop": ""
+  },
+  "odoo_populate": {
+    "prepare": "",
+    "generate": "blueprint ?seed ?scale ?jobs ?profile",
+    "resume": "?session ?profile",
+    "duplicate": "models factors ?sep"
+  },
+  "odoo_i18n": {
+    "loadlang": "language",
+    "import": "language file ?overwrite",
+    "export": "?language ?format"
+  }
+}
