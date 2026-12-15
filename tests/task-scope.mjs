@@ -23,7 +23,7 @@ const commands = url(stripTypeScriptTypes(readFileSync(commandsUrl, "utf8"))
     .replace('"./scope.ts"', git)
     .replaceAll("import.meta.url", JSON.stringify(commandsUrl.href))
     .replace(/^import .* from "@earendil-works\/pi-ai";/m, "const StringEnum = v => v;")
-    .replace(/^import .* from "typebox";/m, 'const Type = new Proxy({}, {get: () => () => ({})});'));
+    .replace(/^import .* from "typebox";/m, 'const Type = new Proxy({}, {get: (_, key) => key === "Object" ? properties => ({ properties }) : () => ({})});'));
 
 export function withTaskScope(source) {
     return source.replace('"./odoo_tools/task-scope.ts"', url(scope))

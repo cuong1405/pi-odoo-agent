@@ -1118,15 +1118,14 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
     h.exec = verify;
     const result = await h.verify(h.params);
     assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
-    await run("odoo_shell", { action: "create", model: "res.partner", values: { name: "Fixture" } });
+    await run("odoo_shell", { code: "env['res.partner'].create({'name': 'Fixture'})\nenv.cr.commit()" });
     await h.saveReview(h.task.review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
     h.exec = verify;
     await h.verify(h.params);
     await run("odoo_test", { selector: "TestLoan.test_read" });
-    await run("odoo_shell", { action: "read", model: "res.partner", fields: ["name"] });
-    h.task.review.results[0].evidence = "Read the partner name after upgrade.";
+    h.task.review.results[0].evidence = "TestLoan.test_read verified the partner name after upgrade.";
     await h.saveReview(h.task.review);
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -1135,11 +1134,35 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
 test("verification is bound to the addon database and active contract", async t => {
     const h = await addonFixture(t);
     h.exec = () => assert.fail("invalid scope must never start a process");
+    await assert.rejects(h.tools.odoo_mailgate({ addon: h.repo, message: "fixture" }), /Start odoo_server/);
     await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /test_repo/);
     await assert.rejects(h.verify({ addon: h.repo, visual: true }), /database/);
     h.task.task = "Replace the task";
     writeFileSync(h.file, JSON.stringify(h.task));
     await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "install" }), /original contract/);
+});
+
+test("JavaScript previews use the pinned base and native shell code invalidates review evidence", async t => {
+    const h = await addonFixture(t);
+    const addon = h.repo;
+    const code = "from odoo.fields import Command\nprint(env.user)";
+    await h.verify(h.params);
+    const calls = [];
+    h.exec = (cmd, args) => {
+        assert.equal(cmd, "env");
+        assert.equal(args.at(-4), addon);
+        calls.push([args.at(-5), JSON.parse(args.at(-1))]);
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_js({ addon, action: "lint-diff" });
+    await h.tools.odoo_shell({ addon, code, user: "base.user_demo" });
+    assert.deepEqual(calls, [
+        ["odoo_js", { action: "lint-diff", base: h.task.base.commit }],
+        ["odoo_shell", { code, user: "base.user_demo" }],
+    ]);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });
 
 test("tool errors preserve a short diagnosis and log location", async t => {

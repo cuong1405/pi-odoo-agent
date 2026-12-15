@@ -20,6 +20,8 @@ Check and install any missing prerequisites on the VPS before running the setup 
   running PostgreSQL version if the server is missing them. Odoo attempts to
   enable these extensions when it creates a database. An existing task database
   may need `pg_trgm` enabled separately.
+- For `odoo_plot_distributions` install the upstream plotting dependencies with
+  `uv pip install --python ~/src/odoo/.venv/bin/python matplotlib numpy`.
 - For browser tests, install Chromium, expose the browser binary inside the
   sandbox, and install `websocket-client` in the Odoo virtualenv. See the
   [browser setup](skills/odoo-browser-tests/SKILL.md#setup).
@@ -83,29 +85,78 @@ The model sees concise results and paths to details. Execution tools run sequent
 
 | Tool | When to use | Example inputs in addition to `addon` |
 |---|---|---|
-| `odoo_module` | Check status, install without demo, upgrade or preview module changes | `{"action":"preview-upgrade"}` |
-| `odoo_shell` | Count or read records under an actor, or commit one fixture | `{"action":"read","model":"res.partner","fields":["name"],"limit":2}` |
+| `odoo_module` | Check status, list installed and pending modules, install without demo, upgrade or preview changes | `{"action":"preview-upgrade"}` |
+| `odoo_shell` | Execute Python with the full ORM, reproduce a business workflow or prepare fixtures | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
+| `odoo_lifecycle` | Test removal hooks with `uninstall`, reinstall with `cycle`, load demo with `force-demo`, or run the addon's imported `@standalone` functions on a disposable install | `{"action":"standalone"}` |
+| `odoo_js` | Lint or preview formatting on private JS copies. Choose `lint-diff` or `format-diff` for changes since the base, `lint-all` or `format-all` for the addon, `format-staged` for the Git index | `{"action":"format-diff"}` |
 | `odoo_test` | Reproduce or retest a Python failure or run the addon's Hoot tests | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
 | `odoo_verify` | Check edits or run the full suite for review | `{}` or `{"database":"test_loan"}` |
 | `odoo_server` | Start a loopback browser session or stop its process | `{"action":"start"}` |
-| `odoo_data` | Run an installed populate blueprint, multiply existing records or neutralize QA data | `{"action":"duplicate","model":"res.partner","factor":2}` |
-| `odoo_db` | Initialize, dump with filestore, or drop the QA database after review | `{"action":"dump"}` |
+| `odoo_populate` | Generate reproducible data from an installed blueprint | `{"blueprint":"my_addon.blueprint","seed":7}` |
+| `odoo_plot_distributions` | Compare distribution curves when designing synthetic fixtures | `{}` returns a WebP |
+| `odoo_duplicate` | Multiply existing records for volume tests | `{"model":"res.partner","factor":2}` |
+| `odoo_neutralize` | Apply the installed modules' neutralization SQL before integration testing | `{}` |
+| `odoo_mailgate` | Test inbound aliases with synthetic mail after isolating outgoing mail and starting `odoo_server`. Requires `mail`, `rpc` and the default QA administrator credentials. Routing may create records and notifications | `{"message":"From: qa@example.invalid\nTo: loan@example.invalid\nSubject: Application\nMessage-ID: <loan1@example.invalid>\n\nTest body"}` |
+| `odoo_db` | Initialize, dump with filestore, load a trusted backup into an absent QA database, or drop after review | `{"action":"dump"}`. For `load` pass the returned ZIP path as `archive` |
 | `odoo_i18n` | Activate a language, import from the addon, or export to logs | `{"action":"import","language":"vi","file":"i18n/vi.po"}` |
-| `odoo_source` | Count lines or preview a scaffold or one migration in a private copy | `{"action":"upgrade_code","script":"20.0-00-search-date-filters.py"}` |
+| `odoo_cloc` | Establish a line-count baseline before refactoring | `{}` |
+| `odoo_scaffold` | Preview a new module at an unused addon path | `{}` or `{"template":"theme"}` |
+| `odoo_upgrade_code` | Preview one source migration on a private copy | `{"script":"20.0-00-search-date-filters.py"}` |
 | `odoo_web` | Refresh private web config or rebuild isolated tooling | `{"action":"refresh"}` without `addon` |
 
-For `odoo_shell`, use `user` for a non-superuser XML ID. It defaults to
-`base.user_admin`. Use addon tests for workflows requiring arbitrary business
-actions. For scaffolding, pass the intended unused directory. Apply selected
-preview changes with Pi's edit and write tools. Stop the session's server before
-testing, upgrading or dropping a database.
+For scaffolding, pass an unused directory and optionally `template: "theme"`.
+Run migrations one script at a time. The access converter uses private copies
+of dependency sources to resolve groups and models. Only the target's preview is
+retained. Apply selected preview changes with Pi's edit and write tools.
+Stop the session's server before testing, running shell code, preparing test
+data, upgrading or dropping a database.
+
+### Odoo shell
+
+Pass `addon` and multiline `code`. Each call starts a fresh `odoo-bin shell`
+on the installed addon's `test_<module>`. Python imports and the full
+[Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html)
+are available. Use `env` for the current environment and `self` for its user.
+Use `env.ref(xmlid)` or `env['model']` to obtain recordsets. Search domains,
+inspect fields and defaults, group results, change company or context, update
+relations with `odoo.fields.Command`, and call model methods or wizards.
+Use `print` for output. The tool returns a summary and the full log path.
+
+```json
+{"addon":"custom/loan","user":"base.user_admin","code":"partners = env['res.partner'].search([], limit=2)\nprint(partners.mapped('name'))"}
+```
+
+Code starts as Odoo's native superuser unless you pass a non-superuser
+`res.users` XML ID as `user`. Always select the actual actor for access checks.
+This is trusted Python with process privileges. Stay within the task database
+and avoid filesystem edits, secrets and external effects. The shell rolls back
+pending changes on exit. Explicit commits and external effects persist.
+Use `env.cr.commit()` only to keep intended QA data. Run code before final
+verification because it invalidates review evidence.
 
 Pi exposes the operation schemas directly. An injected task adds a short workflow
 section and routes recognized Bash launches of native commands, scripts and
 checks to the dedicated tools. The hook covers common invocations and does
 not provide shell isolation. Use `read` to inspect files and `git grep` to trace
 callers. For migration previews, select the exact script filename from the
-Community checkout's `odoo/upgrade_code/` directory.
+Community checkout's `odoo/upgrade_code/` directory. Use `owl3-migration.py`
+for Owl 3 components or `19.4-00-ir-access.py` for access rules.
+
+### Community checkout coverage
+
+The tools use `odoo-bin` and its addon commands. The local server covers
+`start` with an explicit task database and loopback address. Lifecycle tests
+use `odoo/tests/test_module_operations.py` with the target module selected.
+The source converter runs `odoo/cli/upgrade_code.py` or its migration API.
+The web tools use private copies of `enable.sh` and `refresh.sh`, rebuild
+stale dependencies and run the pre-commit hook's `format-staged` task.
+Mail replay and distribution plotting use the upstream scripts directly.
+
+`CheckoutCoverageTest` in `tests/test_odoo_checks.py` compares the checkout's
+command names, subcommands, executable scripts and web tasks with the reviewed
+set. Deployment, host and IoT administration, database renames and cloning,
+production data obfuscation, upstream asset generation and repository-wide
+maintenance are outside this workflow.
 
 ## Automated verification
 

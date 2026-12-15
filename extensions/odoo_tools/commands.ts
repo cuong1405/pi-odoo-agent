@@ -1,4 +1,4 @@
-/** Typed operations only. Pi passes argv directly, never a shell command. */
+/** Pi passes argv directly. Only odoo_shell accepts Python, via Odoo's stdin. */
 import { spawn, type ChildProcess } from "node:child_process";
 import { realpathSync, existsSync } from "node:fs";
 import os from "node:os";
@@ -13,10 +13,9 @@ import { REVIEW_CONTEXT, type ReviewRequest, git, repoRoot, verificationScope } 
 
 const addon = Type.String({ minLength: 1, description: "Custom addon directory. QA uses test_<directory name>." });
 const port = Type.Optional(Type.Integer({ minimum: 1, maximum: 65535, description: "Free HTTP port. Defaults to automatic selection." }));
-const name = Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$" });
 const model = Type.String({ pattern: "^[a-z][a-z0-9_.]*$" });
+const actor = Type.Optional(Type.String({ pattern: "^[a-z_][a-z0-9_]*\\.[a-zA-Z0-9_.-]+$", description: "Non-superuser res.users XML ID to select an actor." }));
 const identifier = Type.String({ minLength: 1, maxLength: 120, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.@-]*$" });
-const fields = Type.Array(name, { minItems: 1, maxItems: 20 });
 const helper = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
@@ -68,7 +67,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     name: "odoo_verify",
     label: "Verify Odoo addon",
     promptSnippet: "Static checks after edits or full verification for review",
-    description: "Omit database for static checks. Pass the populated test_<module> for fresh install, scoped lint, upgrade, suite and web checks. Only a full run during review supplies evidence.",
+    description: "After edits pass addon alone for static checks. For review add database=test_<module> for fresh install, scoped lint, upgrade and all addon tests. Add visual=true for UI screenshots. Only this full run supplies review evidence.",
     executionMode: "sequential",
     parameters: Type.Object({
       addon,
@@ -131,6 +130,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   const servers = new Map<string, ChildProcess>();
+  const serverPorts = new WeakMap<ChildProcess, number>();
   const stop = async (child: ChildProcess) => {
     if (!child.pid || child.killed || child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise<void>(resolve => child.once("close", () => resolve()));
@@ -165,6 +165,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         await delay(300, undefined, { signal });
         const response = await fetch(url + "/web/health", { signal: AbortSignal.timeout(1500), redirect: "error" }).catch(() => undefined);
         if (response?.ok && (await response.json() as { status: string }).status === "pass") {
+          serverPorts.set(child, port);
           return database + " " + url + " PID " + child.pid + "\n" + log;
         }
       }
@@ -183,9 +184,15 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       parameters: Type.Object({ addon, ...options }, { additionalProperties: false }),
       async execute(_id, params, signal, _update, ctx) {
         const { addon: value, ...input } = params as { addon: string; [field: string]: unknown };
-        const { addon, database, review } = target(value, ctx.cwd, name === "odoo_source" && input.action === "scaffold");
-        const args = [...env, helper("operations.py"), name, addon, config, logs, JSON.stringify(input)];
+        const { addon, database, review, base } = target(value, ctx.cwd, name === "odoo_scaffold");
+        if (name === "odoo_js") input.base = base;
         const server = servers.get(database);
+        if (name === "odoo_mailgate") {
+          const port = server && serverPorts.get(server);
+          if (!port) throw new Error("Start odoo_server for this addon before replaying mail.");
+          input.port = port;
+        }
+        const args = [...env, helper("operations.py"), name, addon, config, logs, JSON.stringify(input)];
         if (name === "odoo_server") {
           if (input.action === "stop") {
             if (input.port !== undefined) throw new Error("Omit port when stopping.");
@@ -197,8 +204,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           review?.invalidate();
           return text(await start(database, args, signal));
         }
-        if (server && ["odoo_module", "odoo_db", "odoo_test"].includes(name)) throw new Error("Stop odoo_server first.");
-        if (name === "odoo_data" || (name === "odoo_shell" && input.action === "create") ||
+        const changesData = ["odoo_populate", "odoo_duplicate", "odoo_neutralize", "odoo_shell"].includes(name);
+        if (server && (changesData || ["odoo_module", "odoo_db", "odoo_test", "odoo_lifecycle"].includes(name))) {
+          throw new Error("Stop odoo_server first.");
+        }
+        if (changesData || name === "odoo_mailgate" ||
             (name === "odoo_i18n" && input.action !== "export") ||
             (name === "odoo_module" && ["install", "upgrade"].includes(String(input.action))) ||
             (name === "odoo_test" && input.mode && input.mode !== "run") ||
@@ -208,49 +218,65 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         } catch (error) {
           // A passing focused replay can confirm an outcome after the suite.
           // A failing one must never leave a green review behind.
-          if (name === "odoo_test") review?.invalidate();
+          if (name === "odoo_test" || name === "odoo_lifecycle") review?.invalidate();
           throw error;
         }
       },
     });
   }
 
-  operation("odoo_module", "Prepare or inspect a test addon", "Install without demo once. Upgrade for stored fields, XML or schema changes. Preview dependency changes without applying them. Status checks installation and PostgreSQL extensions.", {
-    action: StringEnum(["status", "install", "upgrade", "preview-install", "preview-upgrade", "preview-uninstall"] as const),
+  operation("odoo_module", "Prepare or inspect a test addon", "Use status for the target or list for installed and pending modules. Install without demo once. Upgrade for stored fields, XML or schema changes. Preview dependency changes before applying them. Use odoo_lifecycle for removal tests.", {
+    action: StringEnum(["status", "list", "install", "upgrade", "preview-install", "preview-upgrade", "preview-uninstall"] as const),
   });
-  operation("odoo_test", "Rerun a focused Odoo test", "Reproduce a failure or check a fix. Select one Python class, Class.test_method or hoot for this addon's JS tests. Never replaces final verification.", {
+  operation("odoo_lifecycle", "Test removal, reinstall, demo or standalone scripts", "Use cycle for install/remove/reinstall regressions, uninstall to isolate cleanup hooks, force-demo for demo data with dependencies, or standalone for imported @standalone functions in the addon. Each uses a fresh disposable install.", {
+    action: StringEnum(["cycle", "uninstall", "standalone", "force-demo"] as const),
+  });
+  operation("odoo_js", "Lint or preview formatting for addon JavaScript", "Use lint-diff or format-diff for JS changed since the task base, lint-all or format-all for all addon JS, format-staged for the Git index. Runs on private copies. Inspect results and apply selected fixes with edit.", {
+    action: StringEnum(["lint-diff", "format-diff", "lint-all", "format-all", "format-staged"] as const),
+  });
+  operation("odoo_test", "Rerun a focused Odoo test", "Reproduce a failure using selector Class, Class.test_method or hoot for addon JS. Use mode upgrade after schema changes, install on a fresh database or run on current code. Use odoo_verify for review.", {
     selector: Type.String({ pattern: "^(hoot|[A-Za-z_]\\w*(\\.test\\w*)?)$" }),
     mode: Type.Optional(StringEnum(["run", "upgrade", "install"] as const, { description: "Default run on installed code. Upgrade for schema or data changes, install on a fresh DB." })),
     port,
   });
-  operation("odoo_shell", "Inspect ORM records or create fixtures", "Use an actor's XML ID for access checks. Read requires fields, count accepts a domain, create commits one fixture from values. Default actor is base.user_admin.", {
-    action: StringEnum(["read", "count", "create"] as const), model,
-    user: Type.Optional(Type.String({ pattern: "^[a-z_][a-z0-9_]*\\.[a-zA-Z0-9_.-]+$" })),
-    domain: Type.Optional(Type.Array(Type.Union([
-      StringEnum(["&", "|", "!"] as const), Type.Array(Type.Unknown(), { minItems: 3, maxItems: 3 }),
-    ]), { maxItems: 40, description: "JSON domain of [field, operator, value] conditions and prefix operators." })),
-    fields: Type.Optional(fields),
-    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Default 5" })),
-    values: Type.Optional(Type.Object({}, { minProperties: 1, additionalProperties: true, description: "Field values for one new fixture." })),
+  operation("odoo_shell", "Execute Odoo ORM operations in a Python shell on the addon’s QA database", [
+    "Execute Odoo ORM operations with the full Python ORM API to reproduce a workflow, prepare upgrade fixtures, or compare permissions. Pass Python in code. Each call starts a fresh odoo-bin shell on the installed addon. Print results.",
+    "env is the environment and self is env.user. Use env['model'] or env.ref(xmlid) for recordsets. Inspect fields_get and default_get, use search(domain), fetch, filtered, mapped, grouped and sorted.",
+    "Call business methods, create, copy, write or unlink records. Import Command from odoo.fields for x2many relations. Use with_context and with_company for variants.",
+    "Code starts as superuser. Pass user for access checks. Pending changes roll back on exit. Call env.cr.commit() only for intended fixtures. Trusted code only, no sandbox. Stay in the task DB and avoid file changes or external effects.",
+    "https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html",
+  ].join("\n"), {
+    code: Type.String({ minLength: 1, maxLength: 32000, description: "Multiline Python. Example: partners = env['res.partner'].search([], limit=2)\nprint(partners.mapped('name'))" }),
+    user: actor,
   });
-  operation("odoo_db", "Manage the addon's test database", "Initialize an empty Odoo instance, dump a ZIP with filestore, or drop only this addon's QA database after review.", {
-    action: StringEnum(["init", "dump", "drop"] as const),
+  operation("odoo_db", "Manage the addon's test database", "Init an empty instance, dump a ZIP with filestore, load a trusted ZIP from this addon's earlier dump into an absent database, or drop after review.", {
+    action: StringEnum(["init", "dump", "load", "drop"] as const),
+    archive: Type.Optional(Type.String({ description: "For load only, exact backup path returned by dump." })),
   });
-  operation("odoo_data", "Prepare volume or isolation tests", "Populate from an installed blueprint, duplicate records of one model by an explicit factor, or neutralize the test database.", {
-    action: StringEnum(["populate", "duplicate", "neutralize"] as const),
-    blueprint: Type.Optional(identifier), seed: Type.Optional(Type.Integer({ minimum: 0 })),
-    model: Type.Optional(model), factor: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  operation("odoo_populate", "Generate reproducible fixtures from a populate blueprint", "For performance or scale tests pass a blueprint XML ID or name and optional seed. Requires the populate addon and blueprint already installed in the task database.", {
+    blueprint: identifier, seed: Type.Optional(Type.Integer({ minimum: 0 })),
   });
-  operation("odoo_i18n", "Load a language or check translations", "Load a language, import an addon-relative i18n/*.po file, or export this addon's PO to logs. Omit language only for POT export.", {
+  operation("odoo_plot_distributions", "Compare sample distributions before designing a populate blueprint", "Pass the addon to render Community's plot_distributions.py headlessly. Inspect the returned WebP when choosing a synthetic data distribution. No database changes.", {});
+  operation("odoo_duplicate", "Multiply existing model records for volume tests", "When representative records already exist, pass model and factor. A factor of 2 adds two copies per record in the task database. Dump first if you need a baseline.", {
+    model, factor: Type.Integer({ minimum: 1, maximum: 100 }),
+  });
+  operation("odoo_neutralize", "Apply module neutralization SQL before integration tests", "Pass the installed addon to neutralize its task database before testing outgoing integrations. Runs the installed modules' data/neutralize.sql files. Inspect them for side effects and remaining integrations.", {});
+  operation("odoo_mailgate", "Replay incoming email for an addon alias", "For mail.thread routing tests, configure an alias and isolate outgoing mail in QA. Start odoo_server, then pass a synthetic RFC 5322 message with From, To, a unique Message-ID, Subject, a blank line and body. Runs odoo-mailgate.py against this session's loopback server with the default QA administrator credentials. May create records or trigger notifications. Stop the server and check the affected thread with odoo_shell.", {
+    message: Type.String({ minLength: 1, maxLength: 32000 }),
+  });
+  operation("odoo_i18n", "Load a language or check translations", "Use loadlang with language before testing a locale. Use import with language and file i18n/<locale>.po to test translations. Export with language for PO or omit it for a POT template in logs.", {
     action: StringEnum(["loadlang", "import", "export"] as const),
     language: Type.Optional(Type.String({ pattern: "^[a-z]{2,3}([_@][A-Za-z0-9]+)*$" })),
     file: Type.Optional(Type.String({ pattern: "^i18n/[A-Za-z0-9_@.-]+\\.po$" })),
   });
-  operation("odoo_source", "Preview scaffolding, migrations or count lines", "Scaffold an unused addon path or run one upgrade_code script on a private copy. Review the generated files and apply desired changes with edit/write. cloc counts the actual addon.", {
-    action: StringEnum(["scaffold", "upgrade_code", "cloc"] as const),
-    script: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_.-]+\\.py$", description: "Exact script filename under Community odoo/upgrade_code/. Required for upgrade_code." })),
+  operation("odoo_cloc", "Measure the size of one addon", "For a code-size baseline or a comparison after refactoring, pass the existing addon directory. Returns Odoo line, code and other totals.", {});
+  operation("odoo_scaffold", "Preview a new addon skeleton", "When starting an addon, pass an unused addon path in the target Git repository. Use template theme for website themes. Review the generated files and apply selected content with write.", {
+    template: Type.Optional(StringEnum(["default", "theme"] as const)),
   });
-  operation("odoo_server", "Start or stop a local QA server", "For interactive browser diagnosis only. Starts on loopback for this addon. Stop before testing or upgrading. Only this session's server can be stopped.", {
+  operation("odoo_upgrade_code", "Preview one Community migration on an addon copy", "For version upgrades pass the exact script filename. Use owl3-migration.py for Owl components, 19.4-00-ir-access.py for access rules or 20.0-00-search-date-filters.py for date filters. Review the preview and apply selected edits with edit/write.", {
+    script: Type.String({ pattern: "^[A-Za-z0-9_.-]+\\.py$", description: "Filename under Community odoo/upgrade_code/." }),
+  });
+  operation("odoo_server", "Start or stop a local QA server", "For interactive browser diagnosis call start and open the returned loopback URL. Omit port for automatic selection. Call stop for the same addon before shell, test, upgrade or verification.", {
     action: StringEnum(["start", "stop"] as const), port,
   });
 }

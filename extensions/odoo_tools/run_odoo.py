@@ -85,7 +85,13 @@ def runner(args, module, report, build):
         if stage == 'install_lint':
             entry = [str(Path(__file__).with_name('scoped_lint.py')), module]
         config = ['-c', str(args.config)]
-        if command == ('db',):
+        if command == ('mailgate',):
+            argv = [sys.executable, '-B', str(checkout / 'addons/mail/static/scripts/odoo-mailgate.py'),
+                    '--proto', 'http', '--host', '127.0.0.1', '-d', database, *options]
+        elif command == ('lifecycle',):
+            argv = [sys.executable, '-B', str(Path(__file__).with_name('lifecycle.py')),
+                    str(args.config), database, module, stage]
+        elif command == ('db',):
             argv = [sys.executable, '-B', *entry, 'db', *config, *options]
         else:
             discovery = ['--addons-path=addons'] if command == ('populate',) else []
@@ -102,10 +108,13 @@ def runner(args, module, report, build):
             argv, input=script, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             env={**env, 'PGDATABASE': database, 'ODOO_LOGFILE': str(log)},
         )
+        # Shell output is arbitrary application data, including printed log lines.
+        # Check the Odoo log separately and still retain all output for inspection.
+        native_log = log.read_text(errors='replace') if stage == 'shell' else None
         if result.stdout:
             with log.open('a') as output:
                 output.write(result.stdout)
-        text = log.read_text(errors='replace')
+        text = native_log if native_log is not None else log.read_text(errors='replace')
         try:
             summary = check_log(text, database, module, tests=bool(tags))
         except ValueError as exc:
@@ -115,7 +124,7 @@ def runner(args, module, report, build):
         count = re.search(r'of (\d+) tests', summary)
         report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))
-        return text
+        return result.stdout if stage == 'shell' else text
 
     return run
 

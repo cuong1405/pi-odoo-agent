@@ -9,7 +9,7 @@ const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(c
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
   "Use the dedicated Odoo tools for commands, scripts and checks. Choose inputs from requirements, Odoo guidelines and source without asking for routine answers.",
-  "Use odoo_module for install or upgrade, odoo_shell for fixtures and access checks, and odoo_test for focused reruns. Use Odoo APIs for gaps.",
+  "Use odoo_module for install or upgrade, odoo_shell with code for full ORM workflows, and odoo_test for focused reruns. Use odoo_lifecycle for disposable removal and standalone tests.",
   "Run odoo_verify after applicable edits. For review pass database=test_<module> on the target addon and visual=true for UI requirements. Stop odoo_server first.",
 ].join("\n");
 
@@ -44,7 +44,7 @@ function nativeInvocation(command: string, cwd: string): boolean {
     }
     if (word.startsWith("-")) continue;
     if (module && /^(?:odoo(?:\.|$)|pylint$|ruff$)/.test(word)) return true;
-    if (/^(?:odoo-bin|odoo|odoo-bin\.py|check_addon\.py|operations\.py|scoped_lint\.py|setup_odoo_checks\.sh|setup_checks\.sh|eslint|ruff|pylint|createdb|dropdb)$/.test(name) ||
+    if (/^(?:odoo-bin|odoo|odoo-bin\.py|odoo-mailgate\.py|check_addon\.py|operations\.py|scoped_lint\.py|test_module_operations\.py|plot_distributions\.py|setup_odoo_checks\.sh|setup_checks\.sh|eslint|ruff|pylint|createdb|dropdb)$/.test(name) ||
         /(?:^|\/)(?:addons\/web\/tooling|odoo\/(?:upgrade_code|cli))\//.test(word) ||
         /^(?:enable|refresh|reload|disable)\.sh$/.test(name)) return true;
     // A bare command such as git in the checkout is resolved through PATH.
@@ -59,12 +59,21 @@ function resolvePath(word: string, cwd: string) {
 }
 
 function nativeHint(command: string) {
+  if (/\bhelp\b|--help\b|\s-h\b/.test(command)) return;
+  if (/\btest_module_operations\b|\bmodule\s+(?:force-demo|uninstall)\b/.test(command) &&
+      !/\s(?:-n|--dry-run)\b/.test(command)) return "odoo_lifecycle";
+  if (/\bodoo-mailgate\.py\b/.test(command)) return "odoo_mailgate";
+  if (/\b(?:lint|format)-(?:all|diff|staged)\b|tooling\/hooks\/pre-commit\b/.test(command)) return "odoo_js";
+  if (/\b(?:deploy|obfuscate|genproxytoken)\b|\bdb\s+(?:duplicate|rename)\b|\b(?:disable\.sh|lint-web)\b/.test(command)) return;
   if (/--test-|\s-t\s/.test(command)) return "odoo_test";
-  if (/\b(?:ruff|eslint|pylint|check_addon|scoped_lint)\b|npm run (?:lint|format)-/.test(command)) return "odoo_verify";
-  if (/\b(?:enable|disable|refresh|reload|setup_odoo_checks|setup_checks)\.sh/.test(command)) return "odoo_web";
-  if (/\b(?:cloc|scaffold|upgrade_code)\b/.test(command)) return "odoo_source";
+  if (/\b(?:ruff|eslint|pylint|check_addon|scoped_lint)\b/.test(command)) return "odoo_verify";
+  if (/\b(?:enable|refresh|reload|setup_odoo_checks|setup_checks)\.sh/.test(command)) return "odoo_web";
+  if (/\bplot_distributions\.py\b/.test(command)) return "odoo_plot_distributions";
+  const source = command.match(/\b(cloc|scaffold|upgrade_code)\b/);
+  if (source) return "odoo_" + source[1];
   if (/\b(?:createdb|dropdb|db)\b/.test(command)) return "odoo_db";
-  if (/\b(?:duplicate|neutralize|populate)\b/.test(command)) return "odoo_data";
+  const data = command.match(/\b(duplicate|neutralize|populate)\b/);
+  if (data) return "odoo_" + data[1];
   if (/\bi18n\b/.test(command)) return "odoo_i18n";
   if (/\bshell\b/.test(command)) return "odoo_shell";
   if (/\bmodule\b|\s(?:-[iu]|--init|--update)\b/.test(command)) return "odoo_module";
@@ -81,7 +90,7 @@ export default function (pi: ExtensionAPI) {
     const tool = nativeHint(event.input.command);
     return {
       block: true,
-      reason: tool ? "Use " + tool + " for this operation." : "Use the dedicated Odoo tool schemas. Read the checkout for implementation details.",
+      reason: tool ? "Use " + tool + " for this operation." : "No matching single-addon operation. Use the tool descriptions or inspect the checkout with read.",
     };
   });
 }

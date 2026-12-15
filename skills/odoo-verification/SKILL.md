@@ -46,8 +46,13 @@ and continue independent checks.
 - For existing addons, install the previous version when possible. Use
   `odoo_module` with `action: "install"` once. Use `odoo_shell` to create
   representative records and read back the values to check after upgrade.
-  Specify the user's XML ID for access checks. For complex actions and multi-step
-  outcomes, write an addon test.
+  Pass multiline Python in `code` for full ORM operations. Print results and
+  set `user` to the actual user's XML ID for access checks. Code otherwise starts
+  as superuser. Pending changes roll back on exit. Commit only intended fixtures.
+  Run code before final verification and cover business outcomes in addon tests.
+- For uninstall hooks, reinstall behaviour, demo loading or imported standalone
+  functions use `odoo_lifecycle` on a disposable install. Use `odoo_js` to
+  preview formatting on private copies.
 - After each applicable change run `odoo_verify` with the addon directory alone.
   Fix static failures before stacking changes. Avoid reformatting unrelated lines.
 - To reproduce a failure or check a fix, use `odoo_test` with a selector such as
@@ -55,12 +60,18 @@ and continue independent checks.
   XML or data changes. Default `run` assumes an up-to-date installed schema.
   Investigate skips. A focused run cannot establish that related workflows pass.
 - For manual UI diagnosis use `odoo_server`. Restart after edits and stop it before
-  verification. Use `odoo_i18n` for translation checks and `odoo_data` only for
-  scenarios requiring synthetic data, duplication or neutralization.
+  verification or shell calls. Use `odoo_i18n` for translation checks.
+- For inbound mail routing, isolate outgoing mail, set up the QA alias, start
+  `odoo_server` and pass a synthetic message to `odoo_mailgate`. Stop the server
+  and confirm the message landed on the expected record with `odoo_shell`.
+- For volume tests use `odoo_populate` with a blueprint and seed or
+  `odoo_duplicate` with the model and factor. Compare distributions with
+  `odoo_plot_distributions` when designing a blueprint. Use `odoo_neutralize`
+  when the scenario needs the installed modules' neutralization SQL.
 - For the final `odoo_verify` pass the populated `database` and use `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,
-  inspect required images and save review results last. Changing fixtures or
-  rerunning an upgrade requires fresh verification.
+  inspect required images and save review results last. Assert post-upgrade
+  outcomes in addon tests. Any shell call or upgrade requires fresh verification.
 
 ## Use failures to guide the next fix
 

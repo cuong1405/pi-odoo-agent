@@ -46,13 +46,20 @@ function fixture() {
 test("Pi registers only dedicated operations and starts without a lookup", () => {
     const h = fixture();
     assert.deepEqual([...h.tools.keys()].sort(), [
-        "odoo_data", "odoo_db", "odoo_i18n", "odoo_module", "odoo_server",
-        "odoo_shell", "odoo_source", "odoo_test", "odoo_verify", "odoo_web",
+        "odoo_cloc", "odoo_db", "odoo_duplicate", "odoo_i18n", "odoo_js", "odoo_lifecycle", "odoo_mailgate", "odoo_module",
+        "odoo_neutralize", "odoo_plot_distributions", "odoo_populate", "odoo_scaffold", "odoo_server",
+        "odoo_shell", "odoo_test", "odoo_upgrade_code", "odoo_verify", "odoo_web",
     ]);
     for (const tool of h.tools.values()) {
         assert.equal(tool.executionMode, "sequential");
+        assert.ok(tool.promptSnippet && tool.description);
         assert.doesNotMatch(tool.description, /odoo_tools/);
     }
+    const shell = h.tools.get("odoo_shell");
+    assert.match(shell.description, /Execute Odoo ORM operations/);
+    assert.match(shell.description, /backend\/orm\.html/);
+    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "code", "user"]);
+    assert.deepEqual(Object.keys(h.tools.get("odoo_mailgate").parameters.properties).sort(), ["addon", "message"]);
     const section = h.start();
     assert.match(section, /odoo_test.*\nRun odoo_verify/);
     assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
@@ -72,13 +79,24 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["bash -lc 'odoo-bin module list'", "odoo_module"],
         ["odoo-bin -u demo --test-tags /demo", "odoo_test"],
         ["./odoo-bin db drop test_demo", "odoo_db"],
-        ["odoo-bin populate --blueprint demo", "odoo_data"],
+        ["odoo-bin populate --blueprint demo", "odoo_populate"],
+        ["odoo-bin duplicate --models res.partner", "odoo_duplicate"],
+        ["odoo-bin neutralize -d test_demo", "odoo_neutralize"],
+        ["odoo-bin cloc -p demo", "odoo_cloc"],
+        ["odoo-bin scaffold demo", "odoo_scaffold"],
+        ["python addons/mail/static/scripts/odoo-mailgate.py", "odoo_mailgate"],
+        ["./addons/web/tooling/hooks/pre-commit", "odoo_js"],
+        ["./odoo/addons/populate/scripts/plot_distributions.py", "odoo_plot_distributions"],
         ["odoo-bin server --http-port=8000", "odoo_server"],
         ["odoo-bin i18n export demo", "odoo_i18n"],
-        ["python odoo/cli/upgrade_code.py", "odoo_source"],
+        ["python odoo/cli/upgrade_code.py", "odoo_upgrade_code"],
         ["cd addons/web/tooling && ./reload.sh", "odoo_web"],
         ["bash addons/web/tooling/enable.sh", "odoo_web"],
-        ["npm run lint-diff", "odoo_verify"],
+        ["npm run lint-diff", "odoo_js"],
+        ["npm run format-staged", "odoo_js"],
+        ["odoo-bin module uninstall demo --dry-run", "odoo_module"],
+        ["odoo-bin module force-demo", "odoo_lifecycle"],
+        ["python3 odoo/tests/test_module_operations.py -d test_demo uninstall demo", "odoo_lifecycle"],
         ["python3 extensions/odoo_tools/check_addon.py", "odoo_verify"],
         ["uv run ruff check example.py", "odoo_verify"],
         ["dropdb test_demo", "odoo_db"],
@@ -89,12 +107,16 @@ test("recognized Odoo launches redirect to their operation without a search", ()
     }
     for (const command of [
         "odoo-bin --help",
+        "odoo-bin shell --help",
         "cd ~/src/odoo/odoo && python3 setup/package.py",
         "timeout 30s python $HOME/src/odoo/odoo/addons/web/tooling/icons/generate_icons.py",
-        "./odoo/addons/populate/scripts/plot_distributions.py",
+        "odoo-bin help",
     ]) {
         assert.equal(h.bash(command)?.block, true, command);
         assert.doesNotMatch(h.bash(command).reason, /odoo_tools/);
+    }
+    for (const command of ["odoo-bin db rename old new", "odoo-bin db duplicate old new", "odoo-bin deploy demo --db test_demo"]) {
+        assert.match(h.bash(command).reason, /No matching single-addon operation/);
     }
 });
 

@@ -1,17 +1,15 @@
-"""Task-scoped Odoo operations. The caller supplies data, never arbitrary argv or Python."""
-import ast
+"""Task-scoped Odoo operations, including trusted native shell input."""
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+from previews import javascript, plot_distributions, source
 from run_odoo import executed, free_port, hoot_result, installed, prerequisites, runner
 
 from odoo import sql_db, tools
@@ -21,26 +19,36 @@ CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
 # Required and optional fields per action. Reject a misplaced argument before opening a DB.
 ACTIONS = {
-    'odoo_module': dict.fromkeys(('status', 'install', 'upgrade', 'preview-install', 'preview-upgrade', 'preview-uninstall'), ''),
-    'odoo_test': {'test': 'selector ?mode ?port'},
-    'odoo_db': dict.fromkeys(('init', 'dump', 'drop'), ''),
+    'odoo_module': dict.fromkeys(('status', 'list', 'install', 'upgrade', 'preview-install', 'preview-upgrade', 'preview-uninstall'), ''),
+    'odoo_lifecycle': dict.fromkeys(('cycle', 'standalone', 'uninstall', 'force-demo'), ''),
+    'odoo_js': dict.fromkeys(('lint-all', 'format-all', 'lint-diff', 'format-diff', 'format-staged'), 'base'),
+    'odoo_test': 'selector ?mode ?port',
+    'odoo_db': {'init': '', 'dump': '', 'drop': '', 'load': 'archive'},
     'odoo_server': {'start': '?port'},
-    'odoo_shell': {'read': 'model fields ?user ?domain ?limit', 'count': 'model ?user ?domain', 'create': 'model values ?user'},
-    'odoo_data': {'populate': 'blueprint ?seed', 'duplicate': 'model factor', 'neutralize': ''},
+    'odoo_shell': 'code ?user',
+    'odoo_mailgate': 'message port',
+    'odoo_populate': 'blueprint ?seed',
+    'odoo_plot_distributions': '',
+    'odoo_duplicate': 'model factor',
+    'odoo_neutralize': '',
     'odoo_i18n': {'export': '?language', 'loadlang': 'language', 'import': 'language file'},
-    'odoo_source': {'cloc': '', 'scaffold': '', 'upgrade_code': 'script'},
+    'odoo_cloc': '',
+    'odoo_scaffold': '?template',
+    'odoo_upgrade_code': 'script',
 }
 
 
 def validate(tool, params):
-    action = 'test' if tool == 'odoo_test' else params.get('action')
-    if action not in ACTIONS.get(tool, {}):
-        raise ValueError(f'Unsupported operation: {tool} {action}')
-    schema = ACTIONS[tool][action].split()
+    spec = ACTIONS.get(tool, {})
+    if isinstance(spec, str):
+        action, schema = tool.removeprefix('odoo_'), spec.split()
+    else:
+        action = params.get('action')
+        if action not in spec:
+            raise ValueError(f'Unsupported operation: {tool} {action}')
+        schema = ['action', *spec[action].split()]
     required = {key for key in schema if not key.startswith('?')}
     allowed = {key.lstrip('?') for key in schema}
-    if tool != 'odoo_test':
-        allowed.add('action')
     if required - params.keys() or params.keys() - allowed:
         raise ValueError(f'{action} expects {" ".join(schema) or "no extra fields"} (? means optional)')
     if 'port' in params and not 1 <= params['port'] <= 65535:
@@ -50,12 +58,13 @@ def validate(tool, params):
         if field in params and not re.fullmatch(r'[a-zA-Z0-9_][\w.@-]*', params[field]):
             raise ValueError(f'Invalid {field}')
     if tool == 'odoo_shell':
-        if action == 'read' and (not 1 <= len(params['fields']) <= 20 or not 1 <= params.get('limit', 5) <= 20):
-            message = 'Read needs 1 to 20 named fields and a limit of 1 to 20'
+        code = params['code']
+        if not isinstance(code, str) or not code.strip() or len(code) > 32000 or '\0' in code:
+            message = 'Expected a nonempty Python script up to 32000 characters'
             raise ValueError(message)
-        if action == 'create' and (not isinstance(params['values'], dict) or not params['values']):
-            message = 'Create needs one nonempty values object'
-            raise ValueError(message)
+    if action == 'scaffold' and params.get('template', 'default') not in ('default', 'theme'):
+        msg = 'Expected default or theme'
+        raise ValueError(msg)
     if action == 'duplicate' and not 1 <= params['factor'] <= 100:
         message = 'Expected a factor of 1 to 100'
         raise ValueError(message)
@@ -69,64 +78,17 @@ def validate(tool, params):
     return action
 
 
-def source(addon, action, params, logs):
-    """Never write to the checkout. Isolate even scripts that use FileManager.get_file."""
-    if action == 'cloc':
-        output = subprocess.check_output([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'cloc', '-p', addon], text=True)
-        lines, other, code = output.rstrip().splitlines()[-1].split()
-        return f'{addon.name} {lines} lines, {code} code, {other} other'
-    if action == 'scaffold' and addon.exists():
-        message = 'Scaffold needs an unused addon path'
-        raise ValueError(message)
-    if action == 'upgrade_code':
-        script = params['script']
-        directory = CHECKOUT / 'odoo/upgrade_code'
-        if not re.fullmatch(r'[\w.-]+\.py', script) or (directory / script).resolve().parent != directory:
-            message = 'Expected an upgrade_code filename'
-            raise ValueError(message)
-        tree = ast.parse((directory / script).read_bytes())
-        if not any(isinstance(node, ast.FunctionDef) and node.name == 'upgrade' for node in tree.body):
-            message = 'Script has no upgrade entry point'
-            raise ValueError(message)
-    preview = Path(tempfile.mkdtemp(dir=logs, prefix=f'{addon.name}_{action}_'))
-    if action == 'scaffold':
-        subprocess.run([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'scaffold', addon.name, preview],
-                       check=True, stdout=subprocess.DEVNULL)
-        return f'Scaffold preview {preview / addon.name}'
-    # Standalone upgrade_code honors only --addons-path. odoo-bin adds Community too.
-    shutil.copytree(addon, preview / addon.name, ignore=shutil.ignore_patterns('.git', '__pycache__'), symlinks=True)
-    if any(path.is_symlink() for path in preview.rglob('*')):
-        message = 'Cannot migrate a symlinked addon'
-        raise ValueError(message)
-    result = subprocess.run([
-        sys.executable, '-B', CHECKOUT / 'odoo/cli/upgrade_code.py',
-        '--addons-path', preview, '--script', directory / script,
-    ], cwd=preview, capture_output=True, text=True, check=False)
-    # Native exit 1 also means a successful rewrite. A traceback is never success.
-    changed = re.findall(r'^(?:updated|deleted): .+', result.stdout, re.M)
-    if result.returncode != int(bool(changed)) or 'Traceback' in result.stderr:
-        raise ValueError(result.stderr[-900:] or 'Migration failed')
-    (preview / 'changes.log').write_text(result.stdout + result.stderr)
-    return f'{len(changed)} files changed in preview {preview}'
-
-
 def shell_script(params):
-    # The native shell starts as superuser. Switch actor before any requested operation.
-    return f'p = {params!r}\n' + """
-import json
-actor = env.ref(p.get('user', 'base.user_admin'))
+    # Preserve native stdin semantics, including imports and explicit commits.
+    if 'user' not in params:
+        return params['code']
+    return f"""
+actor = env.ref({params['user']!r})
 if actor._name != 'res.users' or actor.id == 1:
-    message = 'Expected a non-superuser res.users XML ID'
-    raise ValueError(message)
-records = env[p['model']].with_user(actor)
-if p['action'] == 'create':
-    result = records.create(p['values']).id
-    env.cr.commit()
-elif p['action'] == 'count':
-    result = records.search_count(p.get('domain', []))
-else:
-    result = records.search_read(p.get('domain', []), p['fields'], limit=p.get('limit', 5))
-print('PI_RESULT ' + json.dumps(result, default=str, ensure_ascii=False))
+    raise ValueError('Expected a non-superuser res.users XML ID')
+env = env(user=actor, su=False, context=actor.with_user(actor).context_get())
+self = env.user
+exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 """
 
 
@@ -156,15 +118,40 @@ def lifecycle(run, module, database, mode, selector=None):
     return '\n'.join([summary, *images])
 
 
+def lifecycle_checks(run, module, action):
+    scratch = 'test_pi_' + uuid.uuid4().hex
+    prerequisites(scratch)
+    db._create_empty_database(scratch)
+    try:
+        run('fresh', scratch, '-i', module, '--without-demo', '--no-http')
+        installed(scratch, module)
+        if action == 'force-demo':
+            run(action, scratch, command=('module', 'force-demo'))
+        else:
+            run(action, scratch, command=('lifecycle',))
+        return f'{module} {action} passed on a disposable install'
+    finally:
+        db.drop(scratch)
+
+
 def operate(tool, action, p, args, module, run):
     database = args.database
+    if tool == 'odoo_lifecycle':
+        return lifecycle_checks(run, module, action)
     exists = db.exist(database)
     if tool == 'odoo_db':
-        if action == 'init':
+        if action in ('init', 'load'):
             if exists:
                 raise ValueError(f'{database} already exists')
             prerequisites(database)
-            run('init', database, 'init', database, command=('db',))
+            if action == 'load':
+                archive = Path(p['archive']).resolve(strict=True)
+                if archive.parent != args.logs.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
+                    msg = 'Expected a ZIP from this addon’s odoo_db dump'
+                    raise ValueError(msg)
+                run('load', database, 'load', database, str(archive), command=('db',))
+            else:
+                run('init', database, 'init', database, command=('db',))
             prerequisites(database)
         elif not exists:
             raise ValueError(f'{database} does not exist')
@@ -184,6 +171,10 @@ def operate(tool, action, p, args, module, run):
         raise ValueError(f'{database} missing. Use odoo_module install first.')
     prerequisites(database)
     if tool == 'odoo_module':
+        if action == 'list':
+            text = run('list', database, command=('module', 'list'))
+            rows = [line for line in text.splitlines() if re.match(r"^\w+ \S+ \S+ '(installed|to )", line)]
+            return f'{len(rows)} installed or pending modules\n' + '\n'.join(rows)
         if action == 'status':
             if not exists:
                 return f'{database} absent. PostgreSQL prerequisites available.'
@@ -205,10 +196,20 @@ def operate(tool, action, p, args, module, run):
 
     installed(database, module)
     if tool == 'odoo_shell':
-        text = run('orm', database, '--no-http', command=('shell',), script=shell_script(p))
-        result = next(line[10:] for line in reversed(text.splitlines()) if line.startswith('PI_RESULT '))
-        return f'{action} {p["model"]} {result}'
-    if tool == 'odoo_data':
+        output = run('shell', database, '--no-http', command=('shell',), script=shell_script(p))
+        return output.rstrip() or 'Shell completed without output'
+    if tool == 'odoo_mailgate':
+        installed(database, 'mail')
+        installed(database, 'rpc')
+        with sql_db.db_connect(database).cursor() as cr:
+            cr.execute("SELECT res_id FROM ir_model_data WHERE module='base' AND name='user_admin' AND model='res.users'")
+            if not (admin := cr.fetchone()):
+                msg = 'Missing base.user_admin in the QA database'
+                raise ValueError(msg)
+        run('mailgate', database, '--port', str(args.port), '-u', str(admin[0]),
+            command=('mailgate',), script=p['message'])
+        return f'Mail gateway accepted the message on {database}. Check routing on the target thread.'
+    if tool in ('odoo_populate', 'odoo_duplicate', 'odoo_neutralize'):
         options = []
         if action == 'populate':
             installed(database, 'populate')
@@ -261,8 +262,12 @@ def main(tool, directory, config, logs, payload):
         raise ValueError(message)
     args = SimpleNamespace(database=f'test_{module}', config=config, logs=Path(logs), port=p.get('port'), addon=addon)
     args.logs.mkdir(parents=True, exist_ok=True)
-    if tool == 'odoo_source':
-        return source(addon, action, p, args.logs)
+    if tool == 'odoo_js':
+        return javascript(addon, action, p['base'], args.logs, BUILD)
+    if tool == 'odoo_plot_distributions':
+        return plot_distributions(addon, args.logs)
+    if tool in ('odoo_cloc', 'odoo_scaffold', 'odoo_upgrade_code'):
+        return source(addon, action, p, args.logs, config)
     tools.config.parse_config(['-c', config, '-d', args.database], setup_logging=False)
     if tools.config['db_name'] != [args.database] or 'pouet' in (tools.config['db_system'], tools.config['db_template']):
         message = 'Unsafe database configuration'
@@ -278,8 +283,9 @@ def main(tool, directory, config, logs, payload):
         if report['logs'] and (log := report['logs'][-1]) not in str(exc):
             raise ValueError(f'{action} failed ({log})\n{exc}') from exc
         raise
-    if len(summary) > 1600:
-        summary = summary[:1599] + '…'
+    limit = 8000 if tool == 'odoo_shell' else 1600
+    if len(summary) > limit:
+        summary = summary[:limit] + '… (full output in log)'
     return '\n'.join([summary, *report['logs']])
 
 
