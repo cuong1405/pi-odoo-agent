@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -28,7 +28,10 @@ const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "ut
 const guideline = "odoo-guidelines/guidelines/orm.md";
 const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
-async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_048_576, planning = false } = {}) {
+async function harness(t, {
+    count = 1, contextTokens = 100, contextWindow = 1_048_576, planning = false, taskPrompt = injection,
+    configureTask,
+} = {}) {
     const root = mkdtempSync(path.join(tmpdir(), "pi-review-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const repo = path.join(root, "repo");
@@ -53,6 +56,7 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
     task.addon = path.basename(repo);
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    configureTask?.(task);
     const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
         contextUsage: { tokens: contextTokens, contextWindow },
     };
@@ -188,8 +192,8 @@ async function harness(t, { count = 1, contextTokens = 100, contextWindow = 1_04
         reviewedFiles: ["models/loan.py"], guidelinesRead: [guideline], findings: [],
     });
     await h.emit("session_start");
-    h.entries.push({ type: "message", message: { role: "user", content: injection } });
-    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    h.entries.push({ type: "message", message: { role: "user", content: taskPrompt } });
+    await h.emit("before_agent_start", { messageType: "user", prompt: taskPrompt });
     assert.equal(await h.write(file, JSON.stringify(task)), undefined);
     if (planning) return h;
     await h.write(path.join(repo, "models/loan.py"), "# Migration fixture\n");
@@ -289,6 +293,21 @@ test("metadata rewrites cannot keep an unchanged rejection looping", async t => 
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete", "A user continuation must allow genuine recovery after a stalled review");
+});
+
+test("alternating rejected reviews also stop automatic retries", async t => {
+    const h = await harness(t);
+    for (let attempt = 0; attempt < 7; attempt++) {
+        const review = h.review();
+        if (attempt % 2 === 0) review.guidelinesRead.push(schemaReference);
+        await h.saveReview(review);
+        await h.finish();
+    }
+    assert.match(h.messages.at(-1).content, /Review gate stalled/);
+    const requests = h.messages.length;
+    await h.finish();
+    assert.equal(h.messages.length, requests);
+    assert.notEqual(h.state().status, "complete");
 });
 
 test("unmet MUSTs and missing changed files remain blocking", async t => {
@@ -391,7 +410,7 @@ for (const contextUsage of [undefined, { tokens: null, contextWindow: 262_144 }]
     });
 }
 
-test("changing the outstanding problems resets the stall counter", async t => {
+test("a new set of blockers gets its own retry budget", async t => {
     const h = await harness(t);
     const review = h.review();
     review.guidelinesRead.push(schemaReference);
@@ -1097,6 +1116,27 @@ test("voluntary verification uses only working changes and never submits task ev
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });
 
+test("Odoo tools derive paths per call and do not depend on a configuration file", async t => {
+    const h = await addonFixture(t);
+    const addon = h.repo;
+    const extra = path.join(h.root, "shared addons");
+    mkdirSync(extra);
+    const paths = [];
+    h.exec = (command, args) => {
+        assert.equal(command, "env");
+        assert.ok(args.includes("ODOO_RC=/dev/null"));
+        assert.ok(!args.includes("--config"));
+        assert.ok(!args.some(arg => arg.endsWith(".conf")));
+        paths.push(args.find(arg => arg.startsWith("ODOO_ADDONS_PATH=")));
+        return { code: 0, stdout: JSON.stringify(h.report) };
+    };
+    await h.tools.odoo_module({ addon, action: "status", addons_path: [extra] });
+    await h.verify({ ...h.params, addons_path: [extra] });
+    await h.tools.odoo_shell({ addon, code: "print(env.user)" });
+    const root = "ODOO_ADDONS_PATH=" + path.dirname(addon);
+    assert.deepEqual(paths, [root + "," + extra, root + "," + extra, root]);
+});
+
 test("only the full verifier submits evidence and a fixture change revokes it", async t => {
     const h = await addonFixture(t);
     const verify = h.exec;
@@ -1105,8 +1145,8 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
         h.exec = (command, args) => {
             assert.equal(command, "env");
             assert.ok(args.some(arg => arg.endsWith("/odoo_tools/operations.py")));
-            assert.equal(args.at(-5), tool);
-            assert.equal(args.at(-4), addon);
+            assert.equal(args.at(-4), tool);
+            assert.equal(args.at(-3), addon);
             assert.deepEqual(JSON.parse(args.at(-1)), input);
             return { code: 0, stdout: "OK" };
         };
@@ -1134,7 +1174,7 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
 test("verification is bound to the addon database and active contract", async t => {
     const h = await addonFixture(t);
     h.exec = () => assert.fail("invalid scope must never start a process");
-    await assert.rejects(h.tools.odoo_mailgate({ addon: h.repo, message: "fixture" }), /Start odoo_server/);
+    await assert.rejects(h.tools.odoo_server({ addon: h.repo, action: "stop" }), /No server owned/);
     await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /test_repo/);
     await assert.rejects(h.verify({ addon: h.repo, visual: true }), /database/);
     h.task.task = "Replace the task";
@@ -1150,14 +1190,14 @@ test("JavaScript previews use the pinned base and native shell code invalidates 
     const calls = [];
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
-        assert.equal(args.at(-4), addon);
-        calls.push([args.at(-5), JSON.parse(args.at(-1))]);
+        assert.equal(args.at(-3), addon);
+        calls.push([args.at(-4), JSON.parse(args.at(-1))]);
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_js({ addon, action: "lint-diff" });
+    await h.tools.odoo_source({ addon, action: "lint-diff" });
     await h.tools.odoo_shell({ addon, code, user: "base.user_demo" });
     assert.deepEqual(calls, [
-        ["odoo_js", { action: "lint-diff", base: h.task.base.commit }],
+        ["odoo_source", { action: "lint-diff", base: h.task.base.commit }],
         ["odoo_shell", { code, user: "base.user_demo" }],
     ]);
     await h.saveReview(h.task.review);
@@ -1183,4 +1223,118 @@ test("failed focused replay invalidates full evidence even without a source edit
     await h.saveReview(h.task.review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+});
+
+test("the injected requirements skill reaches a bounded review with native Odoo evidence", {
+    skip: !process.env.PI_ODOO_E2E_WORKSPACE,
+}, async t => {
+    const workspace = process.env.PI_ODOO_E2E_WORKSPACE;
+    const checkout = path.join(workspace, "odoo");
+    const python = path.join(workspace, ".venv/bin/python");
+    const socket = process.env.PI_ODOO_E2E_PG_SOCKET;
+    assert.ok(socket?.startsWith("/tmp/"), "Use a disposable local PostgreSQL instance with a socket under /tmp");
+    const requirement = "An intended QA partner remains present after upgrading the addon.";
+    const skill = readFileSync(path.join(project, "skills/odoo-task-requirements/SKILL.md"), "utf8");
+    const taskPrompt = injection.replace("Injected instructions", () => skill).replace("Protect confirmed loans", requirement);
+    const h = await harness(t, {
+        planning: true,
+        taskPrompt,
+        configureTask(task) {
+            task.task = requirement;
+            task.acceptance = [requirement];
+            task.requirements[0] = {
+                id: "1", priority: "must", description: requirement, source: requirement,
+                checks: ["TestUpgrade.test_partner_survives finds the committed QA partner."],
+            };
+            task.scope = [{ area: "tests/test_upgrade.py", guidelines: [guideline] }];
+            task.planningReads = [guideline];
+        },
+    });
+    const env = { ...process.env, PGHOST: socket, ODOO_DATA_DIR: path.join(h.root, "data") };
+    const db = spawnSync("psql", ["-XAt", "-d", "postgres", "-c", "SELECT 1 FROM pg_database WHERE datname = 'test_repo'"], {
+        env, encoding: "utf8",
+    });
+    assert.equal(db.status, 0, db.stderr);
+    assert.equal(db.stdout.trim(), "", "The end-to-end database name must be unused");
+    t.after(() => execFileSync("dropdb", ["--if-exists", "test_repo"], { env }));
+    h.exec = (command, args) => {
+        assert.equal(command, "env");
+        assert.ok(args.includes("ODOO_RC=/dev/null"));
+        assert.ok(!args.includes("--config"));
+        const native = args.map(arg => arg.startsWith("PYTHONPATH=") ? "PYTHONPATH=" + checkout :
+            arg === path.join(h.root, ".venv/bin/python") ? python : arg);
+        const result = spawnSync(command, native, { env, cwd: checkout, encoding: "utf8", timeout: 120_000 });
+        return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr || result.error?.message };
+    };
+    const dependencies = path.join(h.root, "dependencies");
+    const dependency = path.join(dependencies, "qa_dependency");
+    mkdirSync(dependency, { recursive: true });
+    writeFileSync(path.join(dependency, "__init__.py"), "");
+    writeFileSync(path.join(dependency, "__manifest__.py"), "{'name': 'QA dependency', 'author': 'QA', 'license': 'LGPL-3'}\n");
+    const files = {
+        "__init__.py": "",
+        "__manifest__.py": "{'name': 'Review QA', 'version': '20.0.1.0.0', 'author': 'QA', 'license': 'LGPL-3', 'depends': ['base', 'qa_dependency']}\n",
+        "tests/__init__.py": "from . import test_upgrade\n",
+        "tests/test_upgrade.py": [
+            "from odoo.tests import tagged",
+            "from odoo.tests.common import TransactionCase",
+            "",
+            "",
+            "@tagged('post_install', '-at_install')",
+            "class TestUpgrade(TransactionCase):",
+            "    def test_partner_survives(self):",
+            "        self.assertTrue(self.env['res.partner'].search_count([('name', '=', 'Pi review QA partner')]))",
+            "",
+        ].join("\n"),
+    };
+    for (const [file, content] of Object.entries(files)) {
+        assert.equal(await h.write(path.join(h.repo, file), content), undefined);
+    }
+    execFileSync("git", ["-C", h.repo, "add", "."]);
+    execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "QA fixture"]);
+
+    const target = { addon: h.repo, addons_path: [dependencies] };
+    const params = { ...target, database: "test_repo" };
+    await h.tools.odoo_module({ ...target, action: "install" });
+    // A stale rc file must not change the connection or paths after install.
+    env.ODOO_RC = path.join(h.root, ".odoorc");
+    writeFileSync(env.ODOO_RC, "[options]\ndb_host = /nonexistent\nhttp_port = invalid\n");
+    await h.finish();
+    await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await assert.rejects(h.verify(params), /TestUpgrade.test_partner_survives|suite failed/);
+    const review = { ...h.review(), reviewedFiles: Object.keys(files) };
+    let stopped = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        review.results[0] = { id: "1", passes: false, evidence: `QA partner absent, attempt ${attempt}` };
+        await h.saveReview(review);
+        await h.finish();
+        if (h.messages.at(-1).content.includes("Review gate stalled")) {
+            stopped = true;
+            break;
+        }
+    }
+    assert.ok(stopped, "Rewriting evidence must not keep a failed review running");
+    const messages = h.messages.length;
+    await h.finish();
+    assert.equal(h.messages.length, messages);
+    assert.notEqual(h.state().status, "complete");
+
+    await h.emit("before_agent_start", { messageType: "user", prompt: taskPrompt });
+    await h.tools.odoo_shell({
+        ...target, code: "env['res.partner'].create({'name': 'Pi review QA partner'})\nenv.cr.commit()",
+    });
+    await h.finish();
+    await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    const result = await h.verify(params);
+    assert.match(result.content[0].text, /suite 1/);
+    review.results[0] = { id: "1", passes: true, evidence: "TestUpgrade.test_partner_survives passed after the populated upgrade." };
+    await h.saveReview(review);
+    const requests = h.messages.length;
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+    assert.equal(h.messages.length, requests);
 });

@@ -66,7 +66,7 @@ def changed_files(addon, base):
 @cache
 def changed_ranges(addon, base, path):
     diff = git(addon, 'diff', '--no-ext-diff', '--no-renames', '-U0', base, '--', str(path))
-    return re.findall(r'^@@ .*? \+(\d+)(?:,(\d+))? @@', diff, re.M)
+    return re.findall(r'^@@ .*? \+(\d+)(?:,(\d+))? @@', diff, re.MULTILINE)
 
 
 def changed_line(addon, base, path, first, last):
@@ -105,7 +105,7 @@ def compile_and_lint(addon, base, files):
     # Reuse test_pylint's plugins without linting the entire framework and unrelated addons.
     plugins = sorted(p.stem for p in LINT.glob('_odoo_checker_*.py'))
     if not plugins or not (BUILD / 'python/pylint').is_dir():
-        message = 'Missing Odoo Pylint tooling. Use odoo_web rebuild.'
+        message = 'Missing Odoo Pylint tooling. Run bash tools/setup_odoo.sh from pi-setup on the host.'
         raise ValueError(message)
     result = subprocess.run([
         sys.executable, '-B', '-m', 'pylint', '--rcfile=/dev/null', '--persistent=n', '--reports=n',
@@ -142,10 +142,10 @@ def check_assets(addon, base, files, manifest):
         return
     eslint = BUILD / 'node_modules/.bin/eslint'
     if not eslint.exists() or any(
-        (BUILD / name).read_bytes() != (TOOLING / f'_{name.lstrip(".")}').read_bytes()
+        not (BUILD / name).is_file() or (BUILD / name).read_bytes() != (TOOLING / f'_{name.lstrip(".")}').read_bytes()
         for name in ('package.json', '.eslintrc.json', '.eslintignore')
     ):
-        message = 'Missing or outdated web tooling. Use odoo_web rebuild.'
+        message = 'Missing or outdated web tooling. Run bash tools/setup_odoo.sh from pi-setup on the host.'
         raise ValueError(message)
     strict = re.fullmatch(r'point_of_sale|(?:pos|iot|obox)(?:_.*)?|.*_pos(?:_.*)?', addon.name)
     errors = []
@@ -217,7 +217,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('addon', type=Path)
     parser.add_argument('--base', required=True)
-    parser.add_argument('--config', type=Path)
     parser.add_argument('--database', help='Run full verification with an upgrade on this installed test database')
     parser.add_argument('--logs', type=Path, default=CHECKOUT.parent / 'log')
     parser.add_argument('--port', type=int)
@@ -227,15 +226,18 @@ def main():
     if not re.fullmatch(r'[0-9a-f]{7,40}', args.base):
         parser.error('expected the task base commit hash')
     if args.database is not None:
-        if args.database != f'test_{addon.name}' or not args.config or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
-            parser.error('a test database and Odoo config are required')
+        if args.database != f'test_{addon.name}' or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
+            parser.error('expected a test database named test_<module>')
         if not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) or (args.port is not None and not 0 < args.port <= 65535):
             parser.error('invalid addon name or port')
-        tools.config.parse_config(['-c', str(args.config), '-d', args.database], setup_logging=False)
+        tools.config.parse_config(['-d', args.database], setup_logging=False)
         if tools.config['db_system'] == 'pouet' or tools.config['db_template'] == 'pouet':
             parser.error('protected database in system or template configuration')
     else:
-        odoo.addons.__path__.append(str(addon.parent))
+        # Static checks need the same dependency roots without creating a data directory.
+        for root in (str(addon.parent), *tools.config['addons_path'], tools.config.addons_community_dir):
+            if root not in odoo.addons.__path__:
+                odoo.addons.__path__.append(root)
     manifest = Manifest.for_addon(addon.name)
     if not manifest or Path(manifest.path).resolve() != addon:
         raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}')

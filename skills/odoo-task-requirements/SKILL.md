@@ -90,6 +90,12 @@ JSON without Markdown fences. Keep one file per task, outside the addon reposito
 Set `addon` to the technical name of the one target module, such as
 `leo_crm_zalo`. Map files relative to that addon. Inspect dependencies and
 their consumers as references. Keep `review` null until the gate requests it.
+Pi tools take the addon directory. The contract stores only its technical name.
+Repeat any extra dependency directories in `addons_path` through review.
+Plan the baseline and populated upgrade with `odoo_module`, representative
+ORM fixtures with `odoo_shell` and focused checks with `odoo_test` as applicable.
+Use the tool table in `AGENTS.md` and the verification and browser skills to
+choose checks for each requirement. Record the expected business outcome.
 
 ## Writing the requirements
 
@@ -121,6 +127,9 @@ when needed. Installed skills and the official checkout's `skills/` directory us
 relative paths; prefer the official guidelines if installed copies differ.
 
 Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
+Run `odoo_verify` after the review request with the addon directory and
+`database: "test_<module>"`. For UI work add `visual: true` and inspect every
+returned PNG with `describe_screenshot`. Save the review after those checks.
 
 - `results`: exactly one entry per requirement ID, with boolean `passes` and concrete
   `evidence` from fresh checks. Every MUST must pass. Meet the 90% threshold for
@@ -141,7 +150,8 @@ Use the gate's next steps to recover: an invalid `guidelinesRead` entry needs a 
 correction, while an unread Markdown guideline needs a successful `read` after the request.
 Keep actual guideline entries and verify them; never remove a required guideline just to
 silence the gate. Fix product or test failures and rerun their checks before updating evidence.
-If the same problems remain for three retries without successful code edits, the gate stops
+If the same problems recur three times without successful code edits, even across
+alternating blockers, the gate stops
 automatic retries. Report that review did not pass and what remains unresolved; the task
 stays open until a user prompt resumes it. Metadata rewrites alone do not reset that counter.
 

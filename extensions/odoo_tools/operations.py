@@ -9,33 +9,103 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from previews import javascript, plot_distributions, source
-from run_odoo import executed, free_port, hoot_result, installed, prerequisites, runner
+from previews import javascript, source
+from run_odoo import (
+    executed,
+    hoot_result,
+    installed,
+    prerequisites,
+    qa_http_port,
+    qa_log_env,
+    runner,
+)
 
 from odoo import sql_db, tools
 from odoo.modules import Manifest, db
+from odoo.tests.tag_selector import TagsSelector
 
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
 # Required and optional fields per action. Reject a misplaced argument before opening a DB.
+JS_ACTIONS = ('lint-all', 'format-all', 'lint-diff', 'format-diff', 'format-staged')
 ACTIONS = {
-    'odoo_module': dict.fromkeys(('status', 'list', 'install', 'upgrade', 'preview-install', 'preview-upgrade', 'preview-uninstall'), ''),
-    'odoo_lifecycle': dict.fromkeys(('cycle', 'standalone', 'uninstall', 'force-demo'), ''),
-    'odoo_js': dict.fromkeys(('lint-all', 'format-all', 'lint-diff', 'format-diff', 'format-staged'), 'base'),
-    'odoo_test': 'selector ?mode ?port',
-    'odoo_db': {'init': '', 'dump': '', 'drop': '', 'load': 'archive'},
-    'odoo_server': {'start': '?port'},
-    'odoo_shell': 'code ?user',
-    'odoo_mailgate': 'message port',
-    'odoo_populate': 'blueprint ?seed',
-    'odoo_plot_distributions': '',
-    'odoo_duplicate': 'model factor',
-    'odoo_neutralize': '',
-    'odoo_i18n': {'export': '?language', 'loadlang': 'language', 'import': 'language file'},
-    'odoo_cloc': '',
-    'odoo_scaffold': '?template',
-    'odoo_upgrade_code': 'script',
+    'odoo_module': {
+        'status': '', 'list': '', 'install': '?dry_run ?with_demo ?skip_auto_install ?load_language',
+        'upgrade': '?dry_run ?outdated ?skip_auto_install ?load_language ?i18n_overwrite ?pre_upgrade_scripts',
+        'reinit': '?skip_auto_install ?load_language',
+        'uninstall': '?dry_run ?disposable', 'force-demo': '?disposable',
+    },
+    'odoo_source': {
+        'cloc': '?verbose ?paths', 'scaffold': '?template', 'upgrade_code': '?script ?from ?to ?glob ?dry_run',
+        **dict.fromkeys(JS_ACTIONS, 'base'),
+    },
+    'odoo_test': '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?debug',
+    'odoo_db': {
+        'init': '?language ?country ?with_demo', 'dump': '?format ?no_filestore', 'drop': '',
+        'load': 'archive ?neutralize ?move', 'neutralize': '?stdout',
+    },
+    'odoo_server': {'start': '?port ?dev ?debug ?max_cron_threads'},  # Pi owns stop.
+    'odoo_shell': 'code ?user ?debug',
+    'odoo_populate': {
+        'prepare': '', 'generate': 'blueprint ?seed ?scale ?jobs ?profile', 'resume': '?session ?profile',
+        'duplicate': 'models factors ?sep',
+    },
+    'odoo_i18n': {'export': '?language ?format', 'loadlang': 'language', 'import': 'language file ?overwrite'},
 }
+
+
+def many(value):
+    if isinstance(value, list):
+        if not value:
+            msg = 'Expected a nonempty list'
+            raise ValueError(msg)
+        return value
+    return [value]
+
+
+def flags(params, *keys):
+    return ['--' + key.replace('_', '-') for key in keys if params.get(key)]
+
+
+def debug_options(params):
+    return [f'--log-handler={logger}:DEBUG' for logger in many(params['debug'])] if 'debug' in params else []
+
+
+def scoped_tags(module, specs):
+    """Qualify each native spec before Odoo adds an implicit global include."""
+    scoped = []
+    for spec in many(specs):
+        match = TagsSelector.filter_spec_re.fullmatch(spec)
+        if not match or not spec:
+            msg = 'Pass each test tag expression separately'
+            raise ValueError(msg)
+        sign, tag, path, name, cls, method, params = match.groups()
+        if path or name not in (None, module):
+            msg = 'Use the task module only, or file for a local test file'
+            raise ValueError(msg)
+        value = f'{sign}{tag}/{module}'
+        if cls is not None:
+            value += ':' + cls
+        if method is not None:
+            value += '.' + method
+        if params is not None:
+            if not re.fullmatch(r'[^\[\]\\\r\n]+', params):
+                msg = 'Use simple bracketed test parameters'
+                raise ValueError(msg)
+            value += f'[{params}]'
+        scoped.append(value)
+    if all(s.startswith('-') for s in scoped):
+        scoped.insert(0, '/' + module)
+    return ','.join(scoped)
+
+
+def addon_script(addon, name):
+    path = addon / name
+    if (Path(name).is_absolute() or path.resolve() != path or not path.is_file()
+            or path.suffix != '.py' or ',' in str(path)):
+        msg = 'Expected a Python file inside the addon'
+        raise ValueError(msg)
+    return str(path)
 
 
 def validate(tool, params):
@@ -54,9 +124,62 @@ def validate(tool, params):
     if 'port' in params and not 1 <= params['port'] <= 65535:
         message = 'Invalid HTTP port'
         raise ValueError(message)
-    for field in ('language', 'blueprint', 'model'):
-        if field in params and not re.fullmatch(r'[a-zA-Z0-9_][\w.@-]*', params[field]):
-            raise ValueError(f'Invalid {field}')
+    if 'max_cron_threads' in params and (type(params['max_cron_threads']) is not int or params['max_cron_threads'] < 0):
+        msg = 'Expected a nonnegative cron thread count'
+        raise ValueError(msg)
+    if 'debug' in params and any(not re.fullmatch(r'[a-zA-Z_]\w*(?:\.\w+)*', name) for name in many(params['debug'])):
+        msg = 'Expected logger names such as odoo.http or odoo.sql_db'
+        raise ValueError(msg)
+    if 'language' in params or 'load_language' in params:
+        languages = params.get('language', params.get('load_language'))
+        if any(not re.fullmatch(r'[a-z]{2,3}([_@][A-Za-z0-9]+)*', lang) for lang in many(languages)):
+            msg = 'Invalid language'
+            raise ValueError(msg)
+        if action in ('init', 'import') and not isinstance(params['language'], str):
+            msg = 'Expected a single language'
+            raise ValueError(msg)
+    if 'country' in params and not re.fullmatch(r'[A-Z]{2}', params['country']):
+        msg = 'Expected a two-letter country code'
+        raise ValueError(msg)
+    if action == 'dump' and (params.get('format', 'zip') not in ('zip', 'dump')
+                             or (params.get('no_filestore') and params.get('format') == 'dump')):
+        msg = 'Use zip (optional no_filestore) or dump'
+        raise ValueError(msg)
+    if action == 'export':
+        fmt = params.get('format')
+        if fmt not in (None, 'po', 'pot', 'csv', 'tgz') or (fmt == 'csv' and 'pot' in many(params.get('language', 'pot'))):
+            msg = 'Use po, pot, tgz or csv with a language'
+            raise ValueError(msg)
+    if action == 'import' and any(not re.fullmatch(r'i18n/[A-Za-z0-9_@.-]+\.(po|csv)', name) for name in many(params['file'])):
+        msg = 'Expected addon catalogs under i18n/'
+        raise ValueError(msg)
+    if action == 'start' and 'dev' in params and (
+        not params['dev'] or set(params['dev']) - {'access', 'qweb', 'reload', 'xml', 'replica', 'all'}
+    ):
+        msg = 'Invalid developer features'
+        raise ValueError(msg)
+    if action == 'uninstall' and params.get('dry_run') and 'disposable' in params:
+        msg = 'dry_run previews the task database. Omit disposable.'
+        raise ValueError(msg)
+    if tool == 'odoo_module' and (params.get('dry_run') or params.get('outdated')) and (
+        params.keys() - {'action', 'dry_run', 'outdated'}
+    ):
+        msg = 'dry_run and outdated use the module CLI and cannot take server options'
+        raise ValueError(msg)
+    if action == 'upgrade_code':
+        if 'script' in params and not re.fullmatch(r'[A-Za-z0-9_.-]+\.py', params['script']):
+            msg = 'Expected a script filename'
+            raise ValueError(msg)
+        if ('script' in params) == ('from' in params) or ('to' in params and 'from' not in params):
+            msg = 'Choose script or from with optional to'
+            raise ValueError(msg)
+        if any(not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', params[key]) for key in ('from', 'to') if key in params):
+            msg = 'Expected a numeric Odoo version'
+            raise ValueError(msg)
+        glob = Path(params.get('glob', '**/*'))
+        if glob.is_absolute() or '..' in glob.parts or not glob.parts:
+            msg = 'Expected a glob within the preview'
+            raise ValueError(msg)
     if tool == 'odoo_shell':
         code = params['code']
         if not isinstance(code, str) or not code.strip() or len(code) > 32000 or '\0' in code:
@@ -65,11 +188,47 @@ def validate(tool, params):
     if action == 'scaffold' and params.get('template', 'default') not in ('default', 'theme'):
         msg = 'Expected default or theme'
         raise ValueError(msg)
-    if action == 'duplicate' and not 1 <= params['factor'] <= 100:
-        message = 'Expected a factor of 1 to 100'
-        raise ValueError(message)
+    if action == 'duplicate':
+        models, factors = many(params['models']), many(params['factors'])
+        if any(not re.fullmatch(r'[a-z][a-z0-9_.]*', model) for model in models):
+            msg_0 = 'Invalid model name'
+            raise ValueError(msg_0)
+        if len(factors) > len(models) or any(type(n) is not int or n < 1 for n in factors):
+            msg_0 = 'Provide positive factors for the selected models'
+            raise ValueError(msg_0)
+        if len(params.get('sep', '_')) != 1:
+            msg_0 = 'Expected one separator character'
+            raise ValueError(msg_0)
+    if action == 'generate':
+        jobs = params.get('jobs', 1)
+        if not params['blueprint'].strip() or params.get('scale', 1) <= 0 or (jobs != 'auto' and (type(jobs) is not int or jobs < 1)):
+            msg_0 = 'Expected a blueprint, positive scale and positive jobs or auto'
+            raise ValueError(msg_0)
+        if 'seed' in params and type(params['seed']) is not int:
+            msg_0 = 'Expected an integer seed'
+            raise ValueError(msg_0)
+    if action == 'resume' and 'session' in params and (type(params['session']) is not int or params['session'] < 1):
+        msg_0 = 'Expected a positive session ID'
+        raise ValueError(msg_0)
     if action == 'test':
-        if not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
+        if params.get('mode') == 'standalone':
+            if params.keys() - {'mode', 'tag'} or not params.get('tag', 'all').strip():
+                msg_0 = 'Standalone tests accept only an optional tag'
+                raise ValueError(msg_0)
+            return action
+        if ('file' in params or 'test_tags' in params) and len(params.keys() & {'file', 'test_tags', 'selector', 'tag'}) > 1:
+            msg_0 = 'Choose file, test_tags, or selector with optional tag'
+            raise ValueError(msg_0)
+        if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
+            msg_0 = 'Use a Python file under tests/'
+            raise ValueError(msg_0)
+        if 'screencasts' in params and not Path(params['screencasts']).is_absolute():
+            msg_0 = 'Expected a screencast directory'
+            raise ValueError(msg_0)
+        if 'tag' in params and (params.get('selector') == 'hoot' or not re.fullmatch(r'\*|\w+', params['tag'])):
+            msg_0 = 'Expected a Python test tag or *'
+            raise ValueError(msg_0)
+        if 'selector' in params and not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
             message = 'Expected Class, Class.test_method or hoot'
             raise ValueError(message)
         if params.get('mode', 'run') not in ('install', 'upgrade', 'run'):
@@ -92,51 +251,89 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 """
 
 
-def lifecycle(run, module, database, mode, selector=None):
-    options = []
+def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=None, args=None):
+    params = params or {}
+    options = debug_options(params)
     if mode == 'install':
-        options = ['-i', module, '--without-demo']
+        options.extend(['-i', module])
+        if 'with_demo' in params:
+            options.append('--with-demo' if params['with_demo'] else '--without-demo')
     else:
         installed(database, module)
         if mode == 'upgrade':
-            options = ['-u', module]
-    if not selector:
+            options.extend(['-u', module])
+        elif mode == 'reinit':
+            options.extend(['--reinit', module])
+    if selector is None and tag is None:
+        options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
+        if 'load_language' in params:
+            options.append('--load-language=' + ','.join(many(params['load_language'])))
+        if 'pre_upgrade_scripts' in params:
+            scripts = [addon_script(args.addon, path) for path in many(params['pre_upgrade_scripts'])]
+            options.append('--pre-upgrade-scripts=' + ','.join(scripts))
         run(mode, database, *options, '--no-http')
         installed(database, module)
         return f'{module} {mode} succeeded'
-    tags = f'hoot/{module}' if selector == 'hoot' else f'/{module}:{selector}'
+    tags = f'hoot/{module}' if selector == 'hoot' else f'{tag or ""}/{module}'
+    if 'file' in params:
+        path = addon_script(args.addon, params['file'])
+        if not re.fullmatch(r'/[\w/.-]+\.py', path):
+            msg = 'The test file path must match Odoo’s tag parser'
+            raise ValueError(msg)
+        options.extend(['--test-file', path])
+        tags = None
+    elif 'test_tags' in params:
+        tags = scoped_tags(module, params['test_tags'])
+    elif selector and selector != 'hoot':
+        tags += f':{selector}'
+    if 'screencasts' in params:
+        options.append(f'--screencasts={params["screencasts"]}')
     text = run('focused', database, *options, tags=tags)
     installed(database, module)
-    if selector == 'hoot':
-        return hoot_result(text)
-    ran, skipped = executed(text, module)
-    matching = [name for name in ran if name == selector or name.startswith(selector + '.')]
-    if not matching:
-        raise ValueError(f'{selector} did not execute in {module}. Check imports, tags and skips.')
-    images = re.findall(r'Screenshot in: (.+\.png)$', text, re.M)
-    summary = f'{selector}: {len(matching)} executed, {len(skipped)} skipped'
-    return '\n'.join([summary, *images])
+    if selector == 'hoot' or tags == f'hoot/{module}':
+        summary = hoot_result(text)
+    else:
+        ran, skipped = executed(text, module)
+        matching = [name for name in ran if not selector or name == selector or name.startswith(selector + '.')]
+        selector = selector or params.get('file') or tags
+        if not matching:
+            raise ValueError(f'{selector} did not execute in {module}. Check imports, tags and skips.')
+        summary = f'{selector}: {len(matching)} executed, {len(skipped)} skipped'
+    captures = re.findall(r'(?:Screenshot|Screencast(?: frames)?) in: (.+)$', text, re.MULTILINE)
+    return '\n'.join([summary, *captures])
 
 
-def lifecycle_checks(run, module, action):
+def lifecycle_checks(run, module, action, tag=None):
     scratch = 'test_pi_' + uuid.uuid4().hex
     prerequisites(scratch)
     db._create_empty_database(scratch)
     try:
-        run('fresh', scratch, '-i', module, '--without-demo', '--no-http')
+        run('fresh', scratch, '-i', module, '--no-http')
         installed(scratch, module)
-        if action == 'force-demo':
-            run(action, scratch, command=('module', 'force-demo'))
-        else:
-            run(action, scratch, command=('lifecycle',))
+        if action == 'standalone':
+            return run_standalone(run, scratch, module, tag)
+        options = [module] if action == 'uninstall' else []
+        run(action, scratch, *options, command=('module', action))
         return f'{module} {action} passed on a disposable install'
     finally:
         db.drop(scratch)
 
 
+def run_standalone(run, database, module, tag):
+    # A separate process avoids sharing registries with the populated QA DB.
+    script = Path(__file__).with_name('lifecycle.py').read_text()
+    output = run('standalone', database, '--no-http', command=('shell',),
+                 script=f'module = {module!r}\ntag = {tag!r}\n' + script)
+    if not (result := re.search(r'^Standalone tests passed: [1-9]\d*$', output, re.MULTILINE)):
+        raise ValueError(f'No completed standalone tests for {module}')
+    return result[0]
+
+
 def operate(tool, action, p, args, module, run):
     database = args.database
-    if tool == 'odoo_lifecycle':
+    if tool == 'odoo_test' and p.get('mode') == 'standalone':
+        return lifecycle_checks(run, module, 'standalone', p.get('tag'))
+    if tool == 'odoo_module' and action in ('uninstall', 'force-demo') and p.get('disposable', True) and not p.get('dry_run'):
         return lifecycle_checks(run, module, action)
     exists = db.exist(database)
     if tool == 'odoo_db':
@@ -149,25 +346,35 @@ def operate(tool, action, p, args, module, run):
                 if archive.parent != args.logs.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
                     msg = 'Expected a ZIP from this addon’s odoo_db dump'
                     raise ValueError(msg)
-                run('load', database, 'load', database, str(archive), command=('db',))
+                run('load', database, 'load', database, str(archive), *flags(p, 'neutralize', 'move'), command=('db',))
             else:
-                run('init', database, 'init', database, command=('db',))
+                options = flags(p, 'with_demo')
+                for key in ('language', 'country'):
+                    if key in p:
+                        options.extend(['--' + key, p[key]])
+                run('init', database, 'init', database, *options, command=('db',))
             prerequisites(database)
         elif not exists:
             raise ValueError(f'{database} does not exist')
         elif action == 'dump':
-            archive = args.logs / f'{database}_{uuid.uuid4().hex}.zip'
-            run('dump', database, 'dump', database, str(archive), command=('db',))
+            fmt = p.get('format', 'zip')
+            archive = args.logs / f'{database}_{uuid.uuid4().hex}.{fmt}'
+            options = ['--format', fmt] if 'format' in p else []
+            run('dump', database, 'dump', database, str(archive), *options, *flags(p, 'no_filestore'), command=('db',))
             if not archive.stat().st_size:
                 message = 'Empty backup'
                 raise ValueError(message)
             return f'Backup {archive}'
-        else:
+        elif action == 'neutralize':
+            output = run(action, database, *flags(p, 'stdout'), command=('neutralize',))
+            if p.get('stdout'):
+                return output
+        elif action == 'drop':
             run('drop', database, 'drop', database, command=('db',))
         return f'{database} {action} succeeded'
 
     mode = p.get('mode', 'run') if tool == 'odoo_test' else action
-    if not exists and mode not in ('install', 'status'):
+    if not exists and (mode not in ('install', 'status') or p.get('dry_run')):
         raise ValueError(f'{database} missing. Use odoo_module install first.')
     prerequisites(database)
     if tool == 'odoo_module':
@@ -183,76 +390,108 @@ def operate(tool, action, p, args, module, run):
                 state = cr.fetchone()
             label = ' '.join(filter(None, state)) if state else 'not installed'
             return f'{database} {label}. PostgreSQL prerequisites OK.'
-        if action.startswith('preview-'):
-            text = run(action, database, module, '--dry-run', command=('module', action.removeprefix('preview-')))
+        if p.get('dry_run'):
+            text = run(action, database, module, '--dry-run', *flags(p, 'outdated'), command=('module', action))
             rows = [line for line in text.splitlines() if re.match(r"^\w+ \S+ \S+ 'to ", line)]
-            return '\n'.join(rows[:10]) or 'No pending changes'
-        result = lifecycle(run, module, database, action)
-        if action == 'install':
+            return '\n'.join(rows) or 'No pending changes'
+        if not exists or action == 'reinit' or p.keys() & {'with_demo', 'skip_auto_install', 'load_language',
+                                                          'i18n_overwrite', 'pre_upgrade_scripts'}:
+            if exists and p.get('with_demo'):
+                msg_0 = 'with_demo requires a fresh DB. Use force-demo to load demo on an existing DB.'
+                raise ValueError(msg_0)
+            result = lifecycle(run, module, database, action, params=p, args=args)
             prerequisites(database)
-        return result
+            return result
+        if action != 'install':
+            installed(database, module)
+        options = [] if action == 'force-demo' else [module]
+        run(action, database, *options, *flags(p, 'outdated'), command=('module', action))
+        if action in ('install', 'upgrade'):
+            installed(database, module)
+        return f'{module} {action} completed on {database}'
     if tool == 'odoo_test':
-        return lifecycle(run, module, database, mode, p['selector'])
+        return lifecycle(run, module, database, mode, p.get('selector'), p.get('tag', ''), params=p, args=args)
 
     installed(database, module)
     if tool == 'odoo_shell':
-        output = run('shell', database, '--no-http', command=('shell',), script=shell_script(p))
+        output = run('shell', database, '--no-http', *debug_options(p), command=('shell',), script=shell_script(p))
         return output.rstrip() or 'Shell completed without output'
-    if tool == 'odoo_mailgate':
-        installed(database, 'mail')
-        installed(database, 'rpc')
-        with sql_db.db_connect(database).cursor() as cr:
-            cr.execute("SELECT res_id FROM ir_model_data WHERE module='base' AND name='user_admin' AND model='res.users'")
-            if not (admin := cr.fetchone()):
-                msg = 'Missing base.user_admin in the QA database'
-                raise ValueError(msg)
-        run('mailgate', database, '--port', str(args.port), '-u', str(admin[0]),
-            command=('mailgate',), script=p['message'])
-        return f'Mail gateway accepted the message on {database}. Check routing on the target thread.'
-    if tool in ('odoo_populate', 'odoo_duplicate', 'odoo_neutralize'):
-        options = []
-        if action == 'populate':
+    if tool == 'odoo_populate':
+        if action == 'prepare':
+            with sql_db.db_connect(database).cursor() as cr:
+                cr.execute("SELECT state FROM ir_module_module WHERE name='populate'")
+                operation = 'upgrade' if cr.fetchone() == ('installed',) else 'install'
+            run(action, database, 'populate', command=('module', operation))
             installed(database, 'populate')
-            options = ['--blueprint', p['blueprint'], '--seed', str(p.get('seed', 0))]
-        elif action == 'duplicate':
-            options = ['--models', p['model'], '--factors', str(p['factor'])]
-        run(action, database, *options, command=(action,))
+            return f'{database} populate {operation} completed'
+        if action == 'duplicate':
+            options = ['--models', ','.join(many(p['models'])), '--factors', ','.join(map(str, many(p['factors'])))]
+            if 'sep' in p:
+                options.append('--sep=' + p['sep'])
+            run(action, database, *options, command=('duplicate',))
+        else:
+            installed(database, 'populate')
+            options = flags(p, 'profile')
+            if action == 'resume':
+                options.append('--resume')
+                if 'session' in p:
+                    options.append(str(p['session']))
+            else:
+                options.append('--blueprint=' + p['blueprint'])
+                for key in ('seed', 'scale', 'jobs'):
+                    if key in p:
+                        options.extend(['--' + key, str(p[key])])
+            output = run(action, database, *options, command=('populate',))
+            # An interrupted native populate run can exit with code zero.
+            if 'Populate interrupted by user' in output:
+                msg_0 = 'Populate interrupted. Resume the unfinished session.'
+                raise ValueError(msg_0)
+            if session := re.search(r'(?:Created|Resuming) populate session (\d+)', output):
+                return f'{database} {action} completed, session {session[1]}'
         return f'{database} {action} completed'
     if tool == 'odoo_i18n':
-        lang = p.get('language')
+        languages = many(p.get('language', 'pot'))
         command = ('i18n', action)
         if action == 'export':
-            output = args.logs / f'{module}_{uuid.uuid4().hex}.{"po" if lang else "pot"}'
-            run(action, database, module, '-o', str(output), '-l', lang or 'pot', command=command)
-            if not output.stat().st_size:
-                message = 'Empty export'
-                raise ValueError(message)
-            return f'Export {output}'
+            # Native multi-language export without -o writes into addon sources.
+            outputs = []
+            for lang in languages:
+                fmt = p.get('format', 'pot' if lang == 'pot' else 'po')
+                output = args.logs / f'{module}_{lang}_{uuid.uuid4().hex}.{fmt}'
+                run(action, database, module, '-o', str(output), '-l', lang, command=command)
+                if not output.stat().st_size:
+                    raise ValueError(f'Empty export for {lang}')
+                outputs.append(f'Export {output}')
+            return '\n'.join(outputs)
         if action == 'import':
-            file = (args.addon / p['file']).resolve(strict=True)
-            if file.parent != args.addon / 'i18n' or file.suffix != '.po':
-                message = 'Use an i18n/*.po file inside this addon'
-                raise ValueError(message)
-            run(action, database, str(file), '-l', lang, command=command)
+            files = [(args.addon / name).resolve(strict=True) for name in many(p['file'])]
+            if any(file.parent != args.addon / 'i18n' or file.suffix not in ('.po', '.csv') for file in files):
+                msg_0 = 'Use i18n/*.po or *.csv files inside this addon'
+                raise ValueError(msg_0)
+            run(action, database, *map(str, files), '-l', *languages, *flags(p, 'overwrite'), command=command)
         else:
-            run(action, database, '-l', lang, command=command)
-        return f'{action} {lang} completed'
+            run(action, database, '-l', *languages, command=command)
+        return f'{action} {", ".join(languages)} completed'
     if tool == 'odoo_server':
-        port = free_port(args.port)
+        port = qa_http_port(args.port)
         log = args.logs / f'{module}_server_{uuid.uuid4().hex}.log'
         # Replace this process so Pi owns the actual Odoo PID for shutdown.
         sys.stdout.write(json.dumps({'port': port, 'log': str(log)}) + '\n')
         sys.stdout.flush()
-        os.execv(sys.executable, [
-            sys.executable, '-B', CHECKOUT / 'odoo-bin', '-c', args.config, '-d', database,
+        dev = ['--dev=' + ','.join(p['dev'])] if 'dev' in p else []
+        cron = [f'--max-cron-threads={p["max_cron_threads"]}'] if 'max_cron_threads' in p else []
+        pidfile = [f'--pidfile={log.with_suffix(".pid")}'] if tools.config['pidfile'] else []
+        workers = ['--workers=0'] if tools.config['workers'] else []
+        os.execve(sys.executable, [
+            sys.executable, '-B', CHECKOUT / 'odoo-bin', '-d', database,
             '--db-filter', f'^{database}$', '--no-database-list', '--http-interface=127.0.0.1',
-            f'--http-port={port}', '--workers=0', '--max-cron-threads=0', f'--logfile={log}',
-        ])
+            f'--http-port={port}', f'--logfile={log}', *workers, *pidfile, *dev, *cron, *debug_options(p),
+        ], {**os.environ, **qa_log_env(database, log)})
     message = 'Unknown operation'
     raise ValueError(message)
 
 
-def main(tool, directory, config, logs, payload):
+def main(tool, directory, logs, payload):
     p = json.loads(payload)
     action = validate(tool, p)
     addon = Path(directory).resolve()
@@ -260,21 +499,19 @@ def main(tool, directory, config, logs, payload):
     if not re.fullmatch(r'[a-z_][a-z0-9_]{0,57}', module) or module in ('base', 'all') or addon.is_relative_to(CHECKOUT):
         message = 'Expected a custom addon'
         raise ValueError(message)
-    args = SimpleNamespace(database=f'test_{module}', config=config, logs=Path(logs), port=p.get('port'), addon=addon)
+    args = SimpleNamespace(database=f'test_{module}', logs=Path(logs), port=p.get('port'), addon=addon)
     args.logs.mkdir(parents=True, exist_ok=True)
-    if tool == 'odoo_js':
+    if action in JS_ACTIONS:
         return javascript(addon, action, p['base'], args.logs, BUILD)
-    if tool == 'odoo_plot_distributions':
-        return plot_distributions(addon, args.logs)
-    if tool in ('odoo_cloc', 'odoo_scaffold', 'odoo_upgrade_code'):
-        return source(addon, action, p, args.logs, config)
-    tools.config.parse_config(['-c', config, '-d', args.database], setup_logging=False)
+    if tool == 'odoo_source':
+        return source(addon, action, p, args.logs)
+    tools.config.parse_config(['-d', args.database], setup_logging=False)
     if tools.config['db_name'] != [args.database] or 'pouet' in (tools.config['db_system'], tools.config['db_template']):
         message = 'Unsafe database configuration'
         raise ValueError(message)
     manifest = Manifest.for_addon(module)
     if not manifest or Path(manifest.path).resolve() != addon:
-        raise ValueError(f'{addon} is not the configured addon for {module}')
+        raise ValueError(f'Odoo resolved {module} to {manifest and manifest.path}, expected {addon}')
     report = {'checks': [], 'logs': []}
     run = runner(args, module, report, BUILD)
     try:

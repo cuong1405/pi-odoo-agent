@@ -66,10 +66,9 @@
  *
  * A review with no findings has an empty `review.findings` array.
  *
- * There is no retry cap and no escape hatch the agent can use: it keeps working until the
- * bar is met, and the human interrupts the session if it is stuck. The one exception is a
- * stalled agent: after 3 repeated checks with unchanged problems and no successful code
- * edits, the gate stops automatic retries and requires a report of the unresolved review.
+ * The gate stops automatic retries when the same blockers recur three times
+ * without successful code edits, including when the agent cycles through
+ * different sets of blockers.
  * Metadata-only rewrites and failed edits do not count as progress. A new skill invocation
  * starts review again. Work and lifecycle state are stored with `pi.appendEntry` and
  * restored on `session_start` and `session_tree`.
@@ -394,6 +393,7 @@ function reviewRequest(requirementsFile: string): string {
     `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
     `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
     `   c. Run odoo_verify on the target addon with its installed test database after final edits. ` +
+    `Repeat any extra dependency directories in addons_path. ` +
     `Inspect each returned image with describe_screenshot. Run each requirement's checks now. In review.results, record one object per ID: ` +
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
     `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
@@ -663,11 +663,10 @@ export default function (pi: ExtensionAPI) {
   let nudges = 0; // only numbers the messages
   let missingReported = false;
   let editSnapshot = -1; // last successful code edit at the previous gate run
-  let problemSnapshot: string | undefined;
+  const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let outbox: { content: string; requestFile?: string } | undefined; // sent after a compaction
   let gateCompacting = false; // the compaction in progress was started by the gate
-  let idleRuns = 0; // repeated problems with no successful code edits
   const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
@@ -709,9 +708,8 @@ export default function (pi: ExtensionAPI) {
     inspected.clear();
     missingReported = false;
     editSnapshot = -1;
-    problemSnapshot = undefined;
+    problemRetries.clear();
     stalledReported = false;
-    idleRuns = 0;
     outbox = undefined;
     gateCompacting = false;
   };
@@ -1051,7 +1049,7 @@ export default function (pi: ExtensionAPI) {
           needsRun = true;
           const failure = failedChecks.get(addon);
           const run = `Run odoo_verify with addon=${addon}, database=test_${path.basename(addon)} on the final changes. ` +
-            "Use visual=true for UI requirements.";
+            "Repeat any extra dependency directories in addons_path. Use visual=true for UI requirements.";
           if (failure?.digest === digest) {
             blocker(`odoo_verify failed: ${failure.reason}. Diagnose and fix the failure. ${run}`,
               addon + ":" + failure.reason.split(" (")[0]);
@@ -1125,15 +1123,15 @@ export default function (pi: ExtensionAPI) {
       }
     }
 
-    const problemKey = JSON.stringify(problems.map(p => p.retryKey ?? p.text));
-    if (editSnapshot === lastEdit && problemSnapshot === problemKey) idleRuns++;
-    else idleRuns = 0;
+    const problemKey = JSON.stringify(problems.map(p => p.retryKey ?? p.text).sort());
+    if (editSnapshot !== lastEdit) problemRetries.clear();
     editSnapshot = lastEdit;
-    problemSnapshot = problemKey;
+    const idleRuns = (problemRetries.get(problemKey) ?? -1) + 1;
+    problemRetries.set(problemKey, idleRuns);
     if (idleRuns >= MAX_IDLE_RUNS) {
       stalledReported = true;
       const content = `Review gate stalled: the review did not pass and the task is not complete.\n\n` +
-        `The same problems remain after ${idleRuns} retries without successful code edits. ` +
+        `The same problems have recurred ${idleRuns} times without successful code edits. ` +
         `Rewriting review metadata or repeating failed tool calls does not count as progress.\n\n` +
         `Unresolved:\n${numbered(problems.map((p) => p.text))}\n\n` +
         `Stop automatic retries. Report the unresolved review and unverified work in your final response; ` +

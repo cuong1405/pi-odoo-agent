@@ -1,6 +1,7 @@
 """Native runner shared by focused operations and final checks."""
 
 import ast
+import errno
 import json
 import os
 import re
@@ -11,9 +12,11 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from unittest import SkipTest
 
 from odoo import sql_db, tools
 from odoo.modules import db
+from odoo.tests.common import _find_executable
 
 
 def check_log(text, database, module, *, tests=True):
@@ -47,7 +50,7 @@ def installed(database, name):
 
 
 def prerequisites(database):
-    """Check availability before creation. Repair missing pg_trgm in the QA DB only."""
+    """Check availability without changing the database during inspection."""
     exists = db.exist(database)
     with sql_db.db_connect(database if exists else tools.config['db_system']).cursor() as cr:
         cr.execute("SELECT name, installed_version FROM pg_available_extensions WHERE name IN ('pg_trgm', 'unaccent')")
@@ -55,17 +58,35 @@ def prerequisites(database):
         required = {'pg_trgm', 'unaccent'} if tools.config['unaccent'] else {'pg_trgm'}
         if missing := required - available.keys():
             raise ValueError(f'Missing PostgreSQL extensions: {sorted(missing)}')
-        if exists:
-            if not available['pg_trgm']:
-                cr.execute('CREATE EXTENSION IF NOT EXISTS pg_trgm')
-            if not db.has_trigram(cr) or (tools.config['unaccent'] and not db.has_unaccent(cr)):
-                raise ValueError(f'Check pg_trgm and configured unaccent on {database}')
+        if exists and (not db.has_trigram(cr) or (tools.config['unaccent'] and not db.has_unaccent(cr))):
+            raise ValueError(f'Check pg_trgm and configured unaccent on {database}')
 
 
 def free_port(port):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', port or 0))
         return sock.getsockname()[1]
+
+
+def qa_http_port(port):
+    if port is not None:
+        return free_port(port)
+    try:
+        return free_port(tools.config['http_port'])
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        return free_port(None)
+
+
+def qa_log_env(database, log):
+    env = {'ODOO_LOGFILE': str(log)}
+    if tools.config['syslog']:
+        # Odoo rejects simultaneous syslog and logfile settings.
+        env['ODOO_SYSLOG'] = 'False'
+    if tools.config['log_db'] and tools.config['log_db'] != database:
+        env['ODOO_LOG_DB'] = ''
+    return env
 
 
 def runner(args, module, report, build):
@@ -76,37 +97,52 @@ def runner(args, module, report, build):
         **os.environ, 'PYTHONPATH': os.pathsep.join(map(str, [checkout, build / 'python'])),
         'PYTHONDONTWRITEBYTECODE': '1',
     }
-    if Path(browser).is_file():
-        env.setdefault('ODOO_BROWSER_BIN', browser)
+    if Path(browser).is_file() and 'ODOO_BROWSER_BIN' not in env:
+        try:
+            _find_executable()
+        except SkipTest:
+            env['ODOO_BROWSER_BIN'] = browser
 
     def run(stage, database, *options, tags=None, command=(), script=None):
         log = args.logs / f'{module}_{stage}_{uuid.uuid4().hex}.log'
         entry = [str(checkout / 'odoo-bin')]
         if stage == 'install_lint':
             entry = [str(Path(__file__).with_name('scoped_lint.py')), module]
-        config = ['-c', str(args.config)]
-        if command == ('mailgate',):
-            argv = [sys.executable, '-B', str(checkout / 'addons/mail/static/scripts/odoo-mailgate.py'),
-                    '--proto', 'http', '--host', '127.0.0.1', '-d', database, *options]
-        elif command == ('lifecycle',):
-            argv = [sys.executable, '-B', str(Path(__file__).with_name('lifecycle.py')),
-                    str(args.config), database, module, stage]
-        elif command == ('db',):
-            argv = [sys.executable, '-B', *entry, 'db', *config, *options]
+        if command == ('db',):
+            argv = [sys.executable, '-B', *entry, 'db', *options]
         else:
-            discovery = ['--addons-path=addons'] if command == ('populate',) else []
-            argv = [sys.executable, '-B', *entry, *discovery, *command, *config, '-d', database, *options]
+            argv = [sys.executable, '-B', *entry, *command, '-d', database, *options]
+        testing = bool(tags) or '--test-file' in options
         if not command or command == ('shell',):
-            argv += ['--log-handler=:INFO', f'--logfile={log}', f'--db-filter=^{database}$', '--http-interface=127.0.0.1']
-            if not command:
-                argv += ['--stop-after-init', f'--http-port={free_port(args.port)}']
+            argv.append(f'--logfile={log}')
+        if not command:
+            if tools.config['pidfile']:
+                argv.append(f'--pidfile={log.with_suffix(".pid")}')
+            if testing:
+                # Odoo enables tests and stops after init whenever a test selector is set.
+                evidence_loggers = [
+                    'odoo.tests', f'odoo.addons.{module}.tests',
+                    'odoo.addons.test_lint.tests', 'odoo.addons.web.tests', 'odoo.addons.base.tests',
+                ]
+                argv.extend(
+                    f'--log-handler={logger}:INFO' for logger in evidence_loggers
+                    if not any(option.startswith(f'--log-handler={logger}:') for option in options)
+                )
+                argv += [
+                    '--http-interface=127.0.0.1', f'--http-port={qa_http_port(args.port)}',
+                    f'--db-filter=^{database}$', '--no-database-list',
+                ]
+                if tools.config['workers']:
+                    argv.append('--workers=0')
+            else:
+                argv.append('--stop-after-init')
         if tags:
-            argv += ['--test-enable', '--test-tags', tags]
+            argv += ['--test-tags', tags]
         log.touch(exist_ok=False)
         report.setdefault('logs', []).append(str(log))
         result = subprocess.run(
             argv, input=script, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env={**env, 'PGDATABASE': database, 'ODOO_LOGFILE': str(log)},
+            env={**env, 'PGDATABASE': database, **qa_log_env(database, log)},
         )
         # Shell output is arbitrary application data, including printed log lines.
         # Check the Odoo log separately and still retain all output for inspection.
@@ -116,7 +152,7 @@ def runner(args, module, report, build):
                 output.write(result.stdout)
         text = native_log if native_log is not None else log.read_text(errors='replace')
         try:
-            summary = check_log(text, database, module, tests=bool(tags))
+            summary = check_log(text, database, module, tests=testing)
         except ValueError as exc:
             raise ValueError(f'{stage} failed ({log})\n{exc}') from exc
         if result.returncode:
@@ -206,7 +242,7 @@ def verify(args, manifest, registry, changes, report, build):
         report['checks'][-1] = hoot_result(web)
     for cls in visuals:
         visual = run('visual', args.database, '-u', module, tags=f'/{module}:{cls}')
-        images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.M)
+        images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
         if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
             raise ValueError(f'{cls}: skipped or missing PNG. {report["logs"][-1]}')
         report['screenshots'].extend(images)

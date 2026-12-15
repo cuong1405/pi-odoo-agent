@@ -10,7 +10,7 @@ import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from odoo import tools
+from odoo import release, tools
 from odoo.cli.upgrade_code import FileManager, migrate
 from odoo.modules import Manifest
 
@@ -27,47 +27,84 @@ def upgrade_scripts():
             yield path.name
 
 
-def source(addon, action, params, logs, config):
+def source(addon, action, params, logs):
     """Never write to the checkout. Isolate even scripts that use FileManager.get_file."""
     if action == 'cloc':
-        output = subprocess.check_output([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'cloc', '-p', addon], text=True)
+        command = [sys.executable, '-B', CHECKOUT / 'odoo-bin', 'cloc']
+        paths = params.get('paths', ['.'])
+        if not paths:
+            msg = 'Expected at least one directory'
+            raise ValueError(msg)
+        for name in paths:
+            path = addon / name
+            if Path(name).is_absolute() or path.resolve() != path or not path.is_dir():
+                msg = 'Use addon-relative directories for cloc'
+                raise ValueError(msg)
+            command.extend(['-p', path])
+        if params.get('verbose'):
+            log = logs / f'{addon.name}_cloc_{os.urandom(8).hex()}.log'
+            with log.open('w') as output:
+                subprocess.run([*command, '-v'], stdout=output, check=True)
+            return f'Per-file line counts and exclusions: {log}'
+        output = subprocess.check_output(command, text=True)
         lines, other, code = output.rstrip().splitlines()[-1].split()
         return f'{addon.name} {lines} lines, {code} code, {other} other'
     if action == 'scaffold' and addon.exists():
         message = 'Scaffold needs an unused addon path'
         raise ValueError(message)
-    if action == 'upgrade_code':
-        script = params['script']
+    preview = Path(tempfile.mkdtemp(dir=logs, prefix=f'{addon.name}_{action}_'))
+    if action == 'scaffold':
+        options = ['--template', params['template']] if 'template' in params else []
+        subprocess.run([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'scaffold', *options, addon.name, preview],
+                       check=True, stdout=subprocess.DEVNULL)
+        return f'Scaffold preview {preview / addon.name}'
+    script = params.get('script')
+    if script:
         if script not in upgrade_scripts():
             msg = 'Expected a migration filename from Community odoo/upgrade_code/'
             raise ValueError(msg)
-    preview = Path(tempfile.mkdtemp(dir=logs, prefix=f'{addon.name}_{action}_'))
-    if action == 'scaffold':
-        subprocess.run([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'scaffold',
-                        '--template', params.get('template', 'default'), addon.name, preview],
-                       check=True, stdout=subprocess.DEVNULL)
-        return f'Scaffold preview {preview / addon.name}'
+        options = ['--script', SCRIPTS / script]
+        selection = {'script': str(SCRIPTS / script)}
+        needs_access = script == '19.4-00-ir-access.py'
+    else:
+        start, end = params['from'], params.get('to', release.version)
+        low, high = tools.parse_version(start), tools.parse_version(end)
+        if low > high:
+            msg = 'Expected from <= to'
+            raise ValueError(msg)
+        options = ['--from', start]
+        if 'to' in params:
+            options.extend(['--to', end])
+        selection = {'from_version': low, 'to_version': high}
+        needs_access = low <= tools.parse_version('19.4') <= high
     # Standalone upgrade_code honors only --addons-path. odoo-bin adds Community too.
     shutil.copytree(addon, preview / addon.name, ignore=shutil.ignore_patterns('.git', '__pycache__'), symlinks=True)
     if any(path.is_symlink() for path in preview.rglob('*')):
         message = 'Cannot migrate a symlinked addon'
         raise ValueError(message)
-    if script == '19.4-00-ir-access.py':
-        tools.config.parse_config(['-c', config], setup_logging=False)
-        return access_preview(addon, preview)
+    glob = params.get('glob', '**/*')
+    dry_run = params.get('dry_run', False)
+    if needs_access:
+        tools.config.parse_config([], setup_logging=False)
+        return access_preview(addon, preview, selection, glob, dry_run)
+    if dry_run:
+        options.append('--dry-run')
+    if 'glob' in params:
+        options.extend(['--glob', glob])
     result = subprocess.run([
         sys.executable, '-B', CHECKOUT / 'odoo/cli/upgrade_code.py',
-        '--addons-path', preview, '--script', SCRIPTS / script,
+        '--addons-path', preview, *options,
     ], cwd=preview, capture_output=True, text=True, check=False)
     # Native exit 1 also means a successful rewrite. A traceback is never success.
-    changed = re.findall(r'^(?:updated|deleted): .+', result.stdout, re.M)
+    changed = re.findall(r'^(?:updated|deleted): .+', result.stdout, re.MULTILINE)
     if result.returncode != int(bool(changed)) or 'Traceback' in result.stderr:
         raise ValueError(result.stderr[-900:] or 'Migration failed')
     (preview / 'changes.log').write_text(result.stdout + result.stderr)
-    return f'{len(changed)} files changed in preview {preview}'
+    status = 'would change' if dry_run else 'changed'
+    return f'{len(changed)} files {status} in preview {preview}. See changes.log.'
 
 
-def access_preview(addon, preview):
+def access_preview(addon, preview, selection, glob, dry_run):
     """The access converter needs base groups and transitive dependency declarations."""
     with tempfile.TemporaryDirectory(dir=preview.parent) as temporary:
         # Materialize only the sources read by this script. Never give FileManager
@@ -89,13 +126,13 @@ def access_preview(addon, preview):
                     dest = Path(temporary) / name / path.relative_to(src)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, dest)
-        manager = FileManager([str(preview), temporary])
+        manager = FileManager([str(preview), temporary], glob)
         with (preview / 'changes.log').open('w') as log, redirect_stdout(log):
             handler = logging.StreamHandler(log)
             logger = logging.getLogger()
             logger.addHandler(handler)
             try:
-                migrate(manager, '', script=str(SCRIPTS / '19.4-00-ir-access.py'), dry_run=True)
+                migrate(manager, '', dry_run=True, **selection)
             finally:
                 logger.removeHandler(handler)
         changes = [file for file in manager if file.dirty and file.addon == preview / addon.name]
@@ -103,19 +140,10 @@ def access_preview(addon, preview):
             if not file.path.resolve().is_relative_to(preview / addon.name):
                 msg = 'Migration escaped the addon preview'
                 raise ValueError(msg)
-            file._save()
-    return f'{len(changes)} target files changed in {preview}. Review changes.log and access rules manually.'
-
-
-def plot_distributions(addon, logs):
-    directory = Path(tempfile.mkdtemp(dir=logs, prefix=f'{addon.name}_distributions_'))
-    script = CHECKOUT / 'addons/populate/scripts/plot_distributions.py'
-    result = subprocess.run([sys.executable, '-B', script], cwd=directory, capture_output=True, text=True,
-                            env={**os.environ, 'MPLBACKEND': 'Agg', 'MPLCONFIGDIR': str(directory)}, check=False)
-    image = directory / 'distributions.webp'
-    if result.returncode or not image.is_file() or not image.stat().st_size:
-        raise ValueError(f'Distribution plot failed: {result.stderr[-900:]}')
-    return str(image)
+            if not dry_run:
+                file._save()
+    status = 'would change' if dry_run else 'changed'
+    return f'{len(changes)} target files {status} in {preview}. Review changes.log and access rules manually.'
 
 
 def javascript(addon, action, base, logs, build):
@@ -124,8 +152,10 @@ def javascript(addon, action, base, logs, build):
         msg = 'Expected a Git base'
         raise ValueError(msg)
     package = CHECKOUT / 'addons/web/tooling/_package.json'
-    if not (build / 'node_modules').is_dir() or (build / 'package.json').read_bytes() != package.read_bytes():
-        msg = 'Use odoo_web rebuild before JavaScript checks'
+    if not (build / 'node_modules/.bin/eslint').is_file() or not (build / 'package.json').is_file() or (
+        (build / 'package.json').read_bytes() != package.read_bytes()
+    ):
+        msg = 'Run bash tools/setup_odoo.sh from pi-setup on the host before JavaScript checks'
         raise ValueError(msg)
 
     def git(*args, cwd=addon):

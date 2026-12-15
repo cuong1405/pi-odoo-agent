@@ -1,44 +1,26 @@
-"""Scope Community's test_module_operations script to a single disposable install."""
-import logging
+"""Run the addon's registered standalone tests in a disposable Odoo shell."""
 import sys
-from types import SimpleNamespace
 
-from odoo import tools
+from odoo import SUPERUSER_ID, api
 from odoo.modules.registry import Registry
-from odoo.tests import loader, standalone_tests, test_module_operations
+from odoo.tests import loader, standalone_tests
 
 
-def main(config, database, module, action):
-    tools.config.parse_config(['-c', config, '-d', database, '--no-http'], setup_logging=True)
-    if action == 'standalone':
-        Registry(database)
-        loader.get_test_modules(module)
-        # A dependency can register the same tag. Keep only functions defined in the target.
-        functions = [f for f in standalone_tests[module] if f.__module__.startswith(f'odoo.addons.{module}.')]
-        if not functions:
-            raise ValueError(f'No imported @standalone functions in {module}')
-        # The runner imports all dependencies before looking up the tag. Isolate
-        # the selected functions so later imports cannot extend the selection.
-        tag = f'pi:{module}'
-        standalone_tests[tag] = functions
-        # The upstream runner catches script exceptions. Always emit those errors
-        # so the parent can reject the run even with a quiet workspace config.
-        logging.getLogger(test_module_operations.__name__).setLevel(logging.INFO)
-        test_module_operations.test_standalone(SimpleNamespace(database=database, standalone=tag))
-        return
-
-    if action not in ('cycle', 'uninstall'):
-        msg = 'Unknown lifecycle action'
-        raise ValueError(msg)
-    test_module_operations.test_uninstall(SimpleNamespace(
-        database=database, uninstall=module, reinstall=action == 'cycle',
-    ))
-    with Registry(database).cursor() as cr:
-        cr.execute('SELECT state FROM ir_module_module WHERE name=%s', (module,))
-        expected = 'installed' if action == 'cycle' else 'uninstalled'
-        if cr.fetchone() != (expected,):
-            raise ValueError(f'Expected {module} to be {expected}')
+def run_tests(database, module, tag):
+    loader.get_test_modules(module)
+    # Match native standalone execution with a fresh cursor per function.
+    # Only addon tests may select and invoke module-operation helpers.
+    functions = dict.fromkeys(
+        func for func in standalone_tests[tag or module]
+        if func.__module__.startswith(f'odoo.addons.{module}.tests.')
+    )
+    if not functions:
+        raise ValueError(f'No matching @standalone tests imported by {module}/tests')
+    for func in functions:
+        with Registry(database).cursor() as cr:
+            func(api.Environment(cr, SUPERUSER_ID, {}))
+    sys.stdout.write(f'Standalone tests passed: {len(functions)}\n')
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:])
+    run_tests(globals()['env'].cr.dbname, globals()['module'], globals()['tag'])

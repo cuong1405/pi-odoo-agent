@@ -1,23 +1,36 @@
 """Integration tests against the reference checkout and private tooling. No database needed."""
 
 import ast
+import errno
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from typing import ClassVar
+from unittest.mock import Mock, patch
 
 from check_addon import BUILD, CHECKOUT, lint_cases
-from operations import ACTIONS, lifecycle, lifecycle_checks, shell_script, validate
+from operations import (
+    ACTIONS,
+    JS_ACTIONS,
+    lifecycle,
+    lifecycle_checks,
+    operate,
+    run_standalone,
+    scoped_tags,
+    shell_script,
+    validate,
+)
 from previews import javascript, source, upgrade_scripts
-from run_odoo import check_log, hoot_result
+from run_odoo import check_log, hoot_result, qa_http_port, runner
 from scoped_lint import AddonRegistry, scoped_method
 
-from odoo import models
+from odoo import models, tools
 
 from odoo.addons.test_lint.tests import test_override_signatures
 
@@ -45,14 +58,88 @@ class CheckoutCoverageTest(unittest.TestCase):
             'cloc', 'db', 'duplicate', 'i18n', 'module', 'neutralize', 'populate',
             'scaffold', 'server', 'shell', 'start', 'upgrade_code',
         } | excluded)
+        grouped = {
+            'cloc': 'odoo_source', 'scaffold': 'odoo_source', 'upgrade_code': 'odoo_source',
+            'duplicate': 'odoo_populate', 'neutralize': 'odoo_db', 'start': 'odoo_server',
+        }
         for name in commands - excluded:
-            self.assertIn('odoo_server' if name == 'start' else f'odoo_{name}', ACTIONS)
+            if name in grouped:
+                self.assertIn(name, ACTIONS[grouped[name]])
+            else:
+                self.assertIn(f'odoo_{name}', ACTIONS)
         self.assertEqual(subcommands, {
-            'db': set(ACTIONS['odoo_db']) | {'duplicate', 'rename'},
+            'db': (set(ACTIONS['odoo_db']) - {'neutralize'}) | {'duplicate', 'rename'},
             'module': {'install', 'upgrade', 'list', 'uninstall', 'force-demo'},
             'i18n': set(ACTIONS['odoo_i18n']),
         })
-        self.assertLessEqual(subcommands['module'], ACTIONS['odoo_module'].keys() | ACTIONS['odoo_lifecycle'].keys())
+        self.assertLessEqual(subcommands['module'], ACTIONS['odoo_module'].keys())
+
+    def test_cli_reference_matches_parsers(self):
+        # Audit the published matrix itself, including aliases, positionals and
+        # excluded commands. No parser discovery or extra tokens at Pi startup.
+        doc = (Path(__file__).resolve().parents[1] / 'docs/odoo-cli.md').read_text()
+        commands, server = doc.split('## Shared server parser')
+        rows = dict(re.findall(r'^\| `([^`]+)` \| ([^|]+) \|', commands, re.MULTILINE))
+
+        def flags(text):
+            return set(re.findall(r'(?<![\w-])--?[a-zA-Z][\w-]*', text))
+
+        expected = {name: set() for name in rows}
+        for pattern in ('odoo/cli/*.py', 'odoo/addons/*/cli/*.py', 'addons/*/cli/*.py'):
+            for path in CHECKOUT.glob(pattern):
+                tree = ast.parse(path.read_bytes())
+                for call in ast.walk(tree):
+                    if not isinstance(call, ast.Call) or getattr(call.func, 'attr', '') not in ('add_argument', 'add_option'):
+                        continue
+                    parser = call.func.value
+                    owner = (parser.id if isinstance(parser, ast.Name) else parser.attr).removesuffix('_parser')
+                    name = path.stem if owner in ('parser', 'group') else f'{path.stem} {owner}'
+                    # The module CLI registers dry-run in a loop over three subparsers.
+                    names = [name]
+                    if name == 'module' and call.args[0].value == '-n':
+                        loop, = [n for n in ast.walk(tree) if isinstance(n, ast.For) and call in ast.walk(n)]
+                        names = ['module ' + item.id.removesuffix('_parser') for item in loop.iter.elts]
+                    for key in names:
+                        expected[key].update(arg.value for arg in call.args)
+        for name, arguments in expected.items():
+            # Lowercase bare words are positional names, values use uppercase placeholders.
+            args = rows[name] if rows[name].startswith('`') else ''
+            positionals = set(re.findall(r'(?:^`| |\[)([a-z_]+)(?= |\.|\]|`)', args))
+            self.assertEqual(flags(rows[name]) | positionals, arguments, name)
+
+        parser = tools.config.parser
+        options = {flag for group in (parser, *parser.option_groups) for opt in group.option_list
+                   for flag in opt._short_opts + opt._long_opts}
+        table = server.split('## Checkout differences')[0]
+        self.assertEqual(flags(table), options)
+
+    def test_helper_options(self):
+        options = {
+            'addons/mail/static/scripts/odoo-mailgate.py': 'database debug host password port proto retry-status userid',
+            'odoo/tests/test_module_operations.py': 'addons-path data-dir database no-reinstall resume-at skip standalone uninstall',
+        }
+        for path, names in options.items():
+            with self.subTest(path=path):
+                tree = ast.parse((CHECKOUT / path).read_bytes())
+                flags = {
+                    arg.value[2:] for call in ast.walk(tree)
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and call.func.attr in ('add_argument', 'add_option')
+                    for arg in call.args if isinstance(arg, ast.Constant) and str(arg.value).startswith('--')
+                }
+                self.assertEqual(flags, set(names.split()))
+
+    def test_addon_requirements_and_command_discovery(self):
+        # The plotter ships its own dependencies. Real blueprints use Faker.
+        requirements = {p.relative_to(CHECKOUT).as_posix() for p in CHECKOUT.glob('addons/*/requirements.txt')}
+        self.assertEqual(requirements, {'addons/populate/requirements.txt'})
+        packages = {line.split('==')[0] for line in (CHECKOUT / 'addons/populate/requirements.txt').read_text().splitlines()
+                    if line.strip() and not line.startswith('#')}
+        self.assertEqual(packages, {'faker'})
+        help_text = subprocess.check_output([sys.executable, '-B', CHECKOUT / 'odoo-bin', 'populate', '--help'],
+                                            cwd=CHECKOUT, text=True)
+        self.assertIn('--blueprint', help_text)
+        self.assertIn('--resume', help_text)
 
     def test_executable_scripts_and_web_tasks(self):
         scripts = set()
@@ -65,9 +152,13 @@ class CheckoutCoverageTest(unittest.TestCase):
                 with path.open('rb') as stream:
                     if stream.read(2) == b'#!':
                         scripts.add(path.relative_to(CHECKOUT).as_posix())
-        # Exclude packaging, OS setup, IoT images and host sandbox launchers.
-        scripts = {s for s in scripts if not s.startswith(('setup/', 'debian/'))}
+        iot = 'setup/iot_box_builder/overwrite_before_init/etc/'
         self.assertEqual(scripts, {
+            # Packaging, OS setup, IoT images and host sandbox launchers.
+            'debian/rules', 'setup/debinstall.sh', 'setup/package.py', 'setup/requirements-check.py',
+            'setup/iot_box_builder/iot_box_builder.py',
+            *(iot + name for name in ('init_image.sh', 'led_manager.sh', 'odoo_bluetooth_service.sh', 'rc.local', 'setup_ramdisks.sh')),
+            *(f'setup/sandboxing/bwrap/bwrap-{name}.sh' for name in ('claude', 'opencode', 'pi')),
             'odoo-bin', 'odoo/cli/upgrade_code.py', 'odoo/tests/test_module_operations.py',
             'addons/mail/static/scripts/odoo-mailgate.py', 'addons/populate/scripts/plot_distributions.py',
             'addons/web/tooling/enable.sh', 'addons/web/tooling/refresh.sh', 'addons/web/tooling/hooks/pre-commit',
@@ -76,10 +167,40 @@ class CheckoutCoverageTest(unittest.TestCase):
             'doc/cla/stats.py', 'odoo/tools/appdirs.py', 'odoo/tools/which.py',
         })
         package = json.loads((CHECKOUT / 'addons/web/tooling/_package.json').read_bytes())
-        self.assertEqual(set(package['scripts']), set(ACTIONS['odoo_js']) | {'lint-web'})
+        self.assertEqual(set(package['scripts']), set(JS_ACTIONS) | {'lint-web'})
 
 
 class OperationTest(unittest.TestCase):
+    def test_native_tag_filters_stay_in_addon(self):
+        self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
+        self.assertEqual(scoped_tags('probe', [':TestA.test_case', '-slow', '*/probe.test_other[a,b]']),
+                         '/probe:TestA.test_case,-slow/probe,*/probe.test_other[a,b]')
+        for spec in ('', '/base', '/probe,/base', 'standard[abc],/base[def]', '/other/tests/test_a.py'):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                scoped_tags('probe', spec)
+
+    @patch('operations.installed')
+    def test_lifecycle_server_options(self, _installed):
+        run = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory)
+            script = addon / 'pre.py'
+            script.touch()
+            args = SimpleNamespace(addon=addon)
+            lifecycle(run, 'probe', 'test_probe', 'upgrade', args=args, params={
+                'pre_upgrade_scripts': 'pre.py', 'load_language': ['vi_VN', 'fr_FR'], 'i18n_overwrite': True,
+            })
+            run.assert_called_once_with('upgrade', 'test_probe', '-u', 'probe', '--i18n-overwrite',
+                                        '--load-language=vi_VN,fr_FR', f'--pre-upgrade-scripts={script}', '--no-http')
+            (addon / 'link.py').symlink_to(script)
+            for path in ('../pre.py', 'link.py', str(script)):
+                with self.assertRaises(ValueError):
+                    lifecycle(run, 'probe', 'test_probe', 'upgrade', args=args, params={'pre_upgrade_scripts': path})
+        lifecycle(run, 'probe', 'test_probe', 'install', params={'with_demo': True, 'skip_auto_install': True})
+        run.assert_called_with('install', 'test_probe', '-i', 'probe', '--with-demo', '--skip-auto-install', '--no-http')
+        lifecycle(run, 'probe', 'test_probe', 'reinit')
+        run.assert_called_with('reinit', 'test_probe', '--reinit', 'probe', '--no-http')
+
     def test_rejects_cross_scope_and_mismatched_arguments(self):
         for tool, params in [
             ('odoo_db', {'action': 'drop', 'database': 'pouet'}),
@@ -90,19 +211,127 @@ class OperationTest(unittest.TestCase):
             ('odoo_shell', {'action': 'count', 'model': 'res.partner', 'values': {}}),
             ('odoo_shell', {'code': '  '}),
             ('odoo_shell', {'code': 'print(env)', 'database': 'test_other'}),
-            ('odoo_mailgate', {'message': 'test', 'host': 'example.invalid', 'port': 8080}),
+            ('odoo_server', {'action': 'mailgate', 'message': 'test', 'host': 'example.invalid', 'port': 8080}),
             ('odoo_shell', {'action': 'create', 'model': 'res.partner', 'values': {'name': 'A'}, 'code': 'pass'}),
-            ('odoo_lifecycle', {'action': 'standalone', 'module': 'all'}),
+            ('odoo_module', {'action': 'standalone'}),
+            ('odoo_module', {'action': 'cycle'}),
+            ('odoo_test', {'mode': 'standalone', 'selector': 'TestProbe'}),
             ('odoo_db', {'action': 'load'}),
-            ('odoo_js', {'action': 'format-staged', 'base': 'HEAD', 'script': 'other'}),
-            ('odoo_scaffold', {'template': '../other'}),
-            ('odoo_duplicate', {'model': 'res.partner'}),
+            ('odoo_source', {'action': 'format-staged', 'base': 'HEAD', 'script': 'other'}),
+            ('odoo_source', {'action': 'scaffold', 'template': '../other'}),
+            ('odoo_populate', {'action': 'duplicate', 'models': 'res.partner'}),
             ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po'}),
-            ('odoo_upgrade_code', {}),
+            ('odoo_source', {'action': 'upgrade_code'}),
+            ('odoo_source', {'action': 'upgrade_code', 'script': 'x.py', 'from': '19.0'}),
+            ('odoo_source', {'action': 'upgrade_code', 'from': '19.0', 'glob': '../*.py'}),
+            ('odoo_populate', {'action': 'resume', 'blueprint': 'demo'}),
+            ('odoo_populate', {'action': 'generate', 'blueprint': 'demo', 'jobs': 0}),
+            ('odoo_populate', {'action': 'duplicate', 'models': 'res.partner', 'factors': [2, 3]}),
+            ('odoo_test', {'tag': 'standard/base'}),
+            ('odoo_test', {'file': '../base/tests/test_x.py'}),
+            ('odoo_test', {'file': 'tests/test_a.py', 'tag': 'slow'}),
+            ('odoo_test', {'test_tags': ['slow'], 'selector': 'TestLoan'}),
+            ('odoo_test', {'debug': 'odoo:ERROR'}),
+            ('odoo_module', {'action': 'upgrade', 'dry_run': True, 'i18n_overwrite': True}),
+            ('odoo_module', {'action': 'install', 'pre_upgrade_scripts': 'pre.py'}),
+            ('odoo_module', {'action': 'reinit', 'outdated': True}),
+            ('odoo_db', {'action': 'neutralize', 'archive': 'other.zip'}),
+            ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po', 'language': ['vi', 'fr']}),
+            ('odoo_module', {'action': 'install', 'disposable': True}),
             ('odoo_server', {'action': 'start', 'port': 65536}),
+            ('odoo_server', {'action': 'start', 'max_cron_threads': -1}),
         ]:
             with self.subTest(tool=tool), self.assertRaises(ValueError):
                 validate(tool, params)
+
+    @patch('operations.installed')
+    @patch('operations.prerequisites')
+    @patch('operations.db.exist', return_value=True)
+    def test_native_arguments(self, *_):
+        for tool, p, command, options in [
+            ('odoo_populate', {'action': 'generate', 'blueprint': 'Common - Partners'},
+             ('populate',), ('--blueprint=Common - Partners',)),
+            ('odoo_populate', {'action': 'generate', 'blueprint': 'probe.bp', 'seed': 0, 'scale': 10, 'jobs': 'auto', 'profile': True},
+             ('populate',), ('--profile', '--blueprint=probe.bp', '--seed', '0', '--scale', '10', '--jobs', 'auto')),
+            ('odoo_populate', {'action': 'resume'}, ('populate',), ('--resume',)),
+            ('odoo_populate', {'action': 'resume', 'session': 7, 'profile': True}, ('populate',), ('--profile', '--resume', '7')),
+            ('odoo_populate', {'action': 'duplicate', 'models': ['res.partner', 'product.template'], 'factors': 2, 'sep': '-'},
+             ('duplicate',), ('--models', 'res.partner,product.template', '--factors', '2', '--sep=-')),
+            ('odoo_module', {'action': 'upgrade', 'dry_run': True, 'outdated': True},
+             ('module', 'upgrade'), ('probe', '--dry-run', '--outdated')),
+            ('odoo_module', {'action': 'uninstall', 'disposable': False}, ('module', 'uninstall'), ('probe',)),
+            ('odoo_i18n', {'action': 'loadlang', 'language': ['vi', 'fr']}, ('i18n', 'loadlang'), ('-l', 'vi', 'fr')),
+            ('odoo_db', {'action': 'neutralize', 'stdout': True}, ('neutralize',), ('--stdout',)),
+            ('odoo_db', {'action': 'neutralize'}, ('neutralize',), ()),
+        ]:
+            with self.subTest(tool=tool, params=p):
+                run = Mock(return_value='OK')
+                operate(tool, validate(tool, p), p, SimpleNamespace(database='test_probe'), 'probe', run)
+                run.assert_called_once_with(p['action'], 'test_probe', *options, command=command)
+
+    @patch.dict(os.environ, ODOO_RC='/dev/null', ODOO_ADDONS_PATH='/custom')
+    @patch('run_odoo.subprocess.run')
+    def test_populate_keeps_custom_addons_path(self, execute):
+        execute.return_value = SimpleNamespace(returncode=0, stdout='OK')
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(logs=Path(directory))
+            run = runner(args, 'probe', {'checks': []}, BUILD)
+            run('generate', 'test_probe', '--blueprint=probe.bp', command=('populate',))
+            self.assertEqual(execute.call_args.kwargs['env']['ODOO_RC'], '/dev/null')
+            self.assertEqual(execute.call_args.kwargs['env']['ODOO_ADDONS_PATH'], '/custom')
+            self.assertEqual(execute.call_args.args[0][2:], [
+                str(CHECKOUT / 'odoo-bin'), 'populate', '-d', 'test_probe', '--blueprint=probe.bp',
+            ])
+
+    @patch('operations.db.exist', return_value=True)
+    @patch('operations.prerequisites')
+    @patch('operations.installed')
+    @patch('operations.qa_http_port', return_value=18069)
+    @patch('operations.sys.stdout')
+    @patch('operations.os.execve', side_effect=SystemExit)
+    def test_server_uses_explicit_options_for_this_start(self, execute, *_):
+        args = SimpleNamespace(database='test_probe', logs=Path('/tmp'), port=18069)
+        for options in ({'max_cron_threads': 0}, {}):
+            params = {'action': 'start', 'port': args.port, **options}
+            with self.assertRaises(SystemExit):
+                operate('odoo_server', validate('odoo_server', params), params, args, 'probe', Mock())
+            argv = execute.call_args.args[1]
+            self.assertNotIn('-c', argv)
+            self.assertIn('--http-port=18069', argv)
+            self.assertEqual([arg for arg in argv if str(arg).startswith('--max-cron-threads')],
+                             ['--max-cron-threads=0'] if options else [])
+
+    @patch('run_odoo.free_port')
+    def test_http_port_preserves_configured_port_until_it_conflicts(self, bind):
+        bind.return_value = tools.config['http_port']
+        self.assertEqual(qa_http_port(None), tools.config['http_port'])
+        bind.assert_called_once_with(tools.config['http_port'])
+        bind.reset_mock()
+        bind.side_effect = [OSError(errno.EADDRINUSE, 'occupied'), 18999]
+        self.assertEqual(qa_http_port(None), 18999)
+        self.assertEqual([call.args for call in bind.call_args_list], [(tools.config['http_port'],), (None,)])
+        bind.side_effect = OSError(errno.EADDRINUSE, 'occupied')
+        with self.assertRaises(OSError):
+            qa_http_port(18069)
+        bind.assert_called_with(18069)
+
+    @patch('operations.installed')
+    @patch('operations.prerequisites')
+    @patch('operations.db.exist', return_value=True)
+    @patch('operations.sql_db.db_connect')
+    def test_populate_preparation_and_interruption(self, connect, *_):
+        args = SimpleNamespace(database='test_probe')
+        cursor = connect.return_value.cursor.return_value.__enter__.return_value
+        for state, action in [('installed', 'upgrade'), ('uninstalled', 'install')]:
+            cursor.fetchone.return_value = (state,)
+            run = Mock()
+            operate('odoo_populate', 'prepare', {}, args, 'probe', run)
+            run.assert_called_once_with('prepare', 'test_probe', 'populate', command=('module', action))
+        run = Mock(return_value='Created populate session 7\nPopulate interrupted by user')
+        with self.assertRaisesRegex(ValueError, 'interrupted'):
+            operate('odoo_populate', 'generate', {'blueprint': 'probe.bp'}, args, 'probe', run)
+        run.return_value = 'Resuming populate session 7'
+        self.assertIn('session 7', operate('odoo_populate', 'resume', {}, args, 'probe', run))
 
     @patch('operations.installed')
     def test_focused_execution_needs_the_requested_test(self, _installed):
@@ -110,13 +339,11 @@ class OperationTest(unittest.TestCase):
         for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('test_send', 'test_read'),
                      started + '\n: skipped TestLoan.test_send : disabled'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'did not execute'):
-                lifecycle(lambda *a, **kw: text, 'probe', 'test_probe', 'run', 'TestLoan.test_send')
-        for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe', '--without-demo'))]:
-            def run(stage, database, *args, tags):
-                self.assertEqual((stage, database, args, tags), ('focused', 'test_probe', options, '/probe:TestLoan.test_send'))
-                return started
-
+                lifecycle(Mock(return_value=text), 'probe', 'test_probe', 'run', 'TestLoan.test_send')
+        for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
+            run = Mock(return_value=started)
             self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan.test_send'))
+            run.assert_called_once_with('focused', 'test_probe', *options, tags='/probe:TestLoan.test_send')
 
     def test_hoot_requires_assertions_and_summarizes_both_browsers(self):
         with self.assertRaises(ValueError):
@@ -140,6 +367,14 @@ class OperationTest(unittest.TestCase):
         self.assertLess(script.index('self = env.user'), script.index(repr(code)))
         self.assertNotIn('env.cr.commit()', script)
 
+    def test_standalone_reports_only_positive_completion(self):
+        for output in ('', 'Standalone tests passed: 0'):
+            with self.assertRaisesRegex(ValueError, 'No completed standalone tests'):
+                run_standalone(Mock(return_value=output), 'test_probe', 'probe', None)
+        run = Mock(return_value='Log details\nStandalone tests passed: 2\n')
+        self.assertEqual(run_standalone(run, 'test_probe', 'probe', 'selected'), 'Standalone tests passed: 2')
+        self.assertIn("tag = 'selected'", run.call_args.kwargs['script'])
+
     @patch('operations.db.drop')
     @patch('operations.db._create_empty_database')
     @patch('operations.prerequisites')
@@ -148,10 +383,11 @@ class OperationTest(unittest.TestCase):
         def run(stage, database, *args, **kwargs):
             create.assert_called_once_with(database)
             if stage == 'standalone':
-                self.assertEqual(kwargs['command'], ('lifecycle',))
+                self.assertEqual(kwargs['command'], ('shell',))
+                self.assertIn('standalone_tests', kwargs['script'])
                 msg = 'failed script'
                 raise ValueError(msg)
-            self.assertEqual(args, ('-i', 'probe', '--without-demo', '--no-http'))
+            self.assertEqual(args, ('-i', 'probe', '--no-http'))
 
         with self.assertRaisesRegex(ValueError, 'failed script'):
             lifecycle_checks(run, 'probe', 'standalone')
@@ -184,7 +420,7 @@ class AddonScopeTest(unittest.TestCase):
                 return number
 
         class Registered(Target):
-            _fields = {
+            _fields: ClassVar = {
                 'owner_id': SimpleNamespace(_modules=('base', 'probe')),
                 'other_id': SimpleNamespace(_modules=('dependency',)),
             }
@@ -285,13 +521,25 @@ class CheckAddonTest(unittest.TestCase):
         self.assertIn('owl3-migration.py', scripts)
         self.assertNotIn('tools_etree.py', scripts)
         target = self.root / 'theme_probe'
-        result = source(target, 'scaffold', {'template': 'theme'}, self.root, None)
+        result = source(target, 'scaffold', {'template': 'theme'}, self.root)
         self.assertTrue((Path(result.removeprefix('Scaffold preview ')) / '__manifest__.py').exists())
         self.assertFalse(target.exists())
 
+    def test_migration_range_and_dry_run_preserve_addon(self):
+        xml = self.addon / 'filter.xml'
+        original = '<search><filter date="date" start_month="-1"/></search>'
+        xml.write_text(original)
+        for dry in (True, False):
+            params = {'from': '19.5', 'to': '20.0', 'glob': '**/*.xml', 'dry_run': dry}
+            result = source(self.addon, 'upgrade_code', params, self.root)
+            preview = Path(result.split('in preview ')[1].removesuffix('. See changes.log.'))
+            self.assertIn('updated:', (preview / 'changes.log').read_text())
+            self.assertEqual('start_month' in (preview / self.addon.name / xml.name).read_text(), dry)
+            self.assertEqual(xml.read_text(), original)
+
     def test_invalid_database_rejected_before_connecting(self):
         for invalid in ['pouet', 'test_fixture,pouet', 'test_fixture -d other']:
-            failed = self.run_checks('--config', '/nonexistent', '--database', invalid)
+            failed = self.run_checks('--database', invalid)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn('a test database', failed.stderr)
 

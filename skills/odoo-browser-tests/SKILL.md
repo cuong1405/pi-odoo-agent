@@ -14,11 +14,17 @@ have judged its report against the requirement.
 
 ## Setup
 
-Required: `websocket-client` (`uv pip install --python ~/src/odoo/.venv/bin/python
-websocket-client`; without it `ChromeBrowser` raises `SkipTest` and the test silently passes)
-and `ODOO_BROWSER_BIN=/snap/chromium/current/usr/lib/chromium-browser/chrome` (the snap
-`current` symlink, never a numbered revision path). If the binary is missing (`ls` fails),
-report a blocker; do not guess another path.
+Browser checks need `websocket-client` and an executable Chrome or Chromium
+visible inside the sandbox. Odoo honors `ODOO_BROWSER_BIN` and searches PATH.
+The runner uses `/snap/chromium/current/usr/lib/chromium-browser/chrome` as
+a fallback when native discovery finds no browser. For missing dependencies report
+`bash tools/setup_odoo.sh` from the Pi setup repository on the host. Check
+the sandbox mounts separately. A skipped browser test supplies no evidence.
+
+Use `odoo_test` with `selector: "Test<Module>Visual.test_<page>_screenshot"`
+to reproduce a failure. Pass a directory in `screencasts` for browser recordings or
+`debug: "odoo.http"` for HTTP logs. Use `selector: "hoot"` for JS assertions.
+Stop any session-owned `odoo_server` before tests and final verification.
 
 For a UI requirement pass `visual: true` to `odoo_verify` with the addon and its
 populated task database. Name the class `Test<Module>Visual` so the runner selects
@@ -68,8 +74,9 @@ class Test<Module>Visual(HttpCase):
 
 Never hardcode host, port or DB in the URL. The `/web?db=...#action=` form is the one that
 honours the hash. Capture the states that matter (populated, empty, an error or warning
-state, the relevant form, list or kanban), not just the happy default. Screenshots land in
-`/tmp/odoo_tests/<db>/screenshots/`; do not move or rename them.
+state, the relevant form, list or kanban). Use the PNG paths returned by
+`odoo_test` or `odoo_verify`. Odoo's default is `/tmp/odoo_tests/<db>/screenshots/`.
+Keep the original paths and inspect the fresh verification images during review.
 
 ## Inspect
 
