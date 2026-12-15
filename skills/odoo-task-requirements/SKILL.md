@@ -94,7 +94,7 @@ Pi tools take the addon directory. The contract stores only its technical name.
 Repeat any extra dependency directories in `addons_path` through review.
 Plan the baseline and populated upgrade with `odoo_module`, representative
 ORM fixtures with `odoo_shell` and focused checks with `odoo_test` as applicable.
-Use the tool table in `AGENTS.md` and the verification and browser skills to
+Use the registered tool descriptions and the verification and browser skills to
 choose checks for each requirement. Record the expected business outcome.
 
 ## Writing the requirements

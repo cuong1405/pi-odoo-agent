@@ -79,15 +79,14 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     }
 });
 
-test("workspace instructions and skills refer to the registered Odoo tools", () => {
+test("Odoo skills refer to registered tools", () => {
     const { tools } = fixture();
-    for (const file of ["AGENTS.md", ...["browser-tests", "task-requirements", "verification"].map(
+    for (const file of ["browser-tests", "task-requirements", "verification"].map(
         skill => `skills/odoo-${skill}/SKILL.md`,
-    )]) {
+    )) {
         const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");
         const names = new Set([...source.matchAll(/`(odoo_\w+)`/g)].map(match => match[1]));
         for (const name of names) assert.ok(tools.has(name), `${file} names unknown tool ${name}`);
-        if (file === "AGENTS.md") assert.deepEqual(names, new Set(tools.keys()));
         assert.doesNotMatch(source, /setup_odoo_checks\.sh/);
     }
 });
