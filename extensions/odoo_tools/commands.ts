@@ -24,15 +24,76 @@ const text = (value: string) => ({ content: [{ type: "text" as const, text: valu
 const actions: Record<string, Record<string, string>> = JSON.parse(readFileSync(helper("actions.json"), "utf8"));
 const jsActions = Object.keys(actions.odoo_source).filter(name => /^(lint|format)-/.test(name));
 
-function parameters(name: string, options: Record<string, TSchema>) {
+type ArgumentField = TSchema & {
+  type?: string;
+  description?: string;
+  items?: ArgumentField;
+  enum?: readonly string[];
+};
+
+function parameters(name: string, fields: Record<string, ArgumentField>) {
   const spec = actions[name];
-  if (!spec) return Type.Object({ addon, ...options }, { additionalProperties: false });
-  const usage = Object.entries(spec).map(([action, fields]) =>
-    (action + " " + fields.replace(/\?(\w+)/g, "[$1]")).trim());
-  const action = StringEnum(Object.keys(spec), {
-    description: "Pass only the selected action's fields. Brackets mean optional. Omit unused fields or use null if required.\n" + usage.join("\n"),
+  if (!spec) return Type.Object({ addon, ...fields }, { additionalProperties: false });
+  const usage = Object.entries(spec).map(([action, rule]) => {
+    const args = rule.split(" ").filter(Boolean).map(field => {
+      const variants = field.replace(/^\?/, "").split("|").map(key => {
+        const flag = "--" + key.replaceAll("_", "-");
+        const schema = fields[key];
+        const suffix = schema.type === "boolean" ? "" : "=VALUE";
+        return flag + suffix + (schema.type === "array" ? " (repeatable)" : "");
+      });
+      const label = variants.join(" or ");
+      return field.startsWith("?") ? "[" + label + "]" : label;
+    });
+    return [action, ...args].join(" ");
   });
-  return Type.Object({ addon, action, ...options }, { additionalProperties: false });
+  const action = StringEnum(Object.keys(spec), { description: "Choose one action. See args for its options." });
+  const args = Type.Optional(Type.Array(Type.String(), {
+    description: "Options for the selected action. Use one string per --flag or --name=value. " +
+      "Use --flag=false for an explicit false. Repeat an option for multiple values. Omit args or use [] when there are no options.\n" +
+      usage.join("\n") + "\n\n" +
+      Object.entries(fields).map(([key, field]) => "--" + key.replaceAll("_", "-") + " " + field.description).join("\n"),
+  }));
+  return Type.Object({ addon, action, args }, { additionalProperties: false });
+}
+
+function parseActionArgs(args: readonly string[], fields: Record<string, ArgumentField>): Options {
+  const input: Options = {};
+  for (const arg of args) {
+    const match = /^--([a-z][a-z0-9-]*)(?:=([\s\S]*))?$/.exec(arg);
+    if (!match) throw new Error(`Use --flag or --name=value for option ${JSON.stringify(arg)}.`);
+    const [, flag, value] = match;
+    const key = flag.replaceAll("-", "_");
+    if (!Object.hasOwn(fields, key)) throw new Error(`Unknown option --${flag}.`);
+    const field = fields[key];
+    const isList = field.type === "array";
+    const item = field.items ?? field;
+    if (!isList && Object.hasOwn(input, key)) throw new Error(`Pass --${flag} once.`);
+    let parsed: string | boolean | number;
+    if (item.type === "boolean") {
+      if (value !== undefined && value !== "true" && value !== "false") throw new Error(`Use --${flag} or --${flag}=false.`);
+      parsed = value !== "false";
+    } else {
+      if (!value?.length) throw new Error(`Supply a value with --${flag}=VALUE.`);
+      if (item.type === "number" || item.type === "integer") {
+        const numeric = item.type === "integer" ? /^[+-]?\d+$/ : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+        parsed = Number(value);
+        if (!numeric.test(value) || !Number.isFinite(parsed) || (item.type === "integer" && !Number.isSafeInteger(parsed))) {
+          throw new Error(`Invalid numeric value for --${flag}.`);
+        }
+      } else {
+        if (item.enum && !item.enum.includes(value)) throw new Error(`Use one of ${item.enum.join(", ")} for --${flag}.`);
+        parsed = value;
+      }
+    }
+    if (isList) {
+      const values = (input[key] ??= []) as (string | number | boolean)[];
+      values.push(parsed);
+    } else {
+      input[key] = parsed;
+    }
+  }
+  return input;
 }
 
 type Options = Record<string, unknown>;
@@ -351,15 +412,18 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   function operation(name: string, label: string, scenario: string, description: string,
-                     options: Record<string, TSchema>) {
+                     options: Record<string, ArgumentField>) {
     pi.registerTool({
       name, label, promptSnippet: label, promptGuidelines: [`Use ${name} ${scenario}`],
       description, exposure: "direct", executionMode: "sequential",
       constrainedSampling: sampling,
       parameters: parameters(name, options),
       async execute(_id, params, signal, _update, ctx) {
-        const input = operationInput(name, params);
-        const { addon: value } = params as { addon: string };
+        const { addon: value, action: selectedAction, args: actionArgs } = params as { addon: string; action?: string; args?: string[] };
+        const payload = actions[name]
+          ? { addon: value, action: selectedAction, ...parseActionArgs(actionArgs ?? [], options) }
+          : params;
+        const input = operationInput(name, payload);
         const action = String(input.action);
         const source = name === "odoo_source";
         const { addon, database, review, base } = target(value, ctx.cwd, source && action === "scaffold");
@@ -402,9 +466,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_module", "Inspect or change the addon on its QA database",
     "with action=status before setup, install for a baseline and upgrade after edits.", [
-    'Check the baseline with {"addon":"addons/loan","action":"status"}. Use list for installed and pending modules. For either pass only addon and action.',
+    'Check the baseline with {"addon":"addons/loan","action":"status"}. Use list for installed and pending modules. For either omit args or use an empty list.',
     "Use install on a fresh database or upgrade on a populated one. Reserve reinit for debugging noupdate data and dependents. It skips migrations.",
-    "On an existing database, dry_run=true and outdated=true use the module CLI. Omit server options and disposable with either flag.",
+    "On an existing database, --dry-run and --outdated use the module CLI. Omit server options and disposable with either flag.",
     "Use uninstall to check removal or force-demo to load database-wide demo data. Both default to a disposable install.",
   ].join("\n"), {
     with_demo: flag("Fresh install only. Include demo data."),
@@ -448,9 +512,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_db", "Manage or neutralize the addon's QA database",
-    "to initialize or restore QA data. Preview neutralize with stdout=true before applying SQL.", [
+    "to initialize or restore QA data. Preview neutralize with --stdout before applying SQL.", [
     "Use init for a fresh base or load to restore a trusted ZIP. Both require an absent database. Use dump to export the current database.",
-    "For an existing database preview SQL with action=neutralize and stdout=true. Omit stdout to apply. Check remaining integrations. Drop only after review.",
+    "For an existing database preview SQL with action=neutralize and args=[\"--stdout\"]. Omit the flag to apply. Check remaining integrations. Drop only after review.",
   ].join("\n"), {
     language: option("Init only. Default locale code."),
     country: option("Init only. Two-letter company country code, e.g. VN."),
@@ -481,7 +545,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_i18n", "Activate languages, import catalogs or export addon terms",
     "for translation QA. Export before catalog edits and check shipped terms separately on install and upgrade.", [
-    "Use loadlang to activate locales. Export to logs before translating. Omit language for a POT template or supply locales for one PO per locale.",
+    "Use loadlang to activate locales. Export to logs before translating. Omit --language for a POT template or repeat it for one PO per locale.",
     "Use import for targeted QA with exactly one active locale and one or more addon catalogs.",
   ].join("\n"), {
     language: strings("Locale codes. Required for loadlang, CSV export and import. Import accepts exactly one code."),
@@ -492,7 +556,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_source", "Scaffold, count lines, migrate or check addon source",
     "to count lines or preview scaffolds, upgrade_code migrations and JS changes before editing.", [
-    "Use scaffold at an unused addon path or cloc for a baseline. For upgrade_code choose one script or an inclusive range starting at from.",
+    "Use scaffold at an unused addon path or cloc for a baseline. For upgrade_code choose --script or an inclusive range starting at --from.",
     "Use lint-diff or format-diff since the task base, lint-all or format-all for addon JS, format-staged for the Git index. JS actions take no extra options.",
     "Inspect private previews and apply selected changes with edit or write.",
   ].join("\n"), {

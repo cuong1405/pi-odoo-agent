@@ -9,7 +9,7 @@ const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(c
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
   "Call Odoo tools with the task addon directory.",
-  "For tools with an action, pass only its listed fields. Omit unused options or use null if required. False and zero count as supplied values.",
+  "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
   "Use odoo_module for install or upgrade, odoo_shell for full ORM workflows and odoo_test for focused reruns.",
   "Run odoo_verify after applicable edits. For review pass database=test_<module> on the target addon and visual=true for UI requirements. Stop odoo_server first.",
 ].join("\n");

@@ -1136,7 +1136,7 @@ test("Odoo tools derive paths per call and do not depend on a configuration file
     assert.deepEqual(paths, [root, root, root]);
 });
 
-test("strict nulls, scalar inputs and lists reach the runner in native form", async t => {
+test("Pi tool arguments reach the runner in native form", async t => {
     const h = await addonFixture(t);
     const addon = h.repo;
     const calls = [];
@@ -1144,23 +1144,29 @@ test("strict nulls, scalar inputs and lists reach the runner in native form", as
         calls.push(JSON.parse(args.at(-1)));
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_module({
-        addon, action: "status", with_demo: null, skip_auto_install: null,
-        dry_run: null, outdated: null, load_language: null, pre_upgrade_scripts: null,
-        i18n_overwrite: null, disposable: null,
-    });
-    await h.tools.odoo_module({ addon, action: "install", with_demo: false, load_language: "vi_VN" });
-    await h.tools.odoo_i18n({ addon, action: "import", language: ["vi"], file: "i18n/vi.po" });
+    await h.tools.odoo_module({ addon, action: "status", args: null });
+    await h.tools.odoo_module({ addon, action: "status", args: [] });
+    await h.tools.odoo_module({ addon, action: "list", args: [] });
+    await h.tools.odoo_module({ addon, action: "uninstall", args: ["--disposable=false"] });
+    await h.tools.odoo_module({ addon, action: "install", args: ["--with-demo=false", "--load-language=vi_VN"] });
+    await h.tools.odoo_i18n({ addon, action: "import", args: ["--language=vi", "--file=i18n/vi.po"] });
+    await h.tools.odoo_db({ addon, action: "load", args: ["--archive=/tmp/QA archive.zip", "--neutralize"] });
+    await h.tools.odoo_source({ addon, action: "upgrade_code", args: ["--from=19.0", "--glob=**/*.xml"] });
     await h.tools.odoo_test({ addon, test_tags: "slow", debug: "odoo.http" });
-    for (const jobs of ["2", 2, "auto"]) {
-        await h.tools.odoo_populate({ addon, action: "generate", blueprint: "loan.demo", seed: 0, jobs });
+    for (const jobs of ["2", "auto"]) {
+        await h.tools.odoo_populate({ addon, action: "generate", args: ["--blueprint=loan.demo", "--seed=0", "--jobs=" + jobs] });
     }
     assert.deepEqual(calls, [
         { action: "status" },
+        { action: "status" },
+        { action: "list" },
+        { action: "uninstall", disposable: false },
         { action: "install", with_demo: false, load_language: ["vi_VN"] },
         { action: "import", language: "vi", file: ["i18n/vi.po"] },
+        { action: "load", archive: "/tmp/QA archive.zip", neutralize: true },
+        { action: "upgrade_code", from: "19.0", glob: "**/*.xml" },
         { test_tags: ["slow"], debug: ["odoo.http"] },
-        ...[2, 2, "auto"].map(jobs => ({ action: "generate", blueprint: "loan.demo", seed: 0, jobs })),
+        ...[2, "auto"].map(jobs => ({ action: "generate", blueprint: "loan.demo", seed: 0, jobs })),
     ]);
 });
 
@@ -1170,13 +1176,25 @@ test("invalid calls never launch a runner or invalidate completed verification",
     h.exec = () => assert.fail("invalid calls must never launch");
     const addon = h.repo;
     await assert.rejects(h.tools.odoo_module({
-        addon, action: "status", with_demo: false, load_language: "vi",
-        pre_upgrade_scripts: ["unused"], disposable: true,
-    }), /status: omit with_demo, load_language, pre_upgrade_scripts, disposable/);
-    await assert.rejects(h.tools.odoo_module({ addon, action: "upgrade", with_demo: false }), /with_demo/);
+        addon, action: "status", with_demo: false, skip_auto_install: false, load_language: [],
+        i18n_overwrite: false, pre_upgrade_scripts: [], dry_run: false, outdated: false, disposable: false,
+    }), /with_demo/);
+    await assert.rejects(h.tools.odoo_module({
+        addon, action: "status", args: ["--load-language=vi_VN", "--disposable=false"],
+    }), /status: omit load_language, disposable/);
+    await assert.rejects(h.tools.odoo_module({ addon, action: "upgrade", args: ["--with-demo=false"] }), /with_demo/);
     await assert.rejects(h.tools.odoo_populate({
-        addon, action: "duplicate", models: "res.partner", factors: [2, 3],
+        addon, action: "duplicate", args: ["--models=res.partner", "--factors=2", "--factors=3"],
     }), /one factor per model/);
+    for (const args of [["--db=test_other"], ["--with-demo", "--with-demo=false"], ["--with-demo=maybe"]]) {
+        await assert.rejects(h.tools.odoo_module({ addon, action: "install", args }));
+    }
+    await assert.rejects(h.tools.odoo_populate({
+        addon, action: "generate", args: ["--blueprint=loan.demo", "--seed=0x10"],
+    }), /Invalid numeric value for --seed/);
+    await assert.rejects(h.tools.odoo_server({
+        addon, action: "stop", args: ["--max-cron-threads=0"],
+    }), /stop: omit max_cron_threads/);
     await h.saveReview(h.task.review);
     await h.finish();
     assert.equal(h.state().status, "complete");

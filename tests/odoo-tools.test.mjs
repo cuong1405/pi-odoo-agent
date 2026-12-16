@@ -77,7 +77,10 @@ function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
         const args = { addon: "addons/loan", ...fields };
-        const check = () => operationInput(name, validateToolArguments(tools.get(name), { name, arguments: args }));
+        const tool = tools.get(name);
+        const grouped = tool.parameters.properties.args;
+        if (grouped && name === "odoo_i18n" && typeof args.language === "string") args.language = [args.language];
+        const check = () => operationInput(name, grouped ? args : validateToolArguments(tool, { name, arguments: args }));
         const message = name + " " + JSON.stringify(fields);
         if (valid) assert.deepEqual(check(), fields, message);
         else assert.throws(check, err => err.constructor === Error, message);
@@ -99,7 +102,7 @@ test("Pi enforces every action's required and allowed fields, including explicit
     const { tools } = fixture();
     for (const [name, spec] of Object.entries(actions)) {
         const { properties } = tools.get(name).parameters;
-        const fields = Object.keys(properties).filter(k => !["addon", "action"].includes(k));
+        const fields = [...new Set(Object.values(spec).flatMap(rule => rule.split(" ").filter(Boolean).flatMap(field => field.replace(/^\?/, "").split("|"))))];
         const values = { ...samples, format: name === "odoo_db" ? "zip" : "po" };
         for (const [action, rule] of Object.entries(spec)) {
             if (name === "odoo_i18n") values.language = action === "import" ? "vi" : ["vi"];
@@ -119,7 +122,7 @@ test("Pi enforces every action's required and allowed fields, including explicit
                 if (action === "upgrade_code" && key === "script") delete call.from;
                 check(name, call, keys.some(k => k.replace(/^\?/, "").split("|").includes(key)));
             }
-            assert.ok(properties.action.description.split("\n").some(line => line.split(" ")[0] === action));
+            assert.ok(properties.args.description.split("\n").some(line => line.split(" ")[0] === action));
         }
     }
 });
@@ -153,7 +156,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "install", dry_run: true, with_demo: false },
             { action: "upgrade", outdated: true, skip_auto_install: false },
             { action: "uninstall", dry_run: true, disposable: false },
-            { action: "upgrade", pre_upgrade_scripts: "../bad.py" },
+            { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
         ],
         odoo_test: [
             { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
@@ -210,7 +213,9 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         odoo_server: ["start", "stop"],
         odoo_source: ["cloc", "scaffold", "upgrade_code", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
     })) {
-        assert.deepEqual(h.tools.get(tool).parameters.properties.action.enum, actions);
+        const { properties } = h.tools.get(tool).parameters;
+        assert.deepEqual(Object.keys(properties).sort(), ["action", "addon", "args"]);
+        assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
     assert.match(section, /odoo_test.*\nRun odoo_verify/);

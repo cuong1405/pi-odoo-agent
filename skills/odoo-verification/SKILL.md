@@ -86,8 +86,8 @@ and continue independent checks.
   for an interrupted session or `duplicate` with models and factors. Confirm
   that `populate` has loaded the blueprint and Faker is available for `fake.*`.
   Use `prepare` to install the QA dependency or rescan blueprints.
-  Use `odoo_db` with `neutralize` and `stdout: true` to inspect the installed
-  modules' SQL before applying it without `stdout`.
+  Use `odoo_db` with `action: "neutralize"` and `args: ["--stdout"]` to inspect the installed
+  modules' SQL before applying it without that flag.
 - For the final `odoo_verify` pass the populated `database` and use `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,
   inspect required images and save review results last. Assert post-upgrade

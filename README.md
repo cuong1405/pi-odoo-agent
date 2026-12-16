@@ -105,15 +105,11 @@ accepts evidence only from the full verifier during a live review.
 Pass the custom module directory as `addon`. Pi derives `test_<module>` and
 includes Community and sibling addons.
 Paths resolve from Pi's working directory. Options apply to one call.
-For tools with an `action`, choose it first. The field description lists
-allowed arguments for each action. Brackets mark optional fields and
-`script|from` means choose exactly one. Omit unused fields. If strict generation
-requires every field, use `null` for unused options. Both `false` and `0` count
-as supplied values. Use arrays for repeatable options, even for one item.
-Pi checks field types. The extension checks the selected action before starting
-Odoo. The extension and the runner share
-[`actions.json`](extensions/odoo_tools/actions.json). Copy the whole
-`odoo_tools/` directory when updating.
+Tools with an `action` accept an optional `args` list. Each entry is
+one `--flag` or `--name=value`. Repeat an option to pass multiple values.
+Use the options listed for that action. Omit `args` or use `[]` for actions
+such as `status`, `list`, and `stop`. Options are validated locally before
+the tool launches Odoo.
 Only full verification takes an explicit `database` and it must match the addon.
 The model sees concise results and paths to details. Execution tools run sequentially.
 Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
@@ -123,40 +119,40 @@ and workflow limits.
 
 | Tool | When to use | Example inputs in addition to `addon` |
 |---|---|---|
-| `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `dry_run`. | `{"action":"upgrade","dry_run":true}` |
+| `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
 | `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes are `run`, `install`, `upgrade` and `standalone`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
 | `odoo_verify` | Check edits or run the full suite for review. | `{}` or `{"database":"test_loan"}` |
-| `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","dev":["qweb","access"]}` |
-| `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","blueprint":"base.fake_partners","seed":42,"scale":0.1,"jobs":"2"}` |
-| `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","stdout":true}` |
-| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","language":["vi","fr"]}` |
-| `odoo_source` | Scaffold, count lines, preview a source migration or check JS in a private copy. | `{"action":"upgrade_code","from":"19.0","to":"20.0"}` |
+| `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
+| `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
+| `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
+| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
+| `odoo_source` | Scaffold, count lines, preview a source migration or check JS in a private copy. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
 ### Choose an operation
 
 - **Module lifecycle.** Check the baseline with
   `{"addon":"addons/loan","action":"status"}`. Both `status` and `list`
-  take only `addon` and `action`.
+  take only `addon` and `action`, with optional empty `args`.
   Odoo 20 installs without demo data by default.
-  Set `with_demo: true` to include it. Use `skip_auto_install` to expose hidden dependencies or
-  `"load_language":["vi_VN"]` to load locales using their full Odoo codes. Upgrade accepts
-  `i18n_overwrite` for intentional replacement and `pre_upgrade_scripts` for
+  Set `--with-demo` to include it. Use `--skip-auto-install` to expose hidden dependencies or
+  `--load-language=vi_VN` to load locales using their full Odoo codes. Upgrade accepts
+  `--i18n-overwrite` for intentional replacement and `--pre-upgrade-scripts` for
   trusted addon-relative Python files to run before base loads. Keep these
-  server options separate from `dry_run` and `outdated`. Use `reinit` only for
+  server options separate from `--dry-run` and `--outdated`. Use `reinit` only for
   debugging. It replays noupdate data, skips migrations and reinitializes
-  installed dependents. Verify normal upgrade separately. Set `outdated`
+  installed dependents. Verify normal upgrade separately. Use `--outdated`
   for an upgrade conditional on a newer version. Use `uninstall` or
-  `force-demo` on a disposable install. Only pass `disposable: false` for an intentional uninstall or demo
+  `force-demo` on a disposable install. Only pass `--disposable=false` for an intentional uninstall or demo
   load on the populated QA database. An uninstall dry run previews the task DB.
-- **Interactive QA.** On `odoo_server start`, pass `port` to select a port,
-  `dev` for developer features or `max_cron_threads: 0` to pause scheduled
+- **Interactive QA.** On `odoo_server start`, pass `--port=8069` to select a port,
+  `--dev=qweb` for QWeb debugging or `--max-cron-threads=0` to pause scheduled
   jobs for that server. Stop it with the same `addon` and `action: "stop"`.
 - **Focused tests.** Choose a selector, a file such as `tests/test_loan.py`,
   or native expressions such as `{"test_tags":[":TestLoan","-slow"]}`.
   Pi adds the addon to each expression. Pass a directory in `screencasts` for browser
-  diagnosis. For verbose logging on test, server or shell calls, pass
-  `{"debug":["odoo.http","odoo.sql_db"]}`.
+  diagnosis. For verbose logging on test or shell calls, pass
+  `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
 - **Module-changing tests.** Define a function taking `env` in an imported
   `tests/test_*.py` file and decorate it with `@standalone('my_tag')` from
   `odoo.tests`. Import helpers such as `install` and `uninstall` from
@@ -168,30 +164,29 @@ and workflow limits.
 - **Volume tests.** Run `odoo_populate` with `{"action":"prepare"}` to install
   the Odoo `populate` dependency on the QA database or upgrade it to rescan
   installed modules after adding blueprints. Use
-  `generate` with a blueprint name or XML ID. Omit `seed` for a random seed.
-  Both `scale` and `jobs` default to 1. Set `jobs` to `"auto"` for all CPU threads.
-  Use `{"action":"resume"}` for the latest unfinished session or add `"session":7`.
-  Both actions accept `profile: true`. To copy existing data without a blueprint,
-  use `{"action":"duplicate","models":["res.partner","product.template"],"factors":[2,1],"sep":"_"}`.
+  `generate` with a blueprint name or XML ID. Omit `--seed` for a random seed.
+  Both `--scale` and `--jobs` default to 1. Use `--jobs=auto` for all CPU threads.
+  Use `{"action":"resume"}` for the latest unfinished session or add `--session=7`.
+  Both actions accept `--profile`. To copy existing data without a blueprint,
+  use `{"action":"duplicate","args":["--models=res.partner","--models=product.template","--factors=2","--factors=1","--sep=_"]}`.
   A factor of 2 adds two copies. Odoo repeats the final factor for remaining models.
-- **Database.** `init` accepts `language`, `country` and `with_demo`. `dump` produces a
-  ZIP with filestore by default. Use `no_filestore` to exclude it or `format: "dump"`
+- **Database.** `init` accepts `--language`, `--country` and `--with-demo`. `dump` produces a
+  ZIP with filestore by default. Use `--no-filestore` to exclude it or `--format=dump`
   for raw pg_dump output. `load` takes the trusted ZIP path from this addon's
-  dump as `archive` and requires an absent database. Use `move` to keep its UUID
-  or `neutralize` to apply integration cleanup during restore. For an existing DB
-  inspect `neutralize` with `stdout: true` before applying it without `stdout`.
+  dump as `--archive=PATH` and requires an absent database. Use `--move` to keep its UUID
+  or `--neutralize` to apply integration cleanup during restore. For an existing DB
+  inspect `neutralize` with `--stdout` before applying it without that flag.
   Check remaining integration settings before testing.
-- **Translations.** Use `"language":["vi","fr"]` for `loadlang` or `export`.
-  Default exports are POT without a language and PO with one. Choose `format`
-  for CSV (requires a language) or TGZ. For `import` pass exactly one locale
-  and one or more catalogs, e.g. `{"action":"import","language":["vi"],"file":["i18n/vi.po"]}`.
-  Use `overwrite: true`
+- **Translations.** Use `--language=vi` and `--language=fr` for `loadlang` or `export`.
+  Default exports are POT without a language and PO with one. Choose `--format=csv` (requires a language) or `--format=tgz`. For `import` pass exactly one locale
+  and one or more catalogs, e.g. `{"action":"import","args":["--language=vi","--file=i18n/vi.po"]}`.
+  Use `--overwrite`
   only when existing translations should be replaced.
-- **Source.** Use `scaffold` at an unused addon path with `template` set to
-  `default` or `theme`. Use `cloc` with `verbose: true` for per-file counts.
-  Pass `paths` such as `["models","views"]` to count selected directories.
-  For `upgrade_code`, choose one `script` filename or an inclusive range starting
-  at `from` with optional `to`. Use `glob` to select files and `dry_run` to list
+- **Source.** Use `scaffold` at an unused addon path with `--template` set to
+  `default` or `theme`. Use `cloc` with `--verbose` for per-file counts.
+  Pass `--paths=models` and `--paths=views` to count selected directories.
+  For `upgrade_code`, choose one `--script` filename or an inclusive range starting
+  at `--from` with optional `--to`. Use `--glob` to select files and `--dry-run` to list
   changes. The access converter uses temporary copies of dependency sources.
   Use `lint-diff` or `format-diff` for JS since the task base, `lint-all` or
   `format-all` for addon JS, and `format-staged` for the Git index.
