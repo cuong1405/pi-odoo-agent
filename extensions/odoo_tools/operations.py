@@ -11,13 +11,15 @@ from types import SimpleNamespace
 
 from previews import javascript, source
 from run_odoo import (
+    capture_options,
     executed,
     hoot_result,
     installed,
     prerequisites,
     qa_http_port,
-    qa_log_env,
+    qa_run_env,
     runner,
+    server_options,
 )
 
 from odoo import sql_db, tools
@@ -32,8 +34,8 @@ ACTIONS = json.loads(Path(__file__).with_name('actions.json').read_text())
 del ACTIONS['odoo_server']['stop']
 JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith(('lint-', 'format-')))
 ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
-ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?debug'
-ACTIONS['odoo_shell'] = 'code ?user ?debug'
+ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
+ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
 
 def many(value):
@@ -114,6 +116,8 @@ def validate(tool, params):
     if 'max_cron_threads' in params and (type(params['max_cron_threads']) is not int or params['max_cron_threads'] < 0):
         msg = 'Expected a nonnegative cron thread count'
         raise ValueError(msg)
+    if 'limit_time_real' in params and (type(params['limit_time_real']) is not int or params['limit_time_real'] < 0):
+        raise ValueError('Use a nonnegative limit_time_real.')
     if 'debug' in params and any(not re.fullmatch(r'[a-zA-Z_]\w*(?:\.\w+)*', name) for name in many(params['debug'])):
         msg = 'Expected logger names such as odoo.http or odoo.sql_db'
         raise ValueError(msg)
@@ -209,9 +213,9 @@ def validate(tool, params):
         if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
             msg_0 = 'Use a Python file under tests/'
             raise ValueError(msg_0)
-        if 'screencasts' in params and not Path(params['screencasts']).is_absolute():
-            msg_0 = 'Expected a screencast directory'
-            raise ValueError(msg_0)
+        for key in ('screenshots', 'screencasts'):
+            if key in params and not Path(params[key]).is_absolute():
+                raise ValueError(f'Expected an absolute {key} directory.')
         if 'tag' in params and (params.get('selector') == 'hoot' or not re.fullmatch(r'\*|\w+', params['tag'])):
             msg_0 = 'Expected a Python test tag or *'
             raise ValueError(msg_0)
@@ -240,7 +244,7 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 
 def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=None, args=None):
     params = params or {}
-    options = debug_options(params)
+    options = [*debug_options(params), *server_options(params)]
     if mode == 'install':
         options.extend(['-i', module])
         if 'with_demo' in params:
@@ -258,7 +262,9 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
         if 'pre_upgrade_scripts' in params:
             scripts = [addon_script(args.addon, path) for path in many(params['pre_upgrade_scripts'])]
             options.append('--pre-upgrade-scripts=' + ','.join(scripts))
-        run(mode, database, *options, '--no-http')
+        overrides = {'ODOO_SKIP_AUTO_INSTALL': 'False'} if params.get('skip_auto_install') is False else {}
+        run_kwargs = {'env_overrides': overrides} if overrides else {}
+        run(mode, database, *options, '--no-http', **run_kwargs)
         installed(database, module)
         return f'{module} {mode} succeeded'
     tags = f'hoot/{module}' if selector == 'hoot' else f'{tag or ""}/{module}'
@@ -273,8 +279,7 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
         tags = scoped_tags(module, params['test_tags'])
     elif selector and selector != 'hoot':
         tags += f':{selector}'
-    if 'screencasts' in params:
-        options.append(f'--screencasts={params["screencasts"]}')
+    options.extend(capture_options(params))
     text = run('focused', database, *options, tags=tags)
     installed(database, module)
     if selector == 'hoot' or tags == f'hoot/{module}':
@@ -335,7 +340,9 @@ def operate(tool, action, p, args, module, run):
                     raise ValueError(msg)
                 run('load', database, 'load', database, str(archive), *flags(p, 'neutralize', 'move'), command=('db',))
             else:
-                options = flags(p, 'with_demo')
+                # The db init parser defaults its flag to false independently
+                # of the Odoo config.
+                options = ['--with-demo'] if p.get('with_demo', tools.config['with_demo']) else []
                 for key in ('language', 'country'):
                     if key in p:
                         options.extend(['--' + key, p[key]])
@@ -401,7 +408,8 @@ def operate(tool, action, p, args, module, run):
 
     installed(database, module)
     if tool == 'odoo_shell':
-        output = run('shell', database, '--no-http', *debug_options(p), command=('shell',), script=shell_script(p))
+        output = run('shell', database, '--no-http', *debug_options(p), *server_options(p),
+                     command=('shell',), script=shell_script(p))
         return output.rstrip() or 'Shell completed without output'
     if tool == 'odoo_populate':
         if action == 'prepare':
@@ -473,7 +481,8 @@ def operate(tool, action, p, args, module, run):
             sys.executable, '-B', CHECKOUT / 'odoo-bin', '-d', database,
             '--db-filter', f'^{database}$', '--no-database-list', '--http-interface=127.0.0.1',
             f'--http-port={port}', f'--logfile={log}', *workers, *pidfile, *dev, *cron, *debug_options(p),
-        ], {**os.environ, **qa_log_env(database, log)})
+            *server_options(p),
+        ], {**os.environ, **qa_run_env(database, log), 'ODOO_HTTP_ENABLE': 'True'})
     message = 'Unknown operation'
     raise ValueError(message)
 
@@ -498,7 +507,8 @@ def main(tool, directory, logs, payload):
         raise ValueError(message)
     manifest = Manifest.for_addon(module)
     if not manifest or Path(manifest.path).resolve() != addon:
-        raise ValueError(f'Odoo resolved {module} to {manifest and manifest.path}, expected {addon}')
+        raise ValueError(f'Odoo resolved {module} to {manifest and manifest.path}, expected {addon}. '
+                         f'Check addons_path in {tools.config["config"]}.')
     report = {'checks': [], 'logs': []}
     run = runner(args, module, report, BUILD)
     try:

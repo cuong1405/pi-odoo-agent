@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,6 +45,8 @@ async function harness(t, {
     }
     mkdirSync(repo);
     mkdirSync(logs);
+    const config = path.join(root, "config", "odoo.conf");
+    put(config, "[options]\n");
     put(path.join(skills, schemaReference), schema);
     for (const relative of [guideline, reviewSkill]) {
         put(path.join(skills, relative), `# ${relative}\nReview reference.\n`);
@@ -57,7 +59,7 @@ async function harness(t, {
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     configureTask?.(task);
-    const h = { root, repo, skills, upstream, file, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
+    const h = { root, repo, skills, upstream, file, config, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
         contextUsage: { tokens: contextTokens, contextWindow },
     };
     // Scratch paths are intentionally excluded from code-edit tracking. Restore the edited
@@ -1117,23 +1119,25 @@ test("voluntary verification uses only working changes and never submits task ev
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });
 
-test("Odoo tools derive paths per call and do not depend on a configuration file", async t => {
+test("Odoo tools share the workspace config and let it supply addon discovery", async t => {
     const h = await addonFixture(t);
     const addon = h.repo;
-    const paths = [];
+    const configs = [];
     h.exec = (command, args) => {
         assert.equal(command, "env");
-        assert.ok(args.includes("ODOO_RC=/dev/null"));
-        assert.ok(!args.includes("--config"));
-        assert.ok(!args.some(arg => arg.endsWith(".conf")));
-        paths.push(args.find(arg => arg.startsWith("ODOO_ADDONS_PATH=")));
+        assert.deepEqual(args.slice(0, 2), ["-u", "ODOO_ADDONS_PATH"]);
+        assert.ok(!args.some(arg => arg.startsWith("ODOO_ADDONS_PATH=")));
+        configs.push(args.find(arg => arg.startsWith("ODOO_RC=")));
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
     await h.tools.odoo_module({ addon, action: "status" });
     await h.verify(h.params);
     await h.tools.odoo_shell({ addon, code: "print(env.user)" });
-    const root = "ODOO_ADDONS_PATH=" + path.dirname(addon);
-    assert.deepEqual(paths, [root, root, root]);
+    const config = "ODOO_RC=" + h.config;
+    assert.deepEqual(configs, [config, config, config]);
+    rmSync(h.config);
+    await assert.rejects(h.tools.odoo_module({ addon, action: "status" }), /readable Odoo configuration/);
+    assert.equal(configs.length, 3);
 });
 
 test("Pi tool arguments reach the runner in native form", async t => {
@@ -1313,7 +1317,8 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
             task.planningReads = [guideline];
         },
     });
-    const env = { ...process.env, PGHOST: socket, ODOO_DATA_DIR: path.join(h.root, "data") };
+    const env = { ...process.env, PGHOST: socket };
+    const nativeCalls = [];
     const db = spawnSync("psql", ["-XAt", "-d", "postgres", "-c", "SELECT 1 FROM pg_database WHERE datname = 'test_repo'"], {
         env, encoding: "utf8",
     });
@@ -1322,14 +1327,19 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
     t.after(() => execFileSync("dropdb", ["--if-exists", "test_repo"], { env }));
     h.exec = (command, args) => {
         assert.equal(command, "env");
-        assert.ok(args.includes("ODOO_RC=/dev/null"));
-        assert.ok(!args.includes("--config"));
+        assert.ok(args.includes("ODOO_RC=" + h.config));
         const native = args.map(arg => arg.startsWith("PYTHONPATH=") ? "PYTHONPATH=" + checkout :
             arg === path.join(h.root, ".venv/bin/python") ? python : arg);
-        const result = spawnSync(command, native, { env, cwd: checkout, encoding: "utf8", timeout: 120_000 });
+        // The tools must connect through odoo.conf even when libpq has no socket override.
+        const toolEnv = { ...env };
+        delete toolEnv.PGHOST;
+        delete toolEnv.ODOO_DATA_DIR;
+        const result = spawnSync(command, native, { env: toolEnv, cwd: checkout, encoding: "utf8", timeout: 120_000 });
+        nativeCalls.push(native);
         return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr || result.error?.message };
     };
-    const dependency = path.join(path.dirname(h.repo), "qa_dependency");
+    const enterprise = path.join(h.root, "enterprise");
+    const dependency = path.join(enterprise, "qa_dependency");
     mkdirSync(dependency, { recursive: true });
     writeFileSync(path.join(dependency, "__init__.py"), "");
     writeFileSync(path.join(dependency, "__manifest__.py"), "{'name': 'QA dependency', 'author': 'QA', 'license': 'LGPL-3'}\n");
@@ -1355,12 +1365,30 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
     execFileSync("git", ["-C", h.repo, "add", "."]);
     execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "QA fixture"]);
 
+    const baselineLog = path.join(h.root, "baseline.log");
+    writeFileSync(h.config, [
+        "[options]",
+        "addons_path = " + enterprise + "," + path.dirname(h.repo),
+        "db_host = " + socket,
+        "db_name = pi_unrelated_db",
+        "data_dir = " + path.join(h.root, "data"),
+        "logfile = " + baselineLog,
+        "http_enable = False",
+        "limit_time_real = 120",
+        "http_interface = 0.0.0.0",
+        "list_db = True",
+    ].join("\n") + "\n");
     const target = { addon: h.repo };
     const params = { ...target, database: "test_repo" };
+    const status = await h.tools.odoo_module({ ...target, action: "status" });
+    assert.match(status.content[0].text, /test_repo absent/);
     await h.tools.odoo_module({ ...target, action: "install" });
     // A stale rc file must not change the connection or paths after install.
+    env.ODOO_ADDONS_PATH = checkout;
     env.ODOO_RC = path.join(h.root, ".odoorc");
     writeFileSync(env.ODOO_RC, "[options]\ndb_host = /nonexistent\nhttp_port = invalid\n");
+    const list = await h.tools.odoo_module({ ...target, action: "list" });
+    assert.match(list.content[0].text, /qa_dependency/);
     await h.finish();
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
     await h.read(reviewSkill);
@@ -1385,18 +1413,37 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
 
     await h.emit("before_agent_start", { messageType: "user", prompt: taskPrompt });
     await h.tools.odoo_shell({
-        ...target, code: "env['res.partner'].create({'name': 'Pi review QA partner'})\nenv.cr.commit()",
+        ...target,
+        log_handler: ["odoo.sql_db:DEBUG"],
+        log_level: "debug",
+        code: [
+            "assert env.cr.dbname == 'test_repo'",
+            "assert env['ir.module.module'].search([('name', '=', 'qa_dependency')]).state == 'installed'",
+            "assert 'odoo.sql_db:DEBUG' in odoo.tools.config['log_handler']",
+            "assert odoo.tools.config['log_level'] == 'debug'",
+            "env['res.partner'].create({'name': 'Pi review QA partner'})",
+            "env.cr.commit()",
+        ].join("\n"),
     });
     await h.finish();
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
     await h.read(reviewSkill);
     await h.read(guideline);
-    const result = await h.verify(params);
+    const result = await h.verify({ ...params, limit_time_real: 180, screenshots: "qa shots" });
     assert.match(result.content[0].text, /suite 1/);
+    const verifyCall = nativeCalls.at(-1);
+    assert.ok(verifyCall.includes("--limit-time-real=180"));
+    assert.ok(verifyCall.includes("--screenshots=" + path.join(h.repo, "qa shots")));
+    const reportPath = result.content[0].text.split("\n")[1];
+    const report = JSON.parse(readFileSync(reportPath, "utf8"));
+    const testCommands = report.commands.filter(command => command.includes("--test-tags"));
+    assert.ok(testCommands.length >= 2);
+    assert.ok(testCommands.every(command => command.includes("--limit-time-real=180") && command.includes("--screenshots=")));
     review.results[0] = { id: "1", passes: true, evidence: "TestUpgrade.test_partner_survives passed after the populated upgrade." };
     await h.saveReview(review);
     const requests = h.messages.length;
     await h.finish();
     assert.equal(h.state().status, "complete");
     assert.equal(h.messages.length, requests);
+    assert.ok(!existsSync(baselineLog), "Runs must use their per-run logs");
 });

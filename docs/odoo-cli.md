@@ -10,10 +10,9 @@ Each row describes an operation. Use the [Pi call examples](../README.md#running
 with the same `addon` directory throughout a task. Pi derives the technical name
 and `test_<module>` from that directory. Native hyphens generally become
 underscores in Pi. Brackets denote optional values and an ellipsis means one
-or more. Odoo can use a leading `--addons-path=PATH,...` for discovery. Pi
-sets the native `ODOO_ADDONS_PATH` to the target addon's parent directory.
-Odoo adds Community automatically. This works for commands with their own
-parsers, including `module` and `i18n`. Grouped tools take an action and a list
+or more. Pi sets Odoo's `ODOO_RC` to `~/src/odoo/config/odoo.conf` and uses the
+file's addon roots. Native helpers and subcommands use the same baseline.
+Grouped tools take an action and a list
 of supported options. The tool descriptions list their spelling and value syntax.
 
 ## Command arguments
@@ -30,7 +29,7 @@ of supported options. The tool descriptions list their spelling and value syntax
 | `module uninstall` | `modules... -n/--dry-run` | `odoo_module uninstall` exercises removal on a disposable install. Dry runs preview the task DB. Use `--disposable=false` for intentional removal from that DB. |
 | `module force-demo` | none | `odoo_module force-demo` loads database-wide demo data. Defaults to a disposable install. |
 | `module list` | none | `odoo_module list` checks installed and pending versions. Read the returned log for the full list. |
-| `db` | `-c/--config FILE -D/--data-dir DIR --addons-path DIRS -r/--db_user USER -w/--db_password PASSWORD --pg_path DIR --db_host HOST --db_port PORT --db_sslmode MODE` | Native PostgreSQL environment and per-call addon paths. Pi derives the database name. |
+| `db` | `-c/--config FILE -D/--data-dir DIR --addons-path DIRS -r/--db_user USER -w/--db_password PASSWORD --pg_path DIR --db_host HOST --db_port PORT --db_sslmode MODE` | Workspace config and native PostgreSQL environment. Pi derives the database name. |
 | `db init` | `database --with-demo --force --language LANG --username USER --password PASSWORD --country CODE` | `odoo_db init` for an absent database with optional demo, language and company country. Keep credentials out of tool calls. No forced replacement. |
 | `db dump` | `database [dump_path] --format zip/dump --no-filestore` | `odoo_db dump` creates an archive under logs, including the filestore by default. Raw pg_dump output is export only. |
 | `db load` | `[database] dump_file -f/--force -n/--neutralize --move` | `odoo_db load` accepts a trusted ZIP archive from that addon's dump into an absent DB. Neutralize on restore or preserve UUID with move. URL downloads and forced replacement are excluded. |
@@ -56,26 +55,26 @@ of supported options. The tool descriptions list their spelling and value syntax
 [Odoo's configuration parser](https://github.com/odoo/odoo/blob/530bc2789e2f5df794cc30f6daa50624db65e5c0/odoo/tools/config.py)
 also backs shell, populate, duplicate, neutralize and obfuscate. A shared
 parser can recognize options that an individual command never consumes.
-Pass options per call. Omitted options follow Odoo defaults and the
-[host environment](../README.md#host-prerequisites). Pi supplies the QA
+Pass options per call. Omitted options use the workspace config, native
+environment settings, or Odoo defaults. Pi supplies the QA
 database and addon selectors, isolates previews and returns per-run logs.
 
 | Purpose | Native options | Handling |
 |---|---|---|
 | Discovery | `--version -h/--help` | Consult the checkout version and inline Pi help. |
-| Workspace | `-c/--config --save -D/--data-dir --pidfile --addons-path --upgrade-path --load --unsafe-policy -P/--import-partial` | Pi sets the addon path for each call. If the environment requests a PID file, Pi isolates it per process. Data storage, policies and partial imports stay outside the tool schemas. |
-| Lifecycle | `-i/--init -u/--update --reinit --with-demo --without-demo --skip-auto-install --pre-upgrade-scripts` | `odoo_module` uses the server for fresh installs, reinit or explicit server options. Select one addon. Pre-upgrade scripts must be trusted files inside it. Use `--dry-run` and `--outdated` separately via the module parser. |
+| Workspace | `-c/--config --save -D/--data-dir --pidfile --addons-path --upgrade-path --load --unsafe-policy -P/--import-partial` | Pi loads the workspace config. If it requests a PID file, Pi isolates it per server process. Data storage and addon discovery come from the baseline. |
+| Lifecycle | `-i/--init -u/--update --reinit --with-demo --without-demo --skip-auto-install --pre-upgrade-scripts` | `odoo_module` uses the server for fresh installs, reinit or explicit server options. Select one addon. Pre-upgrade scripts must be trusted files inside it. Lifecycle previews and version-gated upgrades use the module parser above. |
 | Languages | `--load-language --i18n-overwrite` | `odoo_module` accepts language codes during loading. Overwrite applies on upgrade only. |
-| Tests | `--test-file --test-enable -t/--test-tags --screencasts --screenshots` | `odoo_test` selects by file, class, method, tag or scoped expressions. Test execution is automatic. Screenshots use native paths. Screencasts are off by default. Pass a directory in screencasts to set the native flag for a focused run. `odoo_verify` controls its own suite and evidence. |
-| HTTP | `--http-interface -p/--http-port --gevent-port --no-http --proxy-mode --x-sendfile` | QA binds to loopback and tries the native port first, falling back to a free port if occupied. Pass a port to select it explicitly. Headless stages disable HTTP. Proxy, sendfile and gevent setup belong to the host. |
+| Tests | `--test-file --test-enable -t/--test-tags --screencasts --screenshots` | `odoo_test` selects by file, class, method, tag or scoped expressions. Test execution is automatic. Test and full verification calls can override capture directories. Omit them for the configured or default paths. |
+| HTTP | `--http-interface -p/--http-port --gevent-port --no-http --proxy-mode --x-sendfile` | QA binds to loopback and tries the configured port first, falling back to a free port if occupied. Pass a port to select it explicitly. Headless stages disable HTTP. Proxy, sendfile and gevent setup belong to the host. |
 | Database scope | `-d/--database --db-filter --no-database-list` | Task database or internally managed disposable install. Live server uses exact filtering and disables listing. |
 | PostgreSQL | `-r/--db_user -w/--db_password --pg_path --db_host --db_replica_host --db_port --db_replica_port --db_sslmode --db_app_name --db_maxconn --db_maxconn_gevent --db-template --db-system --unaccent` | Native PostgreSQL environment such as PGHOST, PGPORT and PGUSER. No credentials in tool calls. |
-| Diagnostics | `--logfile --log-handler --log-web --log-sql --log-level` | Per-run logs. Test runs keep the loggers needed for evidence at INFO. Use debug with logger names on shell, test or server. odoo.http and odoo.sql_db reproduce the web and SQL shortcuts. |
-| External logging | `--syslog --log-db --log-db-level --log-config` | QA uses the requested per-run files instead of syslog because Odoo makes them mutually exclusive. It never routes native database logging to another database. Custom logging configuration needs to retain the handlers used for verification. |
+| Diagnostics | `--logfile --log-handler --log-web --log-sql --log-level` | Per-run log files. Server, shell, test and full verification calls accept native logger rules and log levels. Test runs keep the loggers needed for evidence at INFO. |
+| External logging | `--syslog --log-db --log-db-level --log-config` | QA overrides syslog, database logging and custom logging configuration to keep evidence in per-run files. |
 | SMTP | `--email-from --from-filter --smtp --smtp-port --smtp-ssl --smtp-user --smtp-password --smtp-ssl-certificate-filename --smtp-ssl-private-key-filename` | Host settings. Mock delivery in addon tests. |
 | Development | `--dev --stop/--stop-after-init` | `odoo_server start` accepts access, qweb, xml, reload, replica and all. Avoid xml and all during translation QA. Batch runs stop automatically. Live stop targets the session's own PID. |
-| Runtime | `--osv-memory-count-limit --transient-age-limit --max-cron-threads --limit-time-worker-cron --geoip-city-db/--geoip-db --geoip-country-db` | Live QA uses Odoo's default of two cron threads. Pass `--max-cron-threads=0` on `odoo_server start` to pause scheduled jobs for that session. |
-| Processes | `--workers --gevent-workers --limit-memory-soft --limit-memory-soft-gevent --limit-memory-hard --limit-memory-hard-gevent --limit-time-cpu --limit-time-real --limit-time-real-cron --limit-request` | Native resource limits. Live QA uses threaded mode so Pi can stop the process it owns. Native test runs use threaded mode because Odoo warns that prefork can break tests. |
+| Runtime | `--osv-memory-count-limit --transient-age-limit --max-cron-threads --limit-time-worker-cron --geoip-city-db/--geoip-db --geoip-country-db` | Live QA inherits the cron thread count. Set it to zero on `odoo_server start` to pause scheduled jobs for that session. |
+| Processes | `--workers --gevent-workers --limit-memory-soft --limit-memory-soft-gevent --limit-memory-hard --limit-memory-hard-gevent --limit-time-cpu --limit-time-real --limit-time-real-cron --limit-request` | QA uses threaded mode for live servers and tests. Override the wall-clock limit per server, test or full verification run. Other resource settings follow Odoo. |
 
 ## Checkout differences worth checking on update
 

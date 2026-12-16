@@ -12,6 +12,7 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/odoo/skills}/..")
 workspace=$(dirname "$checkout")
 python=$workspace/.venv/bin/python
+config=$workspace/config/odoo.conf
 logs=$(realpath -m "${ODOO_LOG_DIR:-$workspace/log}")
 ODOO_CHECK_TOOLS=$(realpath -m "${ODOO_CHECK_TOOLS:-$workspace/.pi-odoo-checks}")
 export ODOO_CHECK_TOOLS
@@ -40,6 +41,7 @@ browser_ready() {
 for file in odoo-bin requirements.txt addons/populate/requirements.txt ruff.toml addons/web/tooling/_package.json; do
     [[ -r $checkout/$file ]] || missing "$checkout/$file"
 done
+[[ -f $config && -r $config ]] || missing "readable Odoo configuration at $config"
 (( failures == 0 )) || exit 1
 for path in "$workspace/.venv" "$logs" "$ODOO_CHECK_TOOLS"; do
     case "$(realpath -m "$path")/" in
@@ -131,7 +133,7 @@ if [[ ! -x $workspace/.venv/bin/ruff ]]; then
     [[ -x $workspace/.venv/bin/ruff ]] || missing "Ruff in the Odoo virtualenv"
 fi
 if (( python_ready )); then
-    ODOO_RC=/dev/null PYTHONPATH="$checkout" "$python" -B "$here/check_odoo_runtime.py" || missing "Odoo runtime or PostgreSQL prerequisites"
+    env -u ODOO_ADDONS_PATH ODOO_RC="$config" PYTHONPATH="$checkout" "$python" -B "$here/check_odoo_runtime.py" || missing "Odoo runtime or PostgreSQL prerequisites"
 fi
 
 private_tools_ready() {

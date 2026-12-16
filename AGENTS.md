@@ -5,6 +5,8 @@
 - Use only task-owned `test_<module>` databases for QA.
   Stop only processes started by this session. Choose another port if necessary.
 - Use the registered Pi tools for Odoo operations.
+- Use `~/src/odoo/config/odoo.conf` for baseline Odoo settings. Include the
+  addon roots used by the workspace in `addons_path`.
 - Use `~/src/odoo/.venv/bin/python` for Odoo. Keep logs in `~/src/odoo/log/`.
   For addon-specific Python packages use
   `uv pip install --python ~/src/odoo/.venv/bin/python`. If tool prerequisites

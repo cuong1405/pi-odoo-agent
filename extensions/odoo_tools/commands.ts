@@ -1,6 +1,6 @@
 /** Pi passes argv directly. Only odoo_shell accepts Python, via Odoo's stdin. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { realpathSync, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, realpathSync, existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -15,8 +15,15 @@ const addon = Type.String({ description: "Custom addon directory. QA uses test_<
 const strings = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
 const option = (description: string) => Type.Optional(Type.String({ description }));
 const flag = (description: string) => Type.Optional(Type.Boolean({ description }));
-const port = Type.Optional(Type.Integer({ description: "HTTP port. Omit to try Odoo's default, then a free port." }));
+const port = Type.Optional(Type.Integer({ description: "HTTP port. Omit to try the configured port, then a free port." }));
 const debug = strings("Loggers to enable at DEBUG level, e.g. odoo.http or odoo.sql_db.");
+const logHandler = strings("Native LOGGER:LEVEL rules, e.g. odoo.http:DEBUG. Omit to inherit logging rules.");
+const logLevel = Type.Optional(StringEnum([
+  "info", "debug_rpc", "warn", "test", "critical", "runbot",
+  "debug_sql", "error", "debug", "debug_rpc_answer", "notset",
+], { description: "Native Odoo log level for the run. Omit to inherit." }));
+const screenshots = option("Screenshot directory for this run. Omit to inherit the configured Odoo path.");
+const limitTimeReal = Type.Optional(Type.Integer({ description: "Wall-clock limit in seconds. Zero disables this limit. Omit to inherit." }));
 const sampling = { type: "json_schema", strict: "prefer" } as const;
 const helper = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
@@ -31,13 +38,17 @@ type ArgumentField = TSchema & {
   enum?: readonly string[];
 };
 
+function optionName(key: string) {
+  return key === "port" ? "--http-port" : "--" + key.replaceAll("_", "-");
+}
+
 function parameters(name: string, fields: Record<string, ArgumentField>) {
   const spec = actions[name];
   if (!spec) return Type.Object({ addon, ...fields }, { additionalProperties: false });
   const usage = Object.entries(spec).map(([action, rule]) => {
     const args = rule.split(" ").filter(Boolean).map(field => {
       const variants = field.replace(/^\?/, "").split("|").map(key => {
-        const flag = "--" + key.replaceAll("_", "-");
+        const flag = optionName(key);
         const schema = fields[key];
         const suffix = schema.type === "boolean" ? "" : "=VALUE";
         return flag + suffix + (schema.type === "array" ? " (repeatable)" : "");
@@ -52,7 +63,7 @@ function parameters(name: string, fields: Record<string, ArgumentField>) {
     description: "Options for the selected action. Use one string per --flag or --name=value. " +
       "Use --flag=false for an explicit false. Repeat an option for multiple values. Omit args or use [] when there are no options.\n" +
       usage.join("\n") + "\n\n" +
-      Object.entries(fields).map(([key, field]) => "--" + key.replaceAll("_", "-") + " " + field.description).join("\n"),
+      Object.entries(fields).map(([key, field]) => optionName(key) + " " + field.description).join("\n"),
   }));
   return Type.Object({ addon, action, args }, { additionalProperties: false });
 }
@@ -63,7 +74,7 @@ function parseActionArgs(args: readonly string[], fields: Record<string, Argumen
     const match = /^--([a-z][a-z0-9-]*)(?:=([\s\S]*))?$/.exec(arg);
     if (!match) throw new Error(`Use --flag or --name=value for option ${JSON.stringify(arg)}.`);
     const [, flag, value] = match;
-    const key = flag.replaceAll("-", "_");
+    const key = flag === "http-port" ? "port" : flag.replaceAll("-", "_");
     if (!Object.hasOwn(fields, key)) throw new Error(`Unknown option --${flag}.`);
     const field = fields[key];
     const isList = field.type === "array";
@@ -141,6 +152,7 @@ function validateTest(input: Options) {
 const locale = /^[a-z]{2,3}([_@][A-Za-z0-9]+)*$/;
 const version = /^\d+(\.\d+)*$/;
 const syntax: Record<string, RegExp> = {
+  log_handler: /^(?:[A-Za-z_]\w*(?:\.\w*)*)?:(?:NOTSET|DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL)$/i,
   debug: /^[a-zA-Z_]\w*(?:\.\w+)*$/,
   user: /^[a-z_][a-z0-9_]*\.[a-zA-Z0-9_.-]+$/,
   language: locale,
@@ -205,13 +217,19 @@ function validateTranslations(input: Options) {
 export function operationInput(name: string, params: Options) {
   const { addon, ...input } = params;
   if (actions[name]) validateAction(name, input);
+  if (typeof input.limit_time_real === "number" && input.limit_time_real < 0) {
+    throw new Error("Use a nonnegative limit_time_real.");
+  }
   if ("database" in input && !/^test_[a-z_][a-z0-9_]{0,57}$/.test(String(input.database))) {
     throw new Error("Expected database name test_<module>.");
   }
   validateFields(name, params);
   switch (name) {
     case "odoo_verify":
-      if (!input.database && (input.port || input.visual)) throw new Error("Pass database for UI or port options.");
+      if (!input.database && (input.port || input.visual ||
+          ["screenshots", "screencasts", "log_handler", "log_level", "limit_time_real"].some(key => key in input))) {
+        throw new Error("Pass database for full verification options.");
+      }
       break;
     case "odoo_server":
       if (typeof input.max_cron_threads === "number" && input.max_cron_threads < 0) {
@@ -265,17 +283,22 @@ function failure(message: string) {
 export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, logs: string) {
   const workspace = path.dirname(checkout);
   const python = path.join(workspace, ".venv/bin/python");
+  const config = path.join(workspace, "config", "odoo.conf");
 
   function resolveDirectory(value: string, cwd: string) {
     return path.resolve(cwd, value.replace(/^@/, "").replace(/^~\//, os.homedir() + "/"));
   }
 
-  function launch(addon: string) {
-    // Odoo reads its rc file during import, before any command parses argv.
-    // Use the same addon discovery for the helpers and all native subprocesses.
-    const addonsDirectory = path.dirname(addon);
-    if (/[,?*\[]/.test(addonsDirectory)) throw new Error("Odoo addon directories cannot contain commas or glob characters.");
-    return ["PYTHONPATH=" + checkout, "ODOO_RC=/dev/null", "ODOO_ADDONS_PATH=" + addonsDirectory, python, "-B"];
+  function launch() {
+    try {
+      if (!statSync(config).isFile()) throw new Error("Expected a file.");
+      accessSync(config, constants.R_OK);
+    } catch {
+      throw new Error(`Expected a readable Odoo configuration at ${config}.`);
+    }
+    // Odoo loads ODOO_RC during import. Keep discovery from that file for
+    // both the Python helpers and the Odoo commands they launch.
+    return ["-u", "ODOO_ADDONS_PATH", "PYTHONPATH=" + checkout, "ODOO_RC=" + config, python, "-B"];
   }
 
   function target(value: string, cwd: string, scaffold = false) {
@@ -323,6 +346,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       addon,
       database: option("For review pass the installed test_<module> database. Omit for static checks."),
       port,
+      screenshots,
+      screencasts: option("Recording directory for full verification. Omit to inherit."),
+      log_handler: logHandler,
+      log_level: logLevel,
+      limit_time_real: limitTimeReal,
       visual: flag("Require UI screenshots in a full run."),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, onUpdate, ctx) {
@@ -334,13 +362,19 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       roots.add(root);
       const before = verificationScope(roots, base);
       if (!before.addons.has(addon)) throw new Error("No changed addon at " + addon);
-      const argv = [...launch(addon), helper("check_addon.py"), addon, "--base", base];
+      const argv = [...launch(), helper("check_addon.py"), addon, "--base", base];
       if (full && servers.has(database)) throw new Error("Stop odoo_server before verification.");
       if (full) {
         review?.invalidate();
         argv.push("--database", database, "--logs", logs);
         if (params.port) argv.push("--port", String(params.port));
         if (params.visual) argv.push("--visual");
+        if (params.limit_time_real !== undefined) argv.push(`--limit-time-real=${params.limit_time_real}`);
+        for (const field of ["screenshots", "screencasts"] as const) {
+          if (params[field]) argv.push(`--${field}=${resolveDirectory(params[field], ctx.cwd)}`);
+        }
+        for (const handler of params.log_handler ?? []) argv.push(`--log-handler=${handler}`);
+        if (params.log_level) argv.push(`--log-level=${params.log_level}`);
       }
       onUpdate?.(text("Checking " + module));
       try {
@@ -428,11 +462,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         const source = name === "odoo_source";
         const { addon, database, review, base } = target(value, ctx.cwd, source && action === "scaffold");
         if (source && jsActions.some(a => a === action)) input.base = base;
-        if (name === "odoo_test" && typeof input.screencasts === "string") {
-          input.screencasts = path.resolve(ctx.cwd, input.screencasts);
+        if (name === "odoo_test") {
+          for (const field of ["screenshots", "screencasts"]) {
+            const value = input[field];
+            if (typeof value === "string") input[field] = resolveDirectory(value, ctx.cwd);
+          }
         }
         const server = servers.get(database);
-        const args = [...launch(addon), helper("operations.py"), name, addon, logs, JSON.stringify(input)];
         if (name === "odoo_server") {
           if (action === "stop") {
             if (!server) throw new Error("No server owned by this session for " + database);
@@ -441,10 +477,12 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           }
           if (action !== "start") throw new Error("Unknown server action.");
           if (server) throw new Error("Stop this session's server first.");
+          const args = [...launch(), helper("operations.py"), name, addon, logs, JSON.stringify(input)];
           review?.invalidate();
           return text(await start(database, args, signal));
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
+        const args = [...launch(), helper("operations.py"), name, addon, logs, JSON.stringify(input)];
         const disposable = name === "odoo_module" && ["uninstall", "force-demo"].includes(action) &&
           input.disposable !== false && !input.dry_run;
         if (name === "odoo_shell" || name === "odoo_populate" ||
@@ -472,7 +510,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     "Use uninstall to check removal or force-demo to load database-wide demo data. Both default to a disposable install.",
   ].join("\n"), {
     with_demo: flag("Fresh install only. Include demo data."),
-    skip_auto_install: flag("Install, upgrade or reinit. Skip automatic installation to expose hidden dependencies."),
+    skip_auto_install: flag("Install, upgrade or reinit. Skip automatic installation. Use --skip-auto-install=false to re-enable it for this call."),
     load_language: strings("Install, upgrade or reinit. Full Odoo locale codes, e.g. vi_VN."),
     i18n_overwrite: flag("Upgrade only. Replace existing translations."),
     pre_upgrade_scripts: strings("Upgrade only. Trusted addon-relative Python files to run before base loads."),
@@ -495,8 +533,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     tag: option("Python tag (standard by default, * for all) or standalone tag."),
     file: option("One addon-relative Python test file under tests/."),
     test_tags: strings("One native spec per entry, e.g. :TestLoan.test_confirm or -slow. Syntax [-][tag][/module][:class][.method][[params]]."),
-    screencasts: option("Directory for browser recordings. Omit to disable recording."),
-    port, debug,
+    screencasts: option("Directory for browser recordings. Omit to inherit."),
+    screenshots, port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });
 
   operation("odoo_shell", "Execute Odoo ORM operations in a Python shell on the QA database",
@@ -508,7 +546,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   ].join("\n"), {
     code: Type.String({ description: "Python script up to 32000 characters. Use print(), e.g. print(env.user.company_id.name)." }),
     user: option("Non-superuser res.users XML ID for access checks. Omit to run as superuser."),
-    debug,
+    debug, log_handler: logHandler, log_level: logLevel,
   });
 
   operation("odoo_db", "Manage or neutralize the addon's QA database",
@@ -575,7 +613,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     "Use start on the installed addon and open the returned loopback URL. Stop this session's server with the same addon and action=stop. Omit all start options.",
     "Reload and all need inotify or watchdog. Avoid xml and all during translation QA.",
   ].join("\n"), {
-    port, debug,
+    port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
     max_cron_threads: Type.Optional(Type.Integer({ description: "Start only. Set zero to pause scheduled jobs." })),
     dev: Type.Optional(Type.Array(StringEnum(["access", "qweb", "reload", "xml", "replica", "all"]), {
       description: "Developer features for this server session.",

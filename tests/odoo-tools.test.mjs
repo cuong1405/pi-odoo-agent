@@ -96,6 +96,7 @@ test("Pi enforces every action's required and allowed fields, including explicit
         verbose: false, paths: ["models"], template: "default", script: "migration.py", from: "19.0", to: "20.0", glob: "**/*.xml",
         country: "VN", no_filestore: false, archive: "loan.zip", neutralize: false, move: false, stdout: false,
         port: 8069, dev: ["qweb"], debug: ["odoo.http"], max_cron_threads: 0,
+        log_handler: ["odoo.http:DEBUG"], log_level: "debug", limit_time_real: 0,
         blueprint: "loan.demo", seed: 0, scale: 0.1, jobs: "auto", session: 7, profile: false,
         models: ["res.partner"], factors: [2], sep: "_", language: "vi", file: ["i18n/vi.po"], overwrite: false,
     };
@@ -204,7 +205,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     const shell = h.tools.get("odoo_shell");
     assert.match(shell.description, /Execute Odoo ORM operations/);
     assert.match(shell.description, /backend\/orm\.html/);
-    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "code", "debug", "user"]);
+    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "code", "debug", "log_handler", "log_level", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
         odoo_i18n: ["loadlang", "import", "export"],

@@ -212,6 +212,9 @@ class OperationTest(unittest.TestCase):
                     lifecycle(run, 'probe', 'test_probe', 'upgrade', args=args, params={'pre_upgrade_scripts': path})
         lifecycle(run, 'probe', 'test_probe', 'install', params={'with_demo': True, 'skip_auto_install': True})
         run.assert_called_with('install', 'test_probe', '-i', 'probe', '--with-demo', '--skip-auto-install', '--no-http')
+        lifecycle(run, 'probe', 'test_probe', 'install', params={'with_demo': False, 'skip_auto_install': False})
+        run.assert_called_with('install', 'test_probe', '-i', 'probe', '--without-demo', '--no-http',
+                               env_overrides={'ODOO_SKIP_AUTO_INSTALL': 'False'})
         lifecycle(run, 'probe', 'test_probe', 'reinit')
         run.assert_called_with('reinit', 'test_probe', '--reinit', 'probe', '--no-http')
 
@@ -283,16 +286,19 @@ class OperationTest(unittest.TestCase):
                 operate(tool, validate(tool, p), p, SimpleNamespace(database='test_probe'), 'probe', run)
                 run.assert_called_once_with(p['action'], 'test_probe', *options, command=command)
 
-    @patch.dict(os.environ, ODOO_RC='/dev/null', ODOO_ADDONS_PATH='/custom')
+    @patch.dict(os.environ, ODOO_RC='/workspace/config/odoo.conf')
     @patch('run_odoo.subprocess.run')
-    def test_populate_keeps_custom_addons_path(self, execute):
+    def test_populate_uses_baseline_config_and_task_overrides(self, execute):
         execute.return_value = SimpleNamespace(returncode=0, stdout='OK')
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(logs=Path(directory))
             run = runner(args, 'probe', {'checks': []}, BUILD)
             run('generate', 'test_probe', '--blueprint=probe.bp', command=('populate',))
-            self.assertEqual(execute.call_args.kwargs['env']['ODOO_RC'], '/dev/null')
-            self.assertEqual(execute.call_args.kwargs['env']['ODOO_ADDONS_PATH'], '/custom')
+            env = execute.call_args.kwargs['env']
+            self.assertEqual(env['ODOO_RC'], '/workspace/config/odoo.conf')
+            self.assertEqual(env['PGDATABASE'], 'test_probe')
+            self.assertTrue(Path(env['ODOO_LOGFILE']).is_relative_to(directory))
+            self.assertEqual(env['ODOO_LOG_DB'], '')
             self.assertEqual(execute.call_args.args[0][2:], [
                 str(CHECKOUT / 'odoo-bin'), 'populate', '-d', 'test_probe', '--blueprint=probe.bp',
             ])
@@ -305,7 +311,8 @@ class OperationTest(unittest.TestCase):
     @patch('operations.os.execve', side_effect=SystemExit)
     def test_server_uses_explicit_options_for_this_start(self, execute, *_):
         args = SimpleNamespace(database='test_probe', logs=Path('/tmp'), port=18069)
-        for options in ({'max_cron_threads': 0}, {}):
+        for options in ({'max_cron_threads': 0, 'limit_time_real': 0,
+                         'log_level': 'debug', 'log_handler': ['odoo.http:DEBUG']}, {}):
             params = {'action': 'start', 'port': args.port, **options}
             with self.assertRaises(SystemExit):
                 operate('odoo_server', validate('odoo_server', params), params, args, 'probe', Mock())
@@ -314,6 +321,8 @@ class OperationTest(unittest.TestCase):
             self.assertIn('--http-port=18069', argv)
             self.assertEqual([arg for arg in argv if str(arg).startswith('--max-cron-threads')],
                              ['--max-cron-threads=0'] if options else [])
+            for option in ('--limit-time-real=0', '--log-level=debug', '--log-handler=odoo.http:DEBUG'):
+                self.assertEqual(option in argv, bool(options))
 
     @patch('run_odoo.free_port')
     def test_http_port_preserves_configured_port_until_it_conflicts(self, bind):
@@ -488,9 +497,10 @@ class CheckAddonTest(unittest.TestCase):
 
     def run_checks(self, *extra):
         script = Path(__file__).resolve().parents[1] / 'extensions/odoo_tools/check_addon.py'
+        env = {**os.environ, 'ODOO_ADDONS_PATH': str(self.root)}
         return subprocess.run(
             [sys.executable, '-B', script, self.addon, '--base', self.base, *extra],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, check=False, env=env,
         )
 
     def test_native_test_holes_with_ruff_clean_and_unrelated_broken_addon(self):

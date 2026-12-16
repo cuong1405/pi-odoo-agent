@@ -79,14 +79,29 @@ def qa_http_port(port):
         return free_port(None)
 
 
-def qa_log_env(database, log):
-    env = {'ODOO_LOGFILE': str(log)}
-    if tools.config['syslog']:
-        # Odoo rejects simultaneous syslog and logfile settings.
-        env['ODOO_SYSLOG'] = 'False'
-    if tools.config['log_db'] and tools.config['log_db'] != database:
-        env['ODOO_LOG_DB'] = ''
-    return env
+def qa_run_env(database, log):
+    # Some subcommands do not expose --logfile. Odoo reads these overrides
+    # at import, then lets explicit CLI options take precedence.
+    return {
+        'PGDATABASE': database,
+        'ODOO_LOGFILE': str(log),
+        'ODOO_SYSLOG': 'False',
+        'ODOO_LOG_DB': '',
+        'ODOO_LOG_CONFIG': '',
+    }
+
+
+def server_options(params):
+    options = [f'--log-handler={rule}' for rule in params.get('log_handler', [])]
+    if params.get('log_level'):
+        options.append(f'--log-level={params["log_level"]}')
+    if 'limit_time_real' in params:
+        options.append(f'--limit-time-real={params["limit_time_real"]}')
+    return options
+
+
+def capture_options(params):
+    return [f'--{name}={params[name]}' for name in ('screenshots', 'screencasts') if params.get(name)]
 
 
 def runner(args, module, report, build):
@@ -103,7 +118,7 @@ def runner(args, module, report, build):
         except SkipTest:
             env['ODOO_BROWSER_BIN'] = browser
 
-    def run(stage, database, *options, tags=None, command=(), script=None):
+    def run(stage, database, *options, tags=None, command=(), script=None, env_overrides=None):
         log = args.logs / f'{module}_{stage}_{uuid.uuid4().hex}.log'
         entry = [str(checkout / 'odoo-bin')]
         if stage == 'install_lint':
@@ -140,9 +155,12 @@ def runner(args, module, report, build):
             argv += ['--test-tags', tags]
         log.touch(exist_ok=False)
         report.setdefault('logs', []).append(str(log))
+        run_env = {**env, **qa_run_env(database, log), **(env_overrides or {})}
+        if testing:
+            run_env['ODOO_HTTP_ENABLE'] = 'True'
         result = subprocess.run(
             argv, input=script, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env={**env, 'PGDATABASE': database, **qa_log_env(database, log)},
+            env=run_env,
         )
         # Shell output is arbitrary application data, including printed log lines.
         # Check the Odoo log separately and still retain all output for inspection.
@@ -187,6 +205,8 @@ def verify(args, manifest, registry, changes, report, build):
     prerequisites(args.database)
     installed(args.database, module)
     run = runner(args, module, report, build)
+    test_options = server_options({key: value for key, value in vars(args).items() if value is not None})
+    test_options += capture_options(vars(args))
     # The install process scopes native checks to declarations from this addon.
     # Test the real task database separately, so lint counts can never satisfy the suite.
     scratch = 'test_pi_' + uuid.uuid4().hex
@@ -201,7 +221,7 @@ def verify(args, manifest, registry, changes, report, build):
         if hoot:
             tags.append('/web:HootSuite.test_check_suite')
             required.add('HootSuite.test_check_suite')
-        text = run('install_lint', scratch, '-i', f'{module},test_lint', '--without-demo', tags=','.join(tags))
+        text = run('install_lint', scratch, '-i', f'{module},test_lint', '--without-demo', *test_options, tags=','.join(tags))
         installed(scratch, module)
         started = set(re.findall(r': Starting (\w+\.\w+) \.\.\.', text))
         skipped = set(re.findall(r': skipped (\w+\.\w+) :', text))
@@ -230,7 +250,7 @@ def verify(args, manifest, registry, changes, report, build):
     if args.visual and not visuals:
         raise ValueError(f'{module} needs a Test...Visual class for the UI requirement')
     tags = [f'/{module}', *(f'-:{cls}' for cls in visuals)]
-    suite = run('suite', args.database, '-u', module, tags=','.join(tags))
+    suite = run('suite', args.database, '-u', module, *test_options, tags=','.join(tags))
     # Cross-module Hoot wrappers can return early and inflate the Python result count.
     ran, skipped = executed(suite, module)
     if skipped:
@@ -238,10 +258,10 @@ def verify(args, manifest, registry, changes, report, build):
     if not ran and not hoot:
         raise ValueError(f'No executed test from {module} in the module suite. {report["logs"][-1]}')
     if hoot:
-        web = run('hoot', args.database, tags=f'hoot/{module}')
+        web = run('hoot', args.database, *test_options, tags=f'hoot/{module}')
         report['checks'][-1] = hoot_result(web)
     for cls in visuals:
-        visual = run('visual', args.database, '-u', module, tags=f'/{module}:{cls}')
+        visual = run('visual', args.database, '-u', module, *test_options, tags=f'/{module}:{cls}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
         if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
             raise ValueError(f'{cls}: skipped or missing PNG. {report["logs"][-1]}')

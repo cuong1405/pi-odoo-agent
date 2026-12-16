@@ -220,6 +220,11 @@ def main():
     parser.add_argument('--database', help='Run full verification with an upgrade on this installed test database')
     parser.add_argument('--logs', type=Path, default=CHECKOUT.parent / 'log')
     parser.add_argument('--port', type=int)
+    parser.add_argument('--limit-time-real', type=int)
+    parser.add_argument('--log-handler', action='append', default=[])
+    parser.add_argument('--log-level')
+    parser.add_argument('--screenshots', type=Path)
+    parser.add_argument('--screencasts', type=Path)
     parser.add_argument('--visual', action='store_true', help='Require a visual class and screenshots')
     args = parser.parse_args()
     addon = args.addon.resolve(strict=True)
@@ -235,12 +240,13 @@ def main():
             parser.error('protected database in system or template configuration')
     else:
         # Static checks need the same dependency roots without creating a data directory.
-        for root in (str(addon.parent), *tools.config['addons_path'], tools.config.addons_community_dir):
+        for root in (*tools.config['addons_path'], tools.config.addons_community_dir):
             if root not in odoo.addons.__path__:
                 odoo.addons.__path__.append(root)
     manifest = Manifest.for_addon(addon.name)
     if not manifest or Path(manifest.path).resolve() != addon:
-        raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}')
+        raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
+                         f'Check addons_path in {tools.config["config"]}.')
     changes = changed_files(addon, args.base)
     files = {p for p in changes if p.is_file()}
     compile_and_lint(addon, args.base, files)

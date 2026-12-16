@@ -39,7 +39,9 @@ Setup runs outside Pi. Continue checks that can run independently.
 For browser checks follow the browser skill's prerequisites.
 
 Use the same `addon` directory through review.
-The tools derive `test_<module>` from the addon.
+The tools load `~/src/odoo/config/odoo.conf` and derive `test_<module>` from
+the addon. For missing dependencies check that their roots are in the
+config's `addons_path` and visible to Pi.
 Check `odoo_module` with `action: "status"` when the initial state is unclear.
 Pass only `addon` and `action` for `status` or `list`.
 It checks PostgreSQL prerequisites without changing the database.

@@ -6,9 +6,12 @@ skills and host setup for single-addon Odoo 20 development.
 ## Host prerequisites
 
 Use the Ubuntu VPS account that owns the workspace. Put Community at
-`~/src/odoo/odoo`. Give Pi access to the data directory, filestore and logs.
-For a nondefault PostgreSQL connection, set `PGHOST`, `PGPORT` or `PGUSER`
-for both setup and Pi. Set `ODOO_DATA_DIR` if your filestores use a custom location.
+`~/src/odoo/odoo`. Keep a readable `~/src/odoo/config/odoo.conf` with the
+workspace's `addons_path`, PostgreSQL connection, and data directory. Include
+the custom addon roots and any installed dependency roots, including Enterprise
+when used. Give Pi access to those paths, the filestore, and the logs.
+The tools and setup checks use this file as the baseline. Odoo also honors its
+native environment settings, such as `PGHOST`, `PGPORT`, and `PGUSER`.
 
 ### Prepare `odoo_verify` before starting Pi
 
@@ -102,8 +105,11 @@ extension owns execution and shell routing. In an injected task,
 addon operations use the review gate's pinned contract and Git base. The gate
 accepts evidence only from the full verifier during a live review.
 
-Pass the custom module directory as `addon`. Pi derives `test_<module>` and
-includes Community and sibling addons.
+Pass the custom module directory as `addon`. Pi resolves the addon using the
+configured roots, derives `test_<module>`, and supplies a separate log per run.
+Live QA and test HTTP bind to loopback. Tools apply supported options per call.
+Omitted options use the baseline or Odoo's defaults. See each tool's
+description for the options it can override.
 Paths resolve from Pi's working directory. Options apply to one call.
 Tools with an `action` accept an optional `args` list. Each entry is
 one `--flag` or `--name=value`. Repeat an option to pass multiple values.
@@ -134,8 +140,8 @@ and workflow limits.
 - **Module lifecycle.** Check the baseline with
   `{"addon":"addons/loan","action":"status"}`. Both `status` and `list`
   take only `addon` and `action`, with optional empty `args`.
-  Odoo 20 installs without demo data by default.
-  Set `--with-demo` to include it. Use `--skip-auto-install` to expose hidden dependencies or
+  Demo data follows the config when omitted. Use `--with-demo` or
+  `--with-demo=false` to choose explicitly. Use `--skip-auto-install` to expose hidden dependencies or
   `--load-language=vi_VN` to load locales using their full Odoo codes. Upgrade accepts
   `--i18n-overwrite` for intentional replacement and `--pre-upgrade-scripts` for
   trusted addon-relative Python files to run before base loads. Keep these
@@ -145,14 +151,19 @@ and workflow limits.
   for an upgrade conditional on a newer version. Use `uninstall` or
   `force-demo` on a disposable install. Only pass `--disposable=false` for an intentional uninstall or demo
   load on the populated QA database. An uninstall dry run previews the task DB.
-- **Interactive QA.** On `odoo_server start`, pass `--port=8069` to select a port,
+- **Interactive QA.** On `odoo_server start`, pass `--http-port=8069` to select a port,
   `--dev=qweb` for QWeb debugging or `--max-cron-threads=0` to pause scheduled
   jobs for that server. Stop it with the same `addon` and `action: "stop"`.
+  Use `--limit-time-real=300` to change the timeout or
+  `--log-handler=odoo.http:DEBUG` for a native logging rule.
 - **Focused tests.** Choose a selector, a file such as `tests/test_loan.py`,
   or native expressions such as `{"test_tags":[":TestLoan","-slow"]}`.
   Pi adds the addon to each expression. Pass a directory in `screencasts` for browser
   diagnosis. For verbose logging on test or shell calls, pass
   `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
+  Pass `screenshots` or `screencasts` to change the capture directory for one
+  test or full verification run. Shell, tests, and full verification also
+  accept native `log_handler` rules.
 - **Module-changing tests.** Define a function taking `env` in an imported
   `tests/test_*.py` file and decorate it with `@standalone('my_tag')` from
   `odoo.tests`. Import helpers such as `install` and `uninstall` from
@@ -294,7 +305,9 @@ review requires new verification after reload. No extra evidence fields are need
 Run the native checker integration tests after setup without a database.
 
 ```bash
-PYTHONPATH="$HOME/src/odoo/odoo:$PWD/extensions/odoo_tools" ~/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
+ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
+  PYTHONPATH="$HOME/src/odoo/odoo:$PWD/extensions/odoo_tools" \
+  ~/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
 ```
 
 ## Task review

@@ -21,7 +21,7 @@ def main():
     # Check imports used by populate, LDAP, file identification, reload and browser tests.
     if not all((faker.Faker, ldap.initialize, magic.from_buffer, watchdog.observers.Observer, websocket.create_connection)):
         sys.exit('Incomplete Python dependencies')
-    # Import already loaded native defaults and connection variables. Calling
+    # Import already loaded the workspace configuration and connection variables. Calling
     # parse_config() here would create a data directory during check-only runs.
     _, params = sql_db.connection_info_for(tools.config['db_system'])
     try:
@@ -35,7 +35,7 @@ def main():
         major = connection.server_version // 10000
         connection.close()
     except psycopg2.Error:
-        sys.exit('Cannot query the PostgreSQL maintenance database. Check the service, PGHOST, PGPORT and PGUSER.')
+        sys.exit('Cannot query the PostgreSQL maintenance database. Check the service and connection settings in odoo.conf.')
     problems = []
     if major < release.MIN_PG_VERSION:
         problems.append(f'PostgreSQL {release.MIN_PG_VERSION}+ required, found {major}')

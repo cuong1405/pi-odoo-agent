@@ -39,8 +39,9 @@ function fixture(t) {
     }
     for (const dir of [".git", "python/pylint", "python/pygments"]) mkdirSync(join(current, dir), { recursive: true });
     for (const bin of ["eslint", "prettier", "lint-staged"]) mock(join(current, "node_modules/.bin", bin));
+    file(join(workspace, "config/odoo.conf"), "[options]\n");
     mock(join(workspace, ".venv/bin/ruff"));
-    mock(join(workspace, ".venv/bin/python"), 'if [[ $* == *check_odoo_runtime.py* ]]; then [[ $ODOO_RC == /dev/null ]]; fi');
+    mock(join(workspace, ".venv/bin/python"), 'if [[ $* == *check_odoo_runtime.py* ]]; then [[ $ODOO_RC == "$HOME/src/odoo/config/odoo.conf" && -z ${ODOO_ADDONS_PATH+x} ]]; fi');
     function run(args, env = {}) {
         file(calls);
         const result = spawnSync("/bin/bash", [setup, ...args], {
@@ -76,7 +77,7 @@ test("installation targets missing Ubuntu packages and both pinned Python requir
 
 test("a local connection does not trigger PostgreSQL server provisioning", t => {
     const { run } = fixture(t);
-    const result = run([], { ODOO_RC: "/obsolete", PGHOST: "/var/run/postgresql" });
+    const result = run([], { ODOO_RC: "/obsolete", ODOO_ADDONS_PATH: "/obsolete", PGHOST: "/var/run/postgresql" });
     assert.match(result.calls, /python -B .*check_odoo_runtime.py$/m);
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.calls, /^sudo apt-get install .*\bpostgresql(?:-contrib)?\b/m);
@@ -91,4 +92,15 @@ test("invalid arguments and checkout destinations never start installation", t =
         assert.match(result.stderr, /inside Community/);
         assert.equal(result.calls, "");
     }
+});
+
+test("setup requires the existing workspace config", t => {
+    const { workspace, run } = fixture(t);
+    const config = join(workspace, "config/odoo.conf");
+    rmSync(config);
+    const result = run([]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("readable Odoo configuration at " + config));
+    assert.equal(result.calls, "");
+    assert.ok(!existsSync(config));
 });
