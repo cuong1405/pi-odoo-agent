@@ -393,7 +393,6 @@ function reviewRequest(requirementsFile: string): string {
     `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
     `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
     `   c. Run odoo_verify on the target addon with its installed test database after final edits. ` +
-    `Repeat any extra dependency directories in addons_path. ` +
     `Inspect each returned image with describe_screenshot. Run each requirement's checks now. In review.results, record one object per ID: ` +
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
     `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
@@ -1049,7 +1048,7 @@ export default function (pi: ExtensionAPI) {
           needsRun = true;
           const failure = failedChecks.get(addon);
           const run = `Run odoo_verify with addon=${addon}, database=test_${path.basename(addon)} on the final changes. ` +
-            "Repeat any extra dependency directories in addons_path. Use visual=true for UI requirements.";
+            "Use visual=true for UI requirements.";
           if (failure?.digest === digest) {
             blocker(`odoo_verify failed: ${failure.reason}. Diagnose and fix the failure. ${run}`,
               addon + ":" + failure.reason.split(" (")[0]);

@@ -38,10 +38,10 @@ packages and refreshes stale checks. Use `--check` for diagnosis only.
 Setup runs outside Pi. Continue checks that can run independently.
 For browser checks follow the browser skill's prerequisites.
 
-Use the same `addon` and any extra `addons_path` directories through review.
+Use the same `addon` directory through review.
 The tools derive `test_<module>` from the addon.
 Check `odoo_module` with `action: "status"` when the initial state is unclear.
-Pass only `addon`, `action` and any needed `addons_path` for `status` or `list`.
+Pass only `addon` and `action` for `status` or `list`.
 It checks PostgreSQL prerequisites without changing the database.
 Report missing host packages or privileges you cannot restore
 and continue independent checks.

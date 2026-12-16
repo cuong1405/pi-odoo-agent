@@ -103,8 +103,7 @@ addon operations use the review gate's pinned contract and Git base. The gate
 accepts evidence only from the full verifier during a live review.
 
 Pass the custom module directory as `addon`. Pi derives `test_<module>` and
-includes Community and sibling addons. For dependencies elsewhere, pass
-`"addons_path":["../shared/addons"]` on each relevant call through verification.
+includes Community and sibling addons.
 Paths resolve from Pi's working directory. Options apply to one call.
 For tools with an `action`, choose it first. The field description lists
 allowed arguments for each action. Brackets mark optional fields and
@@ -138,7 +137,7 @@ and workflow limits.
 
 - **Module lifecycle.** Check the baseline with
   `{"addon":"addons/loan","action":"status"}`. Both `status` and `list`
-  take only `addon`, `action` and optional `addons_path`.
+  take only `addon` and `action`.
   Odoo 20 installs without demo data by default.
   Set `with_demo: true` to include it. Use `skip_auto_install` to expose hidden dependencies or
   `"load_language":["vi_VN"]` to load locales using their full Odoo codes. Upgrade accepts

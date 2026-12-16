@@ -67,6 +67,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
         assert.equal(fallback[i].strict, undefined);
         assert.deepEqual(fallback[i].parameters, tool.parameters);
         if (!tool.name.startsWith("odoo_")) continue;
+        assert.ok(!Object.hasOwn(parameters.properties, "addons_path"), tool.name);
         assert.doesNotMatch(JSON.stringify(tool.parameters), /"(dependencies|if|then|else|anyOf|oneOf|allOf|not|~optional)":/);
         for (const field of Object.values(tool.parameters.properties)) assert.ok(field.description, tool.name);
     }
@@ -75,7 +76,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
 function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
-        const args = { addon: "addons/loan", addons_path: ["shared"], ...fields };
+        const args = { addon: "addons/loan", ...fields };
         const check = () => operationInput(name, validateToolArguments(tools.get(name), { name, arguments: args }));
         const message = name + " " + JSON.stringify(fields);
         if (valid) assert.deepEqual(check(), fields, message);
@@ -98,7 +99,7 @@ test("Pi enforces every action's required and allowed fields, including explicit
     const { tools } = fixture();
     for (const [name, spec] of Object.entries(actions)) {
         const { properties } = tools.get(name).parameters;
-        const fields = Object.keys(properties).filter(k => !["addon", "addons_path", "action"].includes(k));
+        const fields = Object.keys(properties).filter(k => !["addon", "action"].includes(k));
         const values = { ...samples, format: name === "odoo_db" ? "zip" : "po" };
         for (const [action, rule] of Object.entries(spec)) {
             if (name === "odoo_i18n") values.language = action === "import" ? "vi" : ["vi"];
@@ -200,7 +201,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     const shell = h.tools.get("odoo_shell");
     assert.match(shell.description, /Execute Odoo ORM operations/);
     assert.match(shell.description, /backend\/orm\.html/);
-    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "addons_path", "code", "debug", "user"]);
+    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "code", "debug", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
         odoo_i18n: ["loadlang", "import", "export"],

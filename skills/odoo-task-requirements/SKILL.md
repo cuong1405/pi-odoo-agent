@@ -91,7 +91,6 @@ Set `addon` to the technical name of the one target module, such as
 `leo_crm_zalo`. Map files relative to that addon. Inspect dependencies and
 their consumers as references. Keep `review` null until the gate requests it.
 Pi tools take the addon directory. The contract stores only its technical name.
-Repeat any extra dependency directories in `addons_path` through review.
 Plan the baseline and populated upgrade with `odoo_module`, representative
 ORM fixtures with `odoo_shell` and focused checks with `odoo_test` as applicable.
 Use the registered tool descriptions and the verification and browser skills to

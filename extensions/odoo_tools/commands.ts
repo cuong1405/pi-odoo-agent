@@ -15,7 +15,6 @@ const addon = Type.String({ description: "Custom addon directory. QA uses test_<
 const strings = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
 const option = (description: string) => Type.Optional(Type.String({ description }));
 const flag = (description: string) => Type.Optional(Type.Boolean({ description }));
-const addons_path = strings("Extra dependency directories outside Community and the addon's siblings. Repeat when needed.");
 const port = Type.Optional(Type.Integer({ description: "HTTP port. Omit to try Odoo's default, then a free port." }));
 const debug = strings("Loggers to enable at DEBUG level, e.g. odoo.http or odoo.sql_db.");
 const sampling = { type: "json_schema", strict: "prefer" } as const;
@@ -27,13 +26,13 @@ const jsActions = Object.keys(actions.odoo_source).filter(name => /^(lint|format
 
 function parameters(name: string, options: Record<string, TSchema>) {
   const spec = actions[name];
-  if (!spec) return Type.Object({ addon, addons_path, ...options }, { additionalProperties: false });
+  if (!spec) return Type.Object({ addon, ...options }, { additionalProperties: false });
   const usage = Object.entries(spec).map(([action, fields]) =>
     (action + " " + fields.replace(/\?(\w+)/g, "[$1]")).trim());
   const action = StringEnum(Object.keys(spec), {
     description: "Pass only the selected action's fields. Brackets mean optional. Omit unused fields or use null if required.\n" + usage.join("\n"),
   });
-  return Type.Object({ addon, addons_path, action, ...options }, { additionalProperties: false });
+  return Type.Object({ addon, action, ...options }, { additionalProperties: false });
 }
 
 type Options = Record<string, unknown>;
@@ -143,7 +142,7 @@ function validateTranslations(input: Options) {
 }
 
 export function operationInput(name: string, params: Options) {
-  const { addon, addons_path, ...input } = params;
+  const { addon, ...input } = params;
   if (actions[name]) validateAction(name, input);
   if ("database" in input && !/^test_[a-z_][a-z0-9_]{0,57}$/.test(String(input.database))) {
     throw new Error("Expected database name test_<module>.");
@@ -210,12 +209,12 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     return path.resolve(cwd, value.replace(/^@/, "").replace(/^~\//, os.homedir() + "/"));
   }
 
-  function launch(addon: string, cwd: string, dependencies: string[] = []) {
+  function launch(addon: string) {
     // Odoo reads its rc file during import, before any command parses argv.
     // Use the same addon discovery for the helpers and all native subprocesses.
-    const paths = [path.dirname(addon), ...dependencies.map(dir => realpathSync(resolveDirectory(dir, cwd)))];
-    if (paths.some(dir => /[,?*\[]/.test(dir))) throw new Error("Odoo addon directories cannot contain commas or glob characters.");
-    return ["PYTHONPATH=" + checkout, "ODOO_RC=/dev/null", "ODOO_ADDONS_PATH=" + [...new Set(paths)].join(","), python, "-B"];
+    const addonsDirectory = path.dirname(addon);
+    if (/[,?*\[]/.test(addonsDirectory)) throw new Error("Odoo addon directories cannot contain commas or glob characters.");
+    return ["PYTHONPATH=" + checkout, "ODOO_RC=/dev/null", "ODOO_ADDONS_PATH=" + addonsDirectory, python, "-B"];
   }
 
   function target(value: string, cwd: string, scaffold = false) {
@@ -261,7 +260,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     constrainedSampling: sampling,
     parameters: Type.Object({
       addon,
-      addons_path,
       database: option("For review pass the installed test_<module> database. Omit for static checks."),
       port,
       visual: flag("Require UI screenshots in a full run."),
@@ -275,7 +273,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       roots.add(root);
       const before = verificationScope(roots, base);
       if (!before.addons.has(addon)) throw new Error("No changed addon at " + addon);
-      const argv = [...launch(addon, ctx.cwd, params.addons_path), helper("check_addon.py"), addon, "--base", base];
+      const argv = [...launch(addon), helper("check_addon.py"), addon, "--base", base];
       if (full && servers.has(database)) throw new Error("Stop odoo_server before verification.");
       if (full) {
         review?.invalidate();
@@ -361,7 +359,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       parameters: parameters(name, options),
       async execute(_id, params, signal, _update, ctx) {
         const input = operationInput(name, params);
-        const { addon: value, addons_path } = params as { addon: string; addons_path?: string[] };
+        const { addon: value } = params as { addon: string };
         const action = String(input.action);
         const source = name === "odoo_source";
         const { addon, database, review, base } = target(value, ctx.cwd, source && action === "scaffold");
@@ -370,7 +368,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           input.screencasts = path.resolve(ctx.cwd, input.screencasts);
         }
         const server = servers.get(database);
-        const args = [...launch(addon, ctx.cwd, addons_path), helper("operations.py"), name, addon, logs, JSON.stringify(input)];
+        const args = [...launch(addon), helper("operations.py"), name, addon, logs, JSON.stringify(input)];
         if (name === "odoo_server") {
           if (action === "stop") {
             if (!server) throw new Error("No server owned by this session for " + database);
@@ -404,7 +402,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_module", "Inspect or change the addon on its QA database",
     "with action=status before setup, install for a baseline and upgrade after edits.", [
-    'Check the baseline with {"addon":"addons/loan","action":"status"}. Use list for installed and pending modules. For either pass only addon, action and any needed addons_path.',
+    'Check the baseline with {"addon":"addons/loan","action":"status"}. Use list for installed and pending modules. For either pass only addon and action.',
     "Use install on a fresh database or upgrade on a populated one. Reserve reinit for debugging noupdate data and dependents. It skips migrations.",
     "On an existing database, dry_run=true and outdated=true use the module CLI. Omit server options and disposable with either flag.",
     "Use uninstall to check removal or force-demo to load database-wide demo data. Both default to a disposable install.",

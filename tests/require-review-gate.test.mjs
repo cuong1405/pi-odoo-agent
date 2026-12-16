@@ -1120,8 +1120,6 @@ test("voluntary verification uses only working changes and never submits task ev
 test("Odoo tools derive paths per call and do not depend on a configuration file", async t => {
     const h = await addonFixture(t);
     const addon = h.repo;
-    const extra = path.join(h.root, "shared addons");
-    mkdirSync(extra);
     const paths = [];
     h.exec = (command, args) => {
         assert.equal(command, "env");
@@ -1131,11 +1129,11 @@ test("Odoo tools derive paths per call and do not depend on a configuration file
         paths.push(args.find(arg => arg.startsWith("ODOO_ADDONS_PATH=")));
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
-    await h.tools.odoo_module({ addon, action: "status", addons_path: [extra] });
-    await h.verify({ ...h.params, addons_path: [extra] });
+    await h.tools.odoo_module({ addon, action: "status" });
+    await h.verify(h.params);
     await h.tools.odoo_shell({ addon, code: "print(env.user)" });
     const root = "ODOO_ADDONS_PATH=" + path.dirname(addon);
-    assert.deepEqual(paths, [root + "," + extra, root + "," + extra, root]);
+    assert.deepEqual(paths, [root, root, root]);
 });
 
 test("strict nulls, scalar inputs and lists reach the runner in native form", async t => {
@@ -1147,7 +1145,7 @@ test("strict nulls, scalar inputs and lists reach the runner in native form", as
         return { code: 0, stdout: "OK" };
     };
     await h.tools.odoo_module({
-        addon, action: "status", addons_path: null, with_demo: null, skip_auto_install: null,
+        addon, action: "status", with_demo: null, skip_auto_install: null,
         dry_run: null, outdated: null, load_language: null, pre_upgrade_scripts: null,
         i18n_overwrite: null, disposable: null,
     });
@@ -1313,8 +1311,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
         const result = spawnSync(command, native, { env, cwd: checkout, encoding: "utf8", timeout: 120_000 });
         return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr || result.error?.message };
     };
-    const dependencies = path.join(h.root, "dependencies");
-    const dependency = path.join(dependencies, "qa_dependency");
+    const dependency = path.join(path.dirname(h.repo), "qa_dependency");
     mkdirSync(dependency, { recursive: true });
     writeFileSync(path.join(dependency, "__init__.py"), "");
     writeFileSync(path.join(dependency, "__manifest__.py"), "{'name': 'QA dependency', 'author': 'QA', 'license': 'LGPL-3'}\n");
@@ -1340,7 +1337,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
     execFileSync("git", ["-C", h.repo, "add", "."]);
     execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "QA fixture"]);
 
-    const target = { addon: h.repo, addons_path: [dependencies] };
+    const target = { addon: h.repo };
     const params = { ...target, database: "test_repo" };
     await h.tools.odoo_module({ ...target, action: "install" });
     // A stale rc file must not change the connection or paths after install.

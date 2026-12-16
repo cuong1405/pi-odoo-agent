@@ -11,8 +11,7 @@ with the same `addon` directory throughout a task. Pi derives the technical name
 and `test_<module>` from that directory. Native hyphens generally become
 underscores in Pi. Brackets denote optional values and an ellipsis means one
 or more. Odoo can use a leading `--addons-path=PATH,...` for discovery. Pi
-sets the native `ODOO_ADDONS_PATH` for each call to the target's parent
-followed by any extra dependency directories passed in `addons_path`.
+sets the native `ODOO_ADDONS_PATH` to the target addon's parent directory.
 Odoo adds Community automatically. This works for commands with their own
 parsers, including `module` and `i18n`.
 
