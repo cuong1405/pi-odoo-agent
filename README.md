@@ -1,7 +1,7 @@
 # pi-setup
 
 This repository provides the Pi extensions, workspace instructions, custom
-skills and host setup for single-addon Odoo 20 development.
+skills and host setup for Odoo 20 development across one or more addons.
 
 ## Host prerequisites
 
@@ -105,25 +105,45 @@ extension owns execution and shell routing. In an injected task,
 addon operations use the review gate's pinned contract and Git base. The gate
 accepts evidence only from the full verifier during a live review.
 
-Pass the custom module directory as `addon`. Pi resolves the addon using the
-configured roots, derives `test_<module>`, and supplies a separate log per run.
+Pass `addons` as an array of absolute module directories in one Git repository.
+Use the same shape for one module. For example, install two related modules together.
+
+```json
+{
+  "addons": [
+    "/home/ubuntu/leonixvn/leonix-tutorials/addons/fs_attachment",
+    "/home/ubuntu/leonixvn/leonix-tutorials/addons/fs_storage"
+  ],
+  "action": "install"
+}
+```
+
+Odoo resolves dependency order. The first contract entry selects the shared
+`test_fs_attachment` database in this example. A focused `odoo_test` or
+`odoo_shell` call with only the storage path still uses that database.
+Outside a managed task the first path in the call selects the database.
+Use one entry for a test file, translation import or pre-upgrade scripts.
+Source previews run per addon. Shell and database operations run once.
+For full verification pass all contract paths in order. Pi checks each
+module's tests after upgrading them together and writes separate logs per run.
+
 Live QA and test HTTP bind to loopback. Tools apply supported options per call.
 Omitted options use the baseline or Odoo's defaults. See each tool's
 description for the options it can override.
-Paths resolve from Pi's working directory. Options apply to one call.
+Relative screenshot and screencast paths resolve from Pi's working directory. Options apply to one call.
 Tools with an `action` accept an optional `args` list. Each entry is
 one `--flag` or `--name=value`. Repeat an option to pass multiple values.
 Use the options listed for that action. Omit `args` or use `[]` for actions
 such as `status`, `list`, and `stop`. Options are validated locally before
 the tool launches Odoo.
-Only full verification takes an explicit `database` and it must match the addon.
+Only full verification takes an explicit `database` and it must match the shared task database.
 The model sees concise results and paths to details. Execution tools run sequentially.
 Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
 Each contributes a one-line tool entry, a usage rule and an argument schema.
 See the [complete CLI mapping](docs/odoo-cli.md) for native flags, defaults
 and workflow limits.
 
-| Tool | When to use | Example inputs in addition to `addon` |
+| Tool | When to use | Example inputs in addition to `addons` |
 |---|---|---|
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
@@ -138,8 +158,8 @@ and workflow limits.
 ### Choose an operation
 
 - **Module lifecycle.** Check the baseline with
-  `{"addon":"addons/loan","action":"status"}`. Both `status` and `list`
-  take only `addon` and `action`, with optional empty `args`.
+  `{"addons":["/srv/addons/loan"],"action":"status"}`. Both `status` and `list`
+  take only `addons` and `action`, with optional empty `args`.
   Demo data follows the config when omitted. Use `--with-demo` or
   `--with-demo=false` to choose explicitly. Use `--skip-auto-install` to expose hidden dependencies or
   `--load-language=vi_VN` to load locales using their full Odoo codes. Upgrade accepts
@@ -153,12 +173,12 @@ and workflow limits.
   load on the populated QA database. An uninstall dry run previews the task DB.
 - **Interactive QA.** On `odoo_server start`, pass `--http-port=8069` to select a port,
   `--dev=qweb` for QWeb debugging or `--max-cron-threads=0` to pause scheduled
-  jobs for that server. Stop it with the same `addon` and `action: "stop"`.
+  jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
 - **Focused tests.** Choose a selector, a file such as `tests/test_loan.py`,
   or native expressions such as `{"test_tags":[":TestLoan","-slow"]}`.
-  Pi adds the addon to each expression. Pass a directory in `screencasts` for browser
+  Pi scopes unqualified expressions to the selected addons. Pass a directory in `screencasts` for browser
   diagnosis. For verbose logging on test or shell calls, pass
   `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
   Pass `screenshots` or `screencasts` to change the capture directory for one
@@ -183,7 +203,7 @@ and workflow limits.
   A factor of 2 adds two copies. Odoo repeats the final factor for remaining models.
 - **Database.** `init` accepts `--language`, `--country` and `--with-demo`. `dump` produces a
   ZIP with filestore by default. Use `--no-filestore` to exclude it or `--format=dump`
-  for raw pg_dump output. `load` takes the trusted ZIP path from this addon's
+  for raw pg_dump output. `load` takes the trusted ZIP path from this task's
   dump as `--archive=PATH` and requires an absent database. Use `--move` to keep its UUID
   or `--neutralize` to apply integration cleanup during restore. For an existing DB
   inspect `neutralize` with `--stdout` before applying it without that flag.
@@ -213,8 +233,8 @@ Stop the session's server before using the database, running tests or verifying.
 
 ### Odoo shell
 
-Pass `addon` and multiline `code`. Each call starts a fresh `odoo-bin shell`
-on the installed addon's `test_<module>`. Python imports and the full
+Pass `addons` and multiline `code`. Each call starts a fresh `odoo-bin shell`
+on the shared `test_<module>` database. Python imports and the full
 [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html)
 are available. Use `env` for the current environment and `self` for its user.
 Use `env.ref(xmlid)` or `env['model']` to obtain recordsets. Search domains,
@@ -223,7 +243,7 @@ relations with `odoo.fields.Command`, and call model methods or wizards.
 Use `print` for output. The tool returns a summary and the full log path.
 
 ```json
-{"addon":"custom/loan","user":"base.user_admin","code":"partners = env['res.partner'].search([], limit=2)\nprint(partners.mapped('name'))"}
+{"addons":["/srv/addons/loan"],"user":"base.user_admin","code":"partners = env['res.partner'].search([], limit=2)\nprint(partners.mapped('name'))"}
 ```
 
 Code starts as Odoo's native superuser unless you pass a non-superuser
@@ -277,12 +297,11 @@ Complete the [host setup](#prepare-odoo_verify-before-starting-pi) first.
 
 | Tool arguments | Checks |
 |---|---|
-| `{"addon":"custom/loan"}` | Python compilation, changed-line Ruff, Odoo Pylint plugins, scoped native lint including test imports, XML and JS syntax, Odoo ESLint and formatting |
+| `{"addons":["/srv/addons/loan"]}` | Python compilation, changed-line Ruff, Odoo Pylint plugins, scoped native lint including test imports, XML and JS syntax, Odoo ESLint and formatting |
 | Add `"database":"test_loan"` | Fresh install with registry lint, applicable view, asset, demo and translation checks, then upgrade and full addon suite on the installed task database |
 | Add `"visual":true` | Require a visual class and PNGs. Existing `Test...Visual` classes always run separately. |
 
-The paths above are relative to Pi's working directory. Use an absolute path if
-needed. Tests and live QA try Odoo's default port (8069) and fall back to
+Tests and live QA try Odoo's default port (8069) and fall back to
 a free port if occupied. An explicit `port` must be free. The verifier drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
 The checker verifies installation and test execution. The `odoo-verification`
@@ -290,10 +309,10 @@ skill covers business scenarios, populated upgrades and failure diagnosis.
 The `odoo-browser-tests` skill covers visual expectations for UI requirements.
 
 Native lint cases are discovered with Odoo's test loader. Package checks apply
-to the target addon and file checks to changed files. For installation checks,
+to each target addon and file checks to changed files. For installation checks,
 `scoped_lint.py` selects the addon's declarations, including extensions of
 existing models. Odoo loads dependencies to resolve inherited methods, relations,
-views and bundles. Only the target's demo data is checked. The runner avoids
+views and bundles. Only the selected addons' demo data is checked. The runner avoids
 repository-wide scans, upstream license defaults, external website tests and
 linter self-tests. Hoot test files trigger a separate browser selection with
 actual assertion counts.
@@ -317,11 +336,10 @@ area of work to Odoo guideline sections in `~/src/odoo/log/<task>_requirements.j
 When Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
 and checks the results in the same file using the skill's JSON schema.
 
-Set `addon` to the technical name of the single target module. The gate checks
-addon edits, module-specific Odoo tools and the reviewed Git diff against it.
-Dependencies remain available for inspection. Older version-1 files remain
-readable. To bind an older file, inject the skill and add the module name to
-the existing contract with `review` set to `null`.
+Set `addons` to the ordered list of canonical absolute module directories.
+The gate pins that list and checks edits, tool calls and the combined Git diff.
+Dependencies outside the list remain read-only. Start a fresh contract when
+changing the addon list. The former singular field is no longer accepted.
 
 During implementation Pi can revise assumptions and the scope map, add
 requirements, checks and planning reads, and append change history. Each

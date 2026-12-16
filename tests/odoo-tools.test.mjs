@@ -67,6 +67,9 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
         assert.equal(fallback[i].strict, undefined);
         assert.deepEqual(fallback[i].parameters, tool.parameters);
         if (!tool.name.startsWith("odoo_")) continue;
+        assert.equal(parameters.properties.addons.type, "array");
+        assert.equal(parameters.properties.addons.items.type, "string");
+        assert.ok(!Object.hasOwn(parameters.properties, "addon"));
         assert.ok(!Object.hasOwn(parameters.properties, "addons_path"), tool.name);
         assert.doesNotMatch(JSON.stringify(tool.parameters), /"(dependencies|if|then|else|anyOf|oneOf|allOf|not|~optional)":/);
         for (const field of Object.values(tool.parameters.properties)) assert.ok(field.description, tool.name);
@@ -76,7 +79,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
 function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
-        const args = { addon: "addons/loan", ...fields };
+        const args = { addons: ["/srv/addons/loan"], ...fields };
         const tool = tools.get(name);
         const grouped = tool.parameters.properties.args;
         if (grouped && name === "odoo_i18n" && typeof args.language === "string") args.language = [args.language];
@@ -205,7 +208,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     const shell = h.tools.get("odoo_shell");
     assert.match(shell.description, /Execute Odoo ORM operations/);
     assert.match(shell.description, /backend\/orm\.html/);
-    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addon", "code", "debug", "log_handler", "log_level", "user"]);
+    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addons", "code", "debug", "log_handler", "log_level", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
         odoo_i18n: ["loadlang", "import", "export"],
@@ -215,7 +218,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         odoo_source: ["cloc", "scaffold", "upgrade_code", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
     })) {
         const { properties } = h.tools.get(tool).parameters;
-        assert.deepEqual(Object.keys(properties).sort(), ["action", "addon", "args"]);
+        assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args"]);
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
@@ -295,7 +298,7 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         assert.doesNotMatch(h.bash(command).reason, /odoo_tools/);
     }
     for (const command of ["./odoo/addons/populate/scripts/plot_distributions.py", "odoo-bin db rename old new", "odoo-bin db duplicate old new", "odoo-bin deploy demo --db test_demo"]) {
-        assert.match(h.bash(command).reason, /No matching single-addon operation/);
+        assert.match(h.bash(command).reason, /No matching addon operation/);
     }
 });
 

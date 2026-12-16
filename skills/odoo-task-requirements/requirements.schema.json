@@ -8,10 +8,15 @@
     "task": {
       "$ref": "#/$defs/nonblank"
     },
-    "addon": {
-      "description": "Technical name of the single target addon. Older contracts may omit this field.",
-      "type": "string",
-      "pattern": "^(?!(?:all|base)$)[a-z_][a-z0-9_]{0,57}$"
+    "addons": {
+      "description": "Absolute module directories in one repository. The first selects the QA database.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^/(?:[^/]+/)*(?!(?:all|base)$)[a-z_][a-z0-9_]{0,57}$"
+      }
     },
     "base": {
       "type": "object",
@@ -239,6 +244,7 @@
   "required": [
     "schemaVersion",
     "task",
+    "addons",
     "base",
     "acceptance",
     "scope",

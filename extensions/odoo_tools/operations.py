@@ -57,6 +57,7 @@ def debug_options(params):
 
 def scoped_tags(module, specs):
     """Qualify each native spec before Odoo adds an implicit global include."""
+    modules = module.split(',')
     scoped = []
     for spec in many(specs):
         match = TagsSelector.filter_spec_re.fullmatch(spec)
@@ -64,10 +65,10 @@ def scoped_tags(module, specs):
             msg = 'Pass each test tag expression separately'
             raise ValueError(msg)
         sign, tag, path, name, cls, method, params = match.groups()
-        if path or name not in (None, module):
-            msg = 'Use the task module only, or file for a local test file'
+        if path or (name and name not in modules):
+            msg = 'Use selected modules only, or file for a local test file'
             raise ValueError(msg)
-        value = f'{sign}{tag}/{module}'
+        value = ''
         if cls is not None:
             value += ':' + cls
         if method is not None:
@@ -77,9 +78,10 @@ def scoped_tags(module, specs):
                 msg = 'Use simple bracketed test parameters'
                 raise ValueError(msg)
             value += f'[{params}]'
-        scoped.append(value)
+        for target in [name] if name else modules:
+            scoped.append(f'{sign}{tag}/{target}{value}')
     if all(s.startswith('-') for s in scoped):
-        scoped.insert(0, '/' + module)
+        scoped[:0] = ['/' + target for target in modules]
     return ','.join(scoped)
 
 
@@ -117,7 +119,8 @@ def validate(tool, params):
         msg = 'Expected a nonnegative cron thread count'
         raise ValueError(msg)
     if 'limit_time_real' in params and (type(params['limit_time_real']) is not int or params['limit_time_real'] < 0):
-        raise ValueError('Use a nonnegative limit_time_real.')
+        message = 'Use a nonnegative limit_time_real.'
+        raise ValueError(message)
     if 'debug' in params and any(not re.fullmatch(r'[a-zA-Z_]\w*(?:\.\w+)*', name) for name in many(params['debug'])):
         msg = 'Expected logger names such as odoo.http or odoo.sql_db'
         raise ValueError(msg)
@@ -267,7 +270,10 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
         run(mode, database, *options, '--no-http', **run_kwargs)
         installed(database, module)
         return f'{module} {mode} succeeded'
-    tags = f'hoot/{module}' if selector == 'hoot' else f'{tag or ""}/{module}'
+    modules = module.split(',')
+    prefix = 'hoot' if selector == 'hoot' else tag or ''
+    suffix = f':{selector}' if selector and selector != 'hoot' else ''
+    tags = ','.join(f'{prefix}/{name}{suffix}' for name in modules)
     if 'file' in params:
         path = addon_script(args.addon, params['file'])
         if not re.fullmatch(r'/[\w/.-]+\.py', path):
@@ -277,16 +283,18 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
         tags = None
     elif 'test_tags' in params:
         tags = scoped_tags(module, params['test_tags'])
-    elif selector and selector != 'hoot':
-        tags += f':{selector}'
     options.extend(capture_options(params))
     text = run('focused', database, *options, tags=tags)
     installed(database, module)
-    if selector == 'hoot' or tags == f'hoot/{module}':
+    if selector == 'hoot' or tags == ','.join('hoot/' + name for name in modules):
         summary = hoot_result(text)
     else:
-        ran, skipped = executed(text, module)
-        matching = [name for name in ran if not selector or name == selector or name.startswith(selector + '.')]
+        matching = []
+        skipped = []
+        for target in modules:
+            ran, omitted = executed(text, target)
+            skipped.extend(omitted)
+            matching.extend(name for name in ran if not selector or name == selector or name.startswith(selector + '.'))
         selector = selector or params.get('file') or tags
         if not matching:
             raise ValueError(f'{selector} did not execute in {module}. Check imports, tags and skips.')
@@ -296,6 +304,7 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
 
 
 def lifecycle_checks(run, module, action, tag=None):
+    modules = module.split(',')
     scratch = 'test_pi_' + uuid.uuid4().hex
     prerequisites(scratch)
     db._create_empty_database(scratch)
@@ -303,8 +312,8 @@ def lifecycle_checks(run, module, action, tag=None):
         run('fresh', scratch, '-i', module, '--no-http')
         installed(scratch, module)
         if action == 'standalone':
-            return run_standalone(run, scratch, module, tag)
-        options = [module] if action == 'uninstall' else []
+            return '\n'.join(run_standalone(run, scratch, name, tag) for name in modules)
+        options = modules if action == 'uninstall' else []
         run(action, scratch, *options, command=('module', action))
         return f'{module} {action} passed on a disposable install'
     finally:
@@ -323,6 +332,8 @@ def run_standalone(run, database, module, tag):
 
 def operate(tool, action, p, args, module, run):
     database = args.database
+    # The server accepts comma-separated names. Subcommands take separate positional arguments.
+    modules = module.split(',')
     if tool == 'odoo_test' and p.get('mode') == 'standalone':
         return lifecycle_checks(run, module, 'standalone', p.get('tag'))
     if tool == 'odoo_module' and action in ('uninstall', 'force-demo') and p.get('disposable', True) and not p.get('dry_run'):
@@ -380,12 +391,15 @@ def operate(tool, action, p, args, module, run):
             if not exists:
                 return f'{database} absent. PostgreSQL prerequisites available.'
             with sql_db.db_connect(database).cursor() as cr:
-                cr.execute('SELECT state, latest_version FROM ir_module_module WHERE name=%s', (module,))
-                state = cr.fetchone()
-            label = ' '.join(filter(None, state)) if state else 'not installed'
-            return f'{database} {label}. PostgreSQL prerequisites OK.'
+                rows = []
+                for name in modules:
+                    cr.execute('SELECT state, latest_version FROM ir_module_module WHERE name=%s', (name,))
+                    state = cr.fetchone()
+                    label = ' '.join(filter(None, state)) if state else 'not installed'
+                    rows.append(f'{name}: {label}')
+            return '\n'.join([f'{database} PostgreSQL prerequisites OK.', *rows])
         if p.get('dry_run'):
-            text = run(action, database, module, '--dry-run', *flags(p, 'outdated'), command=('module', action))
+            text = run(action, database, *modules, '--dry-run', *flags(p, 'outdated'), command=('module', action))
             rows = [line for line in text.splitlines() if re.match(r"^\w+ \S+ \S+ 'to ", line)]
             return '\n'.join(rows) or 'No pending changes'
         if not exists or action == 'reinit' or p.keys() & {'with_demo', 'skip_auto_install', 'load_language',
@@ -398,7 +412,7 @@ def operate(tool, action, p, args, module, run):
             return result
         if action != 'install':
             installed(database, module)
-        options = [] if action == 'force-demo' else [module]
+        options = [] if action == 'force-demo' else modules
         run(action, database, *options, *flags(p, 'outdated'), command=('module', action))
         if action in ('install', 'upgrade'):
             installed(database, module)
@@ -452,8 +466,8 @@ def operate(tool, action, p, args, module, run):
             outputs = []
             for lang in languages:
                 fmt = p.get('format', 'pot' if lang == 'pot' else 'po')
-                output = args.logs / f'{module}_{lang}_{uuid.uuid4().hex}.{fmt}'
-                run(action, database, module, '-o', str(output), '-l', lang, command=command)
+                output = args.logs / f'{modules[0]}_{lang}_{uuid.uuid4().hex}.{fmt}'
+                run(action, database, *modules, '-o', str(output), '-l', lang, command=command)
                 if not output.stat().st_size:
                     raise ValueError(f'Empty export for {lang}')
                 outputs.append(f'Export {output}')
@@ -469,7 +483,7 @@ def operate(tool, action, p, args, module, run):
         return f'{action} {", ".join(languages)} completed'
     if tool == 'odoo_server':
         port = qa_http_port(args.port)
-        log = args.logs / f'{module}_server_{uuid.uuid4().hex}.log'
+        log = args.logs / f'{modules[0]}_server_{uuid.uuid4().hex}.log'
         # Replace this process so Pi owns the actual Odoo PID for shutdown.
         sys.stdout.write(json.dumps({'port': port, 'log': str(log)}) + '\n')
         sys.stdout.flush()
@@ -487,28 +501,35 @@ def operate(tool, action, p, args, module, run):
     raise ValueError(message)
 
 
-def main(tool, directory, logs, payload):
+def main(tool, selection, logs, payload):
     p = json.loads(payload)
     action = validate(tool, p)
-    addon = Path(directory).resolve()
-    module = addon.name
-    if not re.fullmatch(r'[a-z_][a-z0-9_]{0,57}', module) or module in ('base', 'all') or addon.is_relative_to(CHECKOUT):
-        message = 'Expected a custom addon'
+    scope = json.loads(selection)
+    addons = [Path(directory).resolve() for directory in scope['addons']]
+    database = scope['database']
+    if not re.fullmatch(r'test_[a-z_][a-z0-9_]{0,57}', database) or database in ('test_base', 'test_all'):
+        message = 'Expected a task QA database'
         raise ValueError(message)
-    args = SimpleNamespace(database=f'test_{module}', logs=Path(logs), port=p.get('port'), addon=addon)
+    for addon in addons:
+        if not re.fullmatch(r'[a-z_][a-z0-9_]{0,57}', addon.name) or addon.name in ('base', 'all') or addon.is_relative_to(CHECKOUT):
+            message = 'Expected a custom addon'
+            raise ValueError(message)
+    args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port'), addon=addons[0])
     args.logs.mkdir(parents=True, exist_ok=True)
     if action in JS_ACTIONS:
-        return javascript(addon, action, p['base'], args.logs, BUILD)
+        return '\n'.join(javascript(addon, action, p['base'], args.logs, BUILD) for addon in addons)
     if tool == 'odoo_source':
-        return source(addon, action, p, args.logs)
+        return '\n'.join(source(addon, action, p, args.logs) for addon in addons)
     tools.config.parse_config(['-d', args.database], setup_logging=False)
     if tools.config['db_name'] != [args.database] or 'pouet' in (tools.config['db_system'], tools.config['db_template']):
         message = 'Unsafe database configuration'
         raise ValueError(message)
-    manifest = Manifest.for_addon(module)
-    if not manifest or Path(manifest.path).resolve() != addon:
-        raise ValueError(f'Odoo resolved {module} to {manifest and manifest.path}, expected {addon}. '
-                         f'Check addons_path in {tools.config["config"]}.')
+    for addon in addons:
+        manifest = Manifest.for_addon(addon.name)
+        if not manifest or Path(manifest.path).resolve() != addon:
+            raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
+                             f'Check addons_path in {tools.config["config"]}.')
+    module = ','.join(addon.name for addon in addons)
     report = {'checks': [], 'logs': []}
     run = runner(args, module, report, BUILD)
     try:

@@ -37,7 +37,8 @@ or model memory.
 ## Managed Odoo tasks
 
 For prompts that inject `odoo-task-requirements` and their automatic
-continuations, work on one addon. Follow the skill and review gate.
+continuations, work only in the declared addon directories in one Git repository.
+Use the first addon for the shared QA database name. Follow the skill and review gate.
 
 - Verify Odoo APIs in the checkout. Before changing existing behavior, trace
   its definition, overrides, and consumers across available Community,

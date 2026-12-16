@@ -84,7 +84,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MIN_FIXED_RATIO = 0.9;
@@ -164,7 +164,7 @@ interface Review {
 interface Task {
   schemaVersion: number;
   task: string;
-  addon?: string;
+  addons: string[];
   base: { branch: string; commit: string };
   acceptance: string[];
   outOfScope: string[];
@@ -239,6 +239,7 @@ function validateTask(data: unknown): Task {
 
   validate(data, requirementsSchema, requirementsSchema);
   const task = data as Task;
+  addonRoot(task.addons, path.dirname(ODOO_SKILLS_DIR));
   const ids = new Set<string>();
   for (const requirement of task.requirements) {
     if (ids.has(requirement.id)) throw new Error(`Duplicate requirement ID: ${requirement.id}`);
@@ -286,15 +287,15 @@ function checkScope(task: Task, previous?: Task): void {
     if (previous?.scope.some(row => row.area === area)) continue;
     if (/(?:^|[\s/])\.\.(?:\/|$)/.test(area)) throw new Error("Keep scope paths inside the task addon.");
     for (const match of area.matchAll(/\baddons\/([a-z_][a-z0-9_]*)/g)) {
-      if (task.addon !== match[1]) {
-        throw new Error(`Keep the contract scoped to ${task.addon ?? "the original addon"}. Use addon-relative paths.`);
+      if (!task.addons.some(dir => path.basename(dir) === match[1])) {
+        throw new Error(`Keep the contract scoped to ${task.addons.join(", ")}. Use repository-relative paths for multiple addons.`);
       }
     }
   }
 }
 
 function checkPlanUpdate(previous: Task, next: Task): void {
-  for (const field of ["schemaVersion", "task", "base", "addon", "acceptance", "outOfScope"] as const) {
+  for (const field of ["schemaVersion", "task", "base", "addons", "acceptance", "outOfScope"] as const) {
     if (jsonDigest({ value: previous[field] }) !== jsonDigest({ value: next[field] })) {
       throw new Error(`Keep contract field ${field} unchanged. Record discoveries in assumptions.`);
     }
@@ -392,7 +393,7 @@ function reviewRequest(requirementsFile: string): string {
     `and untracked work. List exact repository-relative paths in review.reviewedFiles. To see ` +
     `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
     `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
-    `   c. Run odoo_verify on the target addon with its installed test database after final edits. ` +
+    `   c. Run odoo_verify on all contract addons in order with their shared test database after final edits. ` +
     `Inspect each returned image with describe_screenshot. Run each requirement's checks now. In review.results, record one object per ID: ` +
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
     `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
@@ -648,7 +649,7 @@ interface GateState {
   requirementsTouched?: boolean;
   editedDirs?: string[];
   task?: TaskLifecycle;
-  plan?: { file: string; digest: string; addon?: string; originalIds?: string[] };
+  plan?: { file: string; digest: string; addons: string[]; originalIds?: string[] };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -675,8 +676,8 @@ export default function (pi: ExtensionAPI) {
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
   let requirementsRevisionAtEvidence: string | undefined;
-  const verified = new Map<string, { digest: string; screenshots: string[] }>();
-  const failedChecks = new Map<string, { digest: string; reason: string }>();
+  let verified: { digest: string; screenshots: string[] } | undefined;
+  let failedCheck: { digest: string; reason: string } | undefined;
   const inspected = new Set<string>();
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
@@ -702,8 +703,7 @@ export default function (pi: ExtensionAPI) {
     requestSeq = requestTime = skillSeq = nudges = 0;
     reviewAtRequest = undefined;
     requirementsRevisionAtEvidence = undefined;
-    verified.clear();
-    failedChecks.clear();
+    verified = failedCheck = undefined;
     inspected.clear();
     missingReported = false;
     editSnapshot = -1;
@@ -724,10 +724,9 @@ export default function (pi: ExtensionAPI) {
     const sameFile = plan?.file === file;
     const previous = sameFile ? acceptedPlan : undefined;
     if (authorized) {
-      if (!next.addon) throw new Error("Set addon to the single target module's technical name.");
-      const target = sameFile ? plan?.addon ?? previous?.addon : undefined;
-      if (target && next.addon !== target) {
-        throw new Error(`This task targets ${target}. Use a separate task file for another addon.`);
+      const target = sameFile ? plan?.addons ?? previous?.addons : undefined;
+      if (target && JSON.stringify(next.addons) !== JSON.stringify(target)) {
+        throw new Error(`This task targets ${target.join(", ")}. Keep the addons and their order unchanged.`);
       }
       checkScope(next, previous);
     } else if (previous) {
@@ -742,7 +741,7 @@ export default function (pi: ExtensionAPI) {
     const prior = plan?.file === file ? plan.originalIds ?? acceptedPlan?.requirements.map(row => row.id) : undefined;
     const ids = new Set(current.requirements.map(row => row.id));
     const originalIds = prior && prior.length < ids.size && prior.every(id => ids.has(id)) ? prior : undefined;
-    plan = { file, digest: contractDigest(current), addon: current.addon, originalIds };
+    plan = { file, digest: contractDigest(current), addons: current.addons, originalIds };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
     if (task.status === "reopened") task = { ...task, file };
@@ -851,10 +850,13 @@ export default function (pi: ExtensionAPI) {
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
     if (!isRequirementsFile(file)) {
-      const target = plan?.addon ?? acceptedPlan?.addon;
-      const owner = target && addonDirectory(file);
-      if (owner && path.basename(owner) !== target) {
-        return { block: true, reason: `Edit only ${target}. Use ${path.basename(owner)} as a read-only reference.` };
+      const targets = plan?.addons ?? acceptedPlan?.addons;
+      if (targets) {
+        const resolved = canonical(file);
+        const owner = addonDirectory(resolved);
+        if ((owner && !targets.includes(owner)) || !targets.some(dir => resolved.startsWith(dir + path.sep))) {
+          return { block: true, reason: `Edit only ${targets.join(", ")}. Other paths are read-only references.` };
+        }
       }
       return;
     }
@@ -906,7 +908,7 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName === "read") noteSkillRead(abs);
       if (event.toolName === "describe_screenshot" && requestSeq && !inspected.has(abs)) {
         inspected.add(abs);
-        if (plan && [...verified.values()].some(pass => pass.screenshots.includes(abs))) {
+        if (plan && verified?.screenshots.includes(abs)) {
           requirementsRevisionAtEvidence = fileRevision(plan.file);
         }
       }
@@ -938,6 +940,10 @@ export default function (pi: ExtensionAPI) {
   const inFlight = () => task.status === "reopened" || lastEdit > 0 || requirementsTouched;
   const reposEdited = (fallbackCwd?: string) => {
     const roots = new Set<string>();
+    for (const dir of plan?.addons ?? []) {
+      const root = repoRoot(existsSync(dir) ? dir : path.dirname(dir));
+      if (root) roots.add(root);
+    }
     for (const dir of editedDirs) {
       const root = repoRoot(dir);
       if (root) roots.add(root);
@@ -957,7 +963,7 @@ export default function (pi: ExtensionAPI) {
   // and screenshot bookkeeping here, independent of command execution.
   pi.events.on(REVIEW_CONTEXT, data => {
     if (!inTask()) return;
-    (data as ReviewRequest).resolve = (addon, cwd) => {
+    (data as ReviewRequest).resolve = (selected, cwd) => {
       const file = currentFile();
       if (!file) throw new Error("Missing task requirements.");
       const rejection = syncPlan();
@@ -968,31 +974,27 @@ export default function (pi: ExtensionAPI) {
           : "Restore the original contract before verification.");
         throw new Error(`Unregistered change in ${file}. ${reason}`);
       }
-      if (current.addon && path.basename(addon) !== current.addon) {
-        throw new Error(`This task targets ${current.addon}. Use its addon directory.`);
+      if (selected.some(dir => !current.addons.includes(dir))) {
+        throw new Error(`This task targets ${current.addons.join(", ")}. Use only declared addon paths.`);
       }
       const generation = reviewGeneration;
       const since = requestSeq;
       return {
+        addons: current.addons,
         base: current.base.commit,
         roots: reposEdited(cwd),
         invalidate() {
-          verified.delete(addon);
-          failedChecks.delete(addon);
+          verified = failedCheck = undefined;
         },
         record(digest, outcome) {
           if (!since || since !== requestSeq || generation !== reviewGeneration || !inTask()) return;
           if ("reason" in outcome) {
-            failedChecks.set(addon, { digest, reason: clip(outcome.reason.split("\n")[0], 500) });
+            failedCheck = { digest, reason: clip(outcome.reason.split("\n")[0], 500) };
             return;
           }
-          verified.set(addon, { digest, screenshots: outcome.screenshots });
+          verified = { digest, screenshots: outcome.screenshots };
           requirementsRevisionAtEvidence = fileRevision(file);
           for (const image of outcome.screenshots) inspected.delete(image);
-          if (!editedDirs.has(addon)) {
-            editedDirs.add(addon);
-            persist();
-          }
         },
       };
     };
@@ -1030,9 +1032,10 @@ export default function (pi: ExtensionAPI) {
       steps.push(text);
     };
     try {
-      const { addons, touchedAddons, digest } = verificationScope(roots, current.base.commit);
-      if (touchedAddons.size > 1 || (current.addon && [...touchedAddons].some(dir => path.basename(dir) !== current.addon))) {
-        blocker(`Keep changes within ${current.addon ?? "one target addon"}. Check the diff from base.commit and preserve unrelated work.`);
+      const { addons, touchedAddons, files, digest } = verificationScope(roots, current.base.commit);
+      if ([...touchedAddons].some(dir => !current.addons.includes(dir)) ||
+          files.some(({ abs }) => !current.addons.some(dir => abs.startsWith(dir + path.sep)))) {
+        blocker(`Keep changes within ${current.addons.join(", ")}. Check the diff from base.commit and preserve unrelated work.`);
         return { problems, steps, review };
       }
       for (const root of new Set(addons.values())) {
@@ -1040,24 +1043,17 @@ export default function (pi: ExtensionAPI) {
           blocker("Commit intended changes and check git status in " + root);
         }
       }
-      let needsRun = false;
-      const images: string[] = [];
-      for (const addon of addons.keys()) {
-        const pass = verified.get(addon);
-        if (pass?.digest !== digest) {
-          needsRun = true;
-          const failure = failedChecks.get(addon);
-          const run = `Run odoo_verify with addon=${addon}, database=test_${path.basename(addon)} on the final changes. ` +
-            "Use visual=true for UI requirements.";
-          if (failure?.digest === digest) {
-            blocker(`odoo_verify failed: ${failure.reason}. Diagnose and fix the failure. ${run}`,
-              addon + ":" + failure.reason.split(" (")[0]);
-          } else {
-            blocker(run);
-          }
-          continue;
+      const needsRun = addons.size > 0 && verified?.digest !== digest;
+      const images = needsRun ? [] : verified?.screenshots.filter(image => !inspected.has(image)) ?? [];
+      if (needsRun) {
+        const run = `Run odoo_verify with addons=${JSON.stringify(current.addons)}, database=test_${path.basename(current.addons[0])} on the final changes. ` +
+          "Use visual=true for UI requirements.";
+        if (failedCheck?.digest === digest) {
+          blocker(`odoo_verify failed: ${failedCheck.reason}. Diagnose and fix the failure. ${run}`,
+            failedCheck.reason.split(" (")[0]);
+        } else {
+          blocker(run);
         }
-        images.push(...pass.screenshots.filter(image => !inspected.has(image)));
       }
       const conditionalRun = mayNeedFix && addons.size > 0 && !needsRun;
       if (conditionalRun) {

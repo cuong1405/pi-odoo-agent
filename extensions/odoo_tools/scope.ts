@@ -1,19 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 // Pi loads extensions separately. Exchange the live review context over its
 // event bus, never via model inputs, persisted tool messages or module globals.
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
+  addons: string[];
   base: string;
   roots: Set<string>;
   invalidate: () => void;
   record: (digest: string, outcome: { screenshots: string[] } | { reason: string }) => void;
 };
 export type ReviewRequest = {
-  resolve?: (addon: string, cwd: string) => ReviewContext;
+  resolve?: (addons: string[], cwd: string) => ReviewContext;
 };
 
 export function git(root: string, args: string[]): string | undefined {
@@ -30,6 +31,34 @@ export function git(root: string, args: string[]): string | undefined {
 
 export function repoRoot(dir: string): string | undefined {
   return existsSync(dir) ? git(dir, ["rev-parse", "--show-toplevel"])?.trim() : undefined;
+}
+
+/** Resolve existing ancestors too, so new addon paths cannot escape through a symlink. */
+export function canonical(file: string): string {
+  if (existsSync(file)) return realpathSync(file);
+  return path.join(canonical(path.dirname(file)), path.basename(file));
+}
+
+export function addonRoot(addons: string[], checkout: string): string {
+  if (!Array.isArray(addons) || !addons.length) throw new Error("Supply addons as a nonempty array.");
+  const names = new Set<string>();
+  const roots = new Set<string>();
+  for (const dir of addons) {
+    const name = path.basename(dir);
+    if (!path.isAbsolute(dir) || canonical(dir) !== dir || !/^[a-z_][a-z0-9_]{0,57}$/.test(name) ||
+        ["all", "base"].includes(name) || dir === checkout || dir.startsWith(checkout + path.sep)) {
+      throw new Error("Use canonical absolute custom addon paths in addons.");
+    }
+    if (names.has(name) || addons.some(other => dir.startsWith(other + path.sep))) {
+      throw new Error("Use distinct, non-overlapping addons with unique module names.");
+    }
+    names.add(name);
+    const root = repoRoot(existsSync(dir) ? dir : path.dirname(dir));
+    if (!root) throw new Error("Each addon must belong to a Git repository.");
+    roots.add(root);
+  }
+  if (roots.size !== 1) throw new Error("Keep all addons in one Git repository.");
+  return [...roots][0];
 }
 
 /** Files changed since `base` (committed, uncommitted and untracked), per repo root. */
@@ -73,5 +102,5 @@ export function verificationScope(roots: Set<string>, base: string) {
     hash.update(JSON.stringify([abs, existsSync(abs) ? createHash("sha256").update(readFileSync(abs)).digest("hex") : null]));
     if (dir && existsSync(path.join(dir, "__manifest__.py"))) addons.set(dir, root);
   }
-  return { addons, touchedAddons, digest: hash.digest("hex") };
+  return { addons, touchedAddons, files, digest: hash.digest("hex") };
 }

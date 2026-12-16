@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -55,7 +54,7 @@ async function harness(t, {
     execFileSync("git", ["init", "-q", repo]);
     execFileSync("git", ["-C", repo, "-c", "user.name=Review Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Base"]);
     const task = structuredClone(example);
-    task.addon = path.basename(repo);
+    task.addons = [repo];
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     configureTask?.(task);
@@ -461,7 +460,7 @@ async function addonFixture(t) {
     };
     h.commit();
     await h.saveReview({ ...h.review(), reviewedFiles: ["__manifest__.py", "models/loan.py"] });
-    h.params = { addon: h.repo, database: "test_repo" };
+    h.params = { addons: [h.repo], database: "test_repo" };
     h.report = { module: "repo", checks: ["passed"], log: "/logs/qa.json", commands: ["odoo-bin -u repo"], screenshots: [] };
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
@@ -534,7 +533,7 @@ test("a business failure after a passing suite explains when to rerun it", async
 
 test("a green JSON review and static checks cannot substitute for the final suite", async t => {
     const h = await addonFixture(t);
-    await h.verify({ addon: h.repo });
+    await h.verify({ addons: [h.repo] });
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
@@ -564,7 +563,7 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     let calls = 0;
     h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
     for (const database of ["pouet", "test_a,pouet", "test_a --dev=all", ""]) {
-        await assert.rejects(h.verify({ addon: h.repo, database }), /database.*test_<module>/);
+        await assert.rejects(h.verify({ addons: [h.repo], database }), /database.*test_<module>/);
     }
     assert.equal(calls, 0);
     await assert.rejects(h.verify(h.params), /never imported/);
@@ -685,41 +684,10 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
     assert.equal(h.state().status, "complete");
 });
 
-async function legacyPlan(h) {
-    const old = structuredClone(h.task);
-    delete old.addon;
-    old.scope[0].examples = ["retired-skill/examples/orm.md"];
-    old.planningReads.push(...old.scope[0].examples);
-    old.assumptions = ["The baseline may require a substitute fixture."];
-    const { review, ...contract } = old;
-    const sorted = JSON.stringify(contract, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
-    h.entries.at(-1).data.plan = { file: h.file, digest: createHash("sha256").update(sorted).digest("hex") };
-    writeFileSync(h.file, JSON.stringify(old));
-    await h.reload();
-    return old;
-}
-
-test("the CRM baseline discovery updates an older plan in place without starting review", async t => {
+test("an injected script can update the baseline before upgrade and verification", async t => {
     const h = await harness(t, { planning: true });
-    const old = await legacyPlan(h);
-    const verified = ["Original addon installed. Upgrade from the populated CRM baseline."];
-    assert.equal(await h.editPlan(JSON.stringify(old.assumptions), JSON.stringify(verified)), undefined);
-    assert.deepEqual(JSON.parse(readFileSync(h.file)), { ...old, assumptions: verified });
-    assert.equal(h.messages.length, 0);
-    await h.reload();
-    const bound = { ...old, assumptions: verified, addon: "leo_crm_zalo" };
-    assert.match(await h.write(h.file, JSON.stringify(bound)), /contract field addon/);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    assert.equal(await h.write(h.file, JSON.stringify(bound)), undefined);
-    assert.match(await h.write(h.file, JSON.stringify(old)), /contract field addon/);
-});
-
-test("an injected script binds the legacy CRM plan before upgrade and verification", async t => {
-    const h = await harness(t, { planning: true });
-    const old = await legacyPlan(h);
-    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    const updated = { ...old, addon: "repo", assumptions: ["Installed baseline"], changes: ["Verified CRM registry"] };
+    const updated = { ...h.task, assumptions: ["Installed baseline"], changes: ["Verified CRM registry"] };
     await h.scriptPlan(updated);
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     const calls = [];
@@ -728,9 +696,9 @@ test("an injected script binds the legacy CRM plan before upgrade and verificati
         calls.push(check ? "verify" : JSON.parse(args.at(-1)).action);
         return { code: 0, stdout: check ? JSON.stringify({ module: "repo", checks: ["static"], screenshots: [] }) : "OK" };
     };
-    await h.tools.odoo_module({ addon: h.repo, action: "upgrade" });
+    await h.tools.odoo_module({ addons: [h.repo], action: "upgrade" });
     await h.reload();
-    await h.verify({ addon: h.repo });
+    await h.verify({ addons: [h.repo] });
     assert.deepEqual(calls, ["upgrade", "verify"]);
     assert.equal(h.messages.length, 0);
 });
@@ -740,7 +708,7 @@ test("an injected script can revise commitments once and cannot switch the targe
     const digest = () => h.entries.at(-1).data.plan.digest;
     const before = digest();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    await h.scriptPlan({ ...h.task, addon: "other" });
+    await h.scriptPlan({ ...h.task, addons: [path.join(h.repo, "other")] });
     assert.equal(digest(), before);
     const revised = structuredClone(h.task);
     revised.acceptance.push("Show the refusal to the portal user.");
@@ -771,7 +739,7 @@ test("a stale or failed script requires a successful save under the injection", 
     await h.emit("tool_call", readOnly);
     await h.emit("tool_result", { ...readOnly, isError: false });
     assert.equal(h.entries.at(-1).data.plan.digest, before);
-    await h.scriptPlan({ ...revised, addon: "another" });
+    await h.scriptPlan({ ...revised, addons: [path.join(h.repo, "another")] });
     assert.equal(h.entries.at(-1).data.plan.digest, before, "Reload must preserve the original addon after a stale save");
     await h.scriptPlan(revised, true);
     await h.emit("tool_call", readOnly);
@@ -825,7 +793,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         plan => plan.task = "Different objective",
         plan => plan.base.branch = "other",
         plan => plan.base.commit = "abcdef0",
-        plan => plan.addon = "other",
+        plan => plan.addons = [path.join(h.repo, "other")],
         plan => plan.acceptance = [],
         plan => plan.outOfScope.push("Portal checks"),
         plan => plan.requirements[0].id = "replaced",
@@ -876,7 +844,7 @@ test("failed writes do not bind a revision and script additions get the same pro
     writeFileSync(h.file, JSON.stringify(h.task));
     await h.emit("tool_result", { toolName: "bash", input: { command: "replace task" }, isError: false });
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
-    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "status" }), /Keep contract requirement 1 and its checks intact/);
+    await assert.rejects(h.tools.odoo_module({ addons: [h.repo], action: "status" }), /Keep contract requirement 1 and its checks intact/);
     await h.finish();
     await h.finish();
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
@@ -904,33 +872,95 @@ test("passing additions cannot dilute the original 90 percent threshold", async 
     assert.notEqual(h.state().status, "complete");
 });
 
-test("the contract requires a usable single target and cannot switch it on resume", async t => {
+test("the contract requires a usable target list and cannot switch it on resume", async t => {
     const h = await harness(t, { planning: true });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     const alternate = path.join(path.dirname(h.file), "other_requirements.json");
-    for (const addon of [undefined, "all", "base", "addons/other", "repo,other", ["repo", "other"]]) {
-        const content = JSON.stringify({ ...h.task, addon });
+    for (const addons of [undefined, [], [h.repo, h.repo], [h.repo + "/../repo"], "all", "base", "addons/other", "repo,other", ["repo", "other"]]) {
+        const content = JSON.stringify({ ...h.task, addons });
         assert.match(await h.write(alternate, content), /addon/);
         assert.match(await h.write(h.file, content), /addon/);
     }
-    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, addon: "other" })), /targets repo/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, addons: [path.join(h.repo, "other")] })), /targets.*repo/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+});
+
+test("multi-addon scope stays pinned through reload and requires fresh shared evidence", async t => {
+    const h = await harness(t, { planning: true, configureTask(task) {
+        task.addons = ["fs_attachment", "fs_storage"].map(name => path.join(task.addons[0], name));
+    } });
+    const { addons } = h.task;
+    const database = "test_fs_attachment";
+    const reviewedFiles = [];
+    for (const dir of addons) {
+        assert.equal(await h.write(path.join(dir, "__manifest__.py"), "{}"), undefined);
+        reviewedFiles.push(path.basename(dir) + "/__manifest__.py");
+    }
+    const commit = () => {
+        execFileSync("git", ["-C", h.repo, "add", "."]);
+        execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "QA"]);
+    };
+    commit();
+    await h.reload();
+    const outside = path.join(h.root, "outside");
+    const duplicate = path.join(outside, "fs_storage");
+    execFileSync("git", ["init", "-q", outside]);
+    mkdirSync(duplicate);
+    writeFileSync(path.join(duplicate, "__manifest__.py"), "{}");
+    assert.match(await h.write(path.join(duplicate, "models.py"), ""), /Edit only/);
+    assert.match(await h.write(path.join(h.repo, "misc.py"), ""), /Edit only/);
+    await assert.rejects(h.tools.odoo_module({ addons: [duplicate], action: "status" }), /declared addon/);
+    await assert.rejects(h.tools.odoo_module({ addons: [addons[0], duplicate], action: "status" }), /one Git/);
+    await assert.rejects(h.tools.odoo_test({ addons, file: "tests/test_example.py" }), /one addon/);
+    for (const invalid of [[], ["fs_storage"], [addons[1], addons[1]], [addons[1], duplicate]]) {
+        await assert.rejects(h.tools.odoo_module({ addons: invalid, action: "status" }), /addon/);
+    }
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    const review = { ...h.review(), reviewedFiles };
+    for (const partial of [[addons[1]], [...addons].reverse()]) {
+        await assert.rejects(h.verify({ addons: partial, database }), /all contract addons/);
+    }
+    h.exec = (_cmd, args) => {
+        if (args.some(arg => arg.endsWith("operations.py"))) {
+            assert.deepEqual(JSON.parse(args.at(-3)), { addons: [addons[1]], database });
+            return { code: 0, stdout: "OK" };
+        }
+        assert.deepEqual(args.slice(args.indexOf("--base") - 2, args.indexOf("--base")), addons);
+        return { code: 0, stdout: JSON.stringify({ module: "fs_attachment,fs_storage", checks: ["suite"], log: "qa", screenshots: [] }) };
+    };
+    await h.verify({ addons, database });
+    await h.tools.odoo_shell({ addons: [addons[1]], code: "env.cr.commit()" });
+    await h.saveReview(review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify.*fs_attachment.*fs_storage.*test_fs_attachment/);
+    await h.verify({ addons, database });
+    await h.write(path.join(addons[1], "__manifest__.py"), "{'name': 'Changed'}");
+    commit();
+    await h.saveReview(review);
+    await h.finish();
+    assert.notEqual(h.state().status, "complete");
+    await h.verify({ addons, database });
+    await h.saveReview(review);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
 });
 
 test("a dependency remains readable but cannot become a target through edits, tools or Git", async t => {
     const h = await addonFixture(t);
     const other = path.join(h.repo, "addons", "other");
     const manifest = path.join(other, "__manifest__.py");
-    assert.match(await h.write(manifest, "{}"), /Edit only repo/);
+    assert.match(await h.write(manifest, "{}"), /Edit only.*repo/);
     mkdirSync(other, { recursive: true });
     writeFileSync(manifest, "{}");
     assert.equal(await h.emit("tool_call", { toolName: "read", input: { path: manifest } }), undefined);
-    assert.match(await h.write(path.join(other, "models/lead.py"), "# change"), /Edit only repo/);
-    await assert.rejects(h.tools.odoo_module({ addon: other, action: "status" }), /targets repo/);
+    assert.match(await h.write(path.join(other, "models/lead.py"), "# change"), /Edit only.*repo/);
+    await assert.rejects(h.tools.odoo_module({ addons: [other], action: "status" }), /targets.*repo/);
     h.task.review.reviewedFiles.push("addons/other/__manifest__.py");
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Keep changes within repo/);
+    assert.match(h.messages.at(-1).content, /Keep changes within.*repo/);
     assert.notEqual(h.state().status, "complete");
     await h.emit("before_agent_start", { messageType: "user", prompt: "Unrelated question" });
     assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
@@ -944,7 +974,7 @@ test("an in-scope discovery proceeds through verification and review without an 
     h.task.assumptions.push("Confirmed the populated database has a pending loan.");
     h.task.requirements[0].checks.push("Check the loan after upgrade.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    await h.verify({ addon: h.repo });
+    await h.verify({ addons: [h.repo] });
     await h.finish();
     const requests = h.messages.length;
     await h.read(reviewSkill);
@@ -1100,7 +1130,7 @@ test("voluntary verification uses only working changes and never submits task ev
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.notEqual(head, h.task.base.commit);
-    await assert.rejects(h.verify({ addon: h.repo }), /No changed addon/);
+    await assert.rejects(h.verify({ addons: [h.repo] }), /No changed addon/);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     h.exec = (_cmd, args) => {
         assert.equal(args[args.indexOf("--base") + 1], head);
@@ -1130,13 +1160,13 @@ test("Odoo tools share the workspace config and let it supply addon discovery", 
         configs.push(args.find(arg => arg.startsWith("ODOO_RC=")));
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
-    await h.tools.odoo_module({ addon, action: "status" });
+    await h.tools.odoo_module({ addons: [addon], action: "status" });
     await h.verify(h.params);
-    await h.tools.odoo_shell({ addon, code: "print(env.user)" });
+    await h.tools.odoo_shell({ addons: [addon], code: "print(env.user)" });
     const config = "ODOO_RC=" + h.config;
     assert.deepEqual(configs, [config, config, config]);
     rmSync(h.config);
-    await assert.rejects(h.tools.odoo_module({ addon, action: "status" }), /readable Odoo configuration/);
+    await assert.rejects(h.tools.odoo_module({ addons: [addon], action: "status" }), /readable Odoo configuration/);
     assert.equal(configs.length, 3);
 });
 
@@ -1148,17 +1178,17 @@ test("Pi tool arguments reach the runner in native form", async t => {
         calls.push(JSON.parse(args.at(-1)));
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_module({ addon, action: "status", args: null });
-    await h.tools.odoo_module({ addon, action: "status", args: [] });
-    await h.tools.odoo_module({ addon, action: "list", args: [] });
-    await h.tools.odoo_module({ addon, action: "uninstall", args: ["--disposable=false"] });
-    await h.tools.odoo_module({ addon, action: "install", args: ["--with-demo=false", "--load-language=vi_VN"] });
-    await h.tools.odoo_i18n({ addon, action: "import", args: ["--language=vi", "--file=i18n/vi.po"] });
-    await h.tools.odoo_db({ addon, action: "load", args: ["--archive=/tmp/QA archive.zip", "--neutralize"] });
-    await h.tools.odoo_source({ addon, action: "upgrade_code", args: ["--from=19.0", "--glob=**/*.xml"] });
-    await h.tools.odoo_test({ addon, test_tags: "slow", debug: "odoo.http" });
+    await h.tools.odoo_module({ addons: [addon], action: "status", args: null });
+    await h.tools.odoo_module({ addons: [addon], action: "status", args: [] });
+    await h.tools.odoo_module({ addons: [addon], action: "list", args: [] });
+    await h.tools.odoo_module({ addons: [addon], action: "uninstall", args: ["--disposable=false"] });
+    await h.tools.odoo_module({ addons: [addon], action: "install", args: ["--with-demo=false", "--load-language=vi_VN"] });
+    await h.tools.odoo_i18n({ addons: [addon], action: "import", args: ["--language=vi", "--file=i18n/vi.po"] });
+    await h.tools.odoo_db({ addons: [addon], action: "load", args: ["--archive=/tmp/QA archive.zip", "--neutralize"] });
+    await h.tools.odoo_source({ addons: [addon], action: "upgrade_code", args: ["--from=19.0", "--glob=**/*.xml"] });
+    await h.tools.odoo_test({ addons: [addon], test_tags: "slow", debug: "odoo.http" });
     for (const jobs of ["2", "auto"]) {
-        await h.tools.odoo_populate({ addon, action: "generate", args: ["--blueprint=loan.demo", "--seed=0", "--jobs=" + jobs] });
+        await h.tools.odoo_populate({ addons: [addon], action: "generate", args: ["--blueprint=loan.demo", "--seed=0", "--jobs=" + jobs] });
     }
     assert.deepEqual(calls, [
         { action: "status" },
@@ -1180,24 +1210,24 @@ test("invalid calls never launch a runner or invalidate completed verification",
     h.exec = () => assert.fail("invalid calls must never launch");
     const addon = h.repo;
     await assert.rejects(h.tools.odoo_module({
-        addon, action: "status", with_demo: false, skip_auto_install: false, load_language: [],
+        addons: [addon], action: "status", with_demo: false, skip_auto_install: false, load_language: [],
         i18n_overwrite: false, pre_upgrade_scripts: [], dry_run: false, outdated: false, disposable: false,
     }), /with_demo/);
     await assert.rejects(h.tools.odoo_module({
-        addon, action: "status", args: ["--load-language=vi_VN", "--disposable=false"],
+        addons: [addon], action: "status", args: ["--load-language=vi_VN", "--disposable=false"],
     }), /status: omit load_language, disposable/);
-    await assert.rejects(h.tools.odoo_module({ addon, action: "upgrade", args: ["--with-demo=false"] }), /with_demo/);
+    await assert.rejects(h.tools.odoo_module({ addons: [addon], action: "upgrade", args: ["--with-demo=false"] }), /with_demo/);
     await assert.rejects(h.tools.odoo_populate({
-        addon, action: "duplicate", args: ["--models=res.partner", "--factors=2", "--factors=3"],
+        addons: [addon], action: "duplicate", args: ["--models=res.partner", "--factors=2", "--factors=3"],
     }), /one factor per model/);
     for (const args of [["--db=test_other"], ["--with-demo", "--with-demo=false"], ["--with-demo=maybe"]]) {
-        await assert.rejects(h.tools.odoo_module({ addon, action: "install", args }));
+        await assert.rejects(h.tools.odoo_module({ addons: [addon], action: "install", args }));
     }
     await assert.rejects(h.tools.odoo_populate({
-        addon, action: "generate", args: ["--blueprint=loan.demo", "--seed=0x10"],
+        addons: [addon], action: "generate", args: ["--blueprint=loan.demo", "--seed=0x10"],
     }), /Invalid numeric value for --seed/);
     await assert.rejects(h.tools.odoo_server({
-        addon, action: "stop", args: ["--max-cron-threads=0"],
+        addons: [addon], action: "stop", args: ["--max-cron-threads=0"],
     }), /stop: omit max_cron_threads/);
     await h.saveReview(h.task.review);
     await h.finish();
@@ -1213,11 +1243,11 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
             assert.equal(command, "env");
             assert.ok(args.some(arg => arg.endsWith("/odoo_tools/operations.py")));
             assert.equal(args.at(-4), tool);
-            assert.equal(args.at(-3), addon);
+            assert.deepEqual(JSON.parse(args.at(-3)), { addons: [addon], database: "test_repo" });
             assert.deepEqual(JSON.parse(args.at(-1)), input);
             return { code: 0, stdout: "OK" };
         };
-        return h.tools[tool]({ addon, ...input });
+        return h.tools[tool]({ addons: [addon], ...input });
     };
     await run("odoo_test", { selector: "TestLoan.test_read" });
     await h.finish();
@@ -1241,12 +1271,12 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
 test("verification is bound to the addon database and active contract", async t => {
     const h = await addonFixture(t);
     h.exec = () => assert.fail("invalid scope must never start a process");
-    await assert.rejects(h.tools.odoo_server({ addon: h.repo, action: "stop" }), /No server owned/);
+    await assert.rejects(h.tools.odoo_server({ addons: [h.repo], action: "stop" }), /No server owned/);
     await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /test_repo/);
-    await assert.rejects(h.verify({ addon: h.repo, visual: true }), /database/);
+    await assert.rejects(h.verify({ addons: [h.repo], visual: true }), /database/);
     h.task.task = "Replace the task";
     writeFileSync(h.file, JSON.stringify(h.task));
-    await assert.rejects(h.tools.odoo_module({ addon: h.repo, action: "install" }), /original contract/);
+    await assert.rejects(h.tools.odoo_module({ addons: [h.repo], action: "install" }), /original contract/);
 });
 
 test("JavaScript previews use the pinned base and native shell code invalidates review evidence", async t => {
@@ -1257,12 +1287,12 @@ test("JavaScript previews use the pinned base and native shell code invalidates 
     const calls = [];
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
-        assert.equal(args.at(-3), addon);
+        assert.deepEqual(JSON.parse(args.at(-3)), { addons: [addon], database: "test_repo" });
         calls.push([args.at(-4), JSON.parse(args.at(-1))]);
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_source({ addon, action: "lint-diff" });
-    await h.tools.odoo_shell({ addon, code, user: "base.user_demo" });
+    await h.tools.odoo_source({ addons: [addon], action: "lint-diff" });
+    await h.tools.odoo_shell({ addons: [addon], code, user: "base.user_demo" });
     assert.deepEqual(calls, [
         ["odoo_source", { action: "lint-diff", base: h.task.base.commit }],
         ["odoo_shell", { code, user: "base.user_demo" }],
@@ -1286,13 +1316,13 @@ test("failed focused replay invalidates full evidence even without a source edit
     const h = await addonFixture(t);
     await h.verify(h.params);
     h.exec = () => ({ code: 1, stderr: "TestLoan.test_read failed" });
-    await assert.rejects(h.tools.odoo_test({ addon: h.repo, selector: "TestLoan.test_read" }), /test_read failed/);
+    await assert.rejects(h.tools.odoo_test({ addons: [h.repo], selector: "TestLoan.test_read" }), /test_read failed/);
     await h.saveReview(h.task.review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });
 
-test("the injected requirements skill reaches a bounded review with native Odoo evidence", {
+for (const multi of [false, true]) test(`the injected requirements skill reaches a bounded review with native Odoo evidence (${multi ? "two addons" : "one addon"})`, {
     skip: !process.env.PI_ODOO_E2E_WORKSPACE,
 }, async t => {
     const workspace = process.env.PI_ODOO_E2E_WORKSPACE;
@@ -1307,6 +1337,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
         planning: true,
         taskPrompt,
         configureTask(task) {
+            if (multi) task.addons = ["repo", "storage"].map(name => path.join(task.addons[0], name));
             task.task = requirement;
             task.acceptance = [requirement];
             task.requirements[0] = {
@@ -1359,6 +1390,32 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
             "",
         ].join("\n"),
     };
+    if (multi) {
+        const storage = {
+            "__init__.py": "",
+            "__manifest__.py": "{'name': 'Storage', 'author': 'QA', 'license': 'LGPL-3', 'depends': ['qa_dependency'], 'data': ['data.xml']}\n",
+            "data.xml": '<odoo><record id="category" model="res.partner.category"><field name="name">QA storage</field></record></odoo>\n',
+            "tests/__init__.py": "from . import test_storage\n",
+            "tests/test_storage.py": [
+                "from odoo.tests.common import TransactionCase",
+                "",
+                "",
+                "class TestStorage(TransactionCase):",
+                "    def test_category(self):",
+                "        self.assertEqual(self.env.ref('storage.category').name, 'QA storage')",
+                "",
+            ].join("\n"),
+        };
+        files["__manifest__.py"] = files["__manifest__.py"].replace("qa_dependency", "storage");
+        files["tests/test_upgrade.py"] = files["tests/test_upgrade.py"].replace(
+            "('name', '=', 'Pi review QA partner')", "('category_id', 'in', self.env.ref('storage.category').ids)",
+        );
+        for (const file of Object.keys(files)) {
+            files["repo/" + file] = files[file];
+            delete files[file];
+        }
+        for (const [file, content] of Object.entries(storage)) files["storage/" + file] = content;
+    }
     for (const [file, content] of Object.entries(files)) {
         assert.equal(await h.write(path.join(h.repo, file), content), undefined);
     }
@@ -1368,7 +1425,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
     const baselineLog = path.join(h.root, "baseline.log");
     writeFileSync(h.config, [
         "[options]",
-        "addons_path = " + enterprise + "," + path.dirname(h.repo),
+        "addons_path = " + enterprise + "," + path.dirname(h.task.addons[0]),
         "db_host = " + socket,
         "db_name = pi_unrelated_db",
         "data_dir = " + path.join(h.root, "data"),
@@ -1378,11 +1435,16 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
         "http_interface = 0.0.0.0",
         "list_db = True",
     ].join("\n") + "\n");
-    const target = { addon: h.repo };
+    const target = { addons: h.task.addons };
     const params = { ...target, database: "test_repo" };
     const status = await h.tools.odoo_module({ ...target, action: "status" });
     assert.match(status.content[0].text, /test_repo absent/);
     await h.tools.odoo_module({ ...target, action: "install" });
+    if (multi) {
+        await h.tools.odoo_module({ ...target, action: "upgrade" });
+        const focused = await h.tools.odoo_test({ addons: [target.addons[1]], selector: "TestStorage.test_category" });
+        assert.match(focused.content[0].text, /1 executed/);
+    }
     // A stale rc file must not change the connection or paths after install.
     env.ODOO_ADDONS_PATH = checkout;
     env.ODOO_RC = path.join(h.root, ".odoorc");
@@ -1413,7 +1475,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
 
     await h.emit("before_agent_start", { messageType: "user", prompt: taskPrompt });
     await h.tools.odoo_shell({
-        ...target,
+        addons: target.addons.slice(-1),
         log_handler: ["odoo.sql_db:DEBUG"],
         log_level: "debug",
         code: [
@@ -1421,7 +1483,8 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
             "assert env['ir.module.module'].search([('name', '=', 'qa_dependency')]).state == 'installed'",
             "assert 'odoo.sql_db:DEBUG' in odoo.tools.config['log_handler']",
             "assert odoo.tools.config['log_level'] == 'debug'",
-            "env['res.partner'].create({'name': 'Pi review QA partner'})",
+            multi ? "env['res.partner'].create({'name': 'Pi review QA partner', 'category_id': [(4, env.ref('storage.category').id)]})"
+                : "env['res.partner'].create({'name': 'Pi review QA partner'})",
             "env.cr.commit()",
         ].join("\n"),
     });
@@ -1430,7 +1493,7 @@ test("the injected requirements skill reaches a bounded review with native Odoo 
     await h.read(reviewSkill);
     await h.read(guideline);
     const result = await h.verify({ ...params, limit_time_real: 180, screenshots: "qa shots" });
-    assert.match(result.content[0].text, /suite 1/);
+    assert.match(result.content[0].text, multi ? /suite 2, repo: 1 executed, storage: 1 executed/ : /suite 1/);
     const verifyCall = nativeCalls.at(-1);
     assert.ok(verifyCall.includes("--limit-time-real=180"));
     assert.ok(verifyCall.includes("--screenshots=" + path.join(h.repo, "qa shots")));

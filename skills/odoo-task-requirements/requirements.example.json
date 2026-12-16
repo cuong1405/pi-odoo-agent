@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "task": "Protect confirmed loans",
-  "addon": "library",
+  "addons": ["/home/ubuntu/custom/addons/library"],
   "base": {
     "branch": "main",
     "commit": "0123456789abcdef0123456789abcdef01234567"

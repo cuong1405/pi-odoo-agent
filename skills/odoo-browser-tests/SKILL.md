@@ -26,8 +26,8 @@ to reproduce a failure. Pass a directory in `screencasts` for browser recordings
 `debug: ["odoo.http"]` for HTTP logs. Use `selector: "hoot"` for JS assertions.
 Stop any session-owned `odoo_server` before tests and final verification.
 
-For a UI requirement pass `visual: true` to `odoo_verify` with the addon and its
-populated task database. Name the class `Test<Module>Visual` so the runner selects
+For a UI requirement pass `visual: true` to `odoo_verify` with all contract `addons` in order
+and the shared populated database. Name the class `Test<Module>Visual` so the runner selects
 it separately from the normal suite. Keep the `HttpCase` class `post_install`.
 
 ## Capture

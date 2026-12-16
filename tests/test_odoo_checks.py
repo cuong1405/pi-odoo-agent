@@ -360,13 +360,42 @@ class OperationTest(unittest.TestCase):
     def test_focused_execution_needs_the_requested_test(self, _installed):
         started = ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...'
         for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('test_send', 'test_read'),
-                     started + '\n: skipped TestLoan.test_send : disabled'):
+                     started + '\n INFO test_probe odoo.addons.probe.tests.test_loan: skipped TestLoan.test_send : disabled'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'did not execute'):
                 lifecycle(Mock(return_value=text), 'probe', 'test_probe', 'run', 'TestLoan.test_send')
         for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
             run = Mock(return_value=started)
             self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan.test_send'))
             run.assert_called_once_with('focused', 'test_probe', *options, tags='/probe:TestLoan.test_send')
+
+    @patch('operations.installed')
+    @patch('operations.prerequisites')
+    @patch('operations.db.exist', return_value=True)
+    def test_module_and_server_use_their_native_multi_module_syntax(self, *_):
+        args = SimpleNamespace(database='test_probe')
+        run = Mock(return_value='OK')
+        operate('odoo_module', 'upgrade', {'action': 'upgrade'}, args, 'probe,storage', run)
+        run.assert_called_once_with('upgrade', 'test_probe', 'probe', 'storage', command=('module', 'upgrade'))
+        run.reset_mock()
+        lifecycle(run, 'probe,storage', 'test_probe', 'install')
+        run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
+        self.assertEqual(scoped_tags('probe,storage', ['-slow']), '/probe,/storage,-slow/probe,-slow/storage')
+        self.assertEqual(scoped_tags('probe,storage', ['*/storage:TestStorage']), '*/storage:TestStorage')
+        with self.assertRaises(ValueError):
+            scoped_tags('probe,storage', ['/other'])
+
+    @patch('operations.installed')
+    def test_same_named_skipped_test_in_another_addon(self, _installed):
+        run = Mock(return_value=(
+            ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...\n'
+            ' INFO test_probe odoo.addons.storage.tests.test_loan: skipped TestLoan.test_send : disabled'
+        ))
+        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', 'TestLoan.test_send')
+        self.assertIn('1 executed, 1 skipped', summary)
+        run.assert_called_once_with('focused', 'test_probe', '-u', 'probe,storage',
+                                    tags='/probe:TestLoan.test_send,/storage:TestLoan.test_send')
+        with self.assertRaisesRegex(ValueError, 'bad data'):
+            check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
 
     def test_hoot_requires_assertions_and_summarizes_both_browsers(self):
         with self.assertRaises(ValueError):

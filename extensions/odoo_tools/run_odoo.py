@@ -20,14 +20,16 @@ from odoo.tests.common import _find_executable
 
 
 def check_log(text, database, module, *, tests=True):
+    modules = module.split(',')
+    pattern = r'\b(?:' + '|'.join(map(re.escape, modules)) + r')\b'
     lines = text.splitlines()
     for i, line in enumerate(lines):
         source = re.search(r' (?:WARNING|ERROR) \S+ odoo\.addons\.(\w+)[.:]', line)
-        if source and source[1] not in {module, 'test_lint'} and not re.search(r': (?:FAIL|ERROR): |\b' + re.escape(module) + r'\b', line):
+        if source and source[1] not in {*modules, 'test_lint'} and not re.search(r': (?:FAIL|ERROR): |' + pattern, line):
             continue
         if re.search(r' (ERROR|CRITICAL) |^Traceback \(most recent call last\)', line):
             raise ValueError('\n'.join(lines[i:i + 24])[:1800])
-        if ' WARNING ' in line and re.search(rf'\b{re.escape(module)}\b', line) and not any(
+        if ' WARNING ' in line and re.search(pattern, line) and not any(
             noise in line for noise in ('collation version mismatch', 'markdown2 is not installed')
         ):
             raise ValueError(line)
@@ -44,9 +46,10 @@ def check_log(text, database, module, *, tests=True):
 
 def installed(database, name):
     with sql_db.db_connect(database).cursor() as cr:
-        cr.execute('SELECT state FROM ir_module_module WHERE name=%s', (name,))
-        if cr.fetchone() != ('installed',):
-            raise ValueError(f'Install {name} on {database} before running its suite')
+        for module in name.split(','):
+            cr.execute('SELECT state FROM ir_module_module WHERE name=%s', (module,))
+            if cr.fetchone() != ('installed',):
+                raise ValueError(f'Install {module} on {database} before running its suite')
 
 
 def prerequisites(database):
@@ -119,7 +122,7 @@ def runner(args, module, report, build):
             env['ODOO_BROWSER_BIN'] = browser
 
     def run(stage, database, *options, tags=None, command=(), script=None, env_overrides=None):
-        log = args.logs / f'{module}_{stage}_{uuid.uuid4().hex}.log'
+        log = args.logs / f'{module.split(",")[0]}_{stage}_{uuid.uuid4().hex}.log'
         entry = [str(checkout / 'odoo-bin')]
         if stage == 'install_lint':
             entry = [str(Path(__file__).with_name('scoped_lint.py')), module]
@@ -136,7 +139,7 @@ def runner(args, module, report, build):
             if testing:
                 # Odoo enables tests and stops after init whenever a test selector is set.
                 evidence_loggers = [
-                    'odoo.tests', f'odoo.addons.{module}.tests',
+                    'odoo.tests', *(f'odoo.addons.{name}.tests' for name in module.split(',')),
                     'odoo.addons.test_lint.tests', 'odoo.addons.web.tests', 'odoo.addons.base.tests',
                 ]
                 argv.extend(
@@ -185,7 +188,7 @@ def runner(args, module, report, build):
 
 def executed(text, module):
     starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', text)
-    skipped = re.findall(r': skipped (\w+\.\w+) :', text)
+    skipped = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: skipped (\w+\.\w+) :', text)
     return set(starts).difference(skipped), skipped
 
 
@@ -197,70 +200,77 @@ def hoot_result(text):
     return f'Hoot {sum(int(n) for n, _ in result)} tests, {sum(int(n) for _, n in result)} assertions'
 
 
-def verify(args, manifest, registry, changes, report, build):
-    module = manifest.name
-    addon = Path(manifest.path)
+def verify(args, targets, registry, report, build):
+    modules = ','.join(targets)
+    paths = {name: Path(manifest.path) for name, (manifest, _) in targets.items()}
+    hoot = {name for name, path in paths.items() if any((path / 'static/tests').rglob('*.test.js'))}
     if not db.exist(args.database):
         raise ValueError(f'Create and populate {args.database} with odoo_module install and odoo_shell first')
     prerequisites(args.database)
-    installed(args.database, module)
-    run = runner(args, module, report, build)
+    installed(args.database, modules)
+    run = runner(args, modules, report, build)
     test_options = server_options({key: value for key, value in vars(args).items() if value is not None})
     test_options += capture_options(vars(args))
-    # The install process scopes native checks to declarations from this addon.
+    # The install process scopes native checks to declarations from the selected addons.
     # Test the real task database separately, so lint counts can never satisfy the suite.
     scratch = 'test_pi_' + uuid.uuid4().hex
     db._create_empty_database(scratch)
     try:
         tags = [f'/test_lint:{cls}.{method}' for cls, method in registry]
         required = {f'{cls}.{method}' for cls, method in registry}
-        if any(p.suffix == '.xml' and 'static' not in p.relative_to(addon).parts for p in changes):
+        if any(p.suffix == '.xml' and 'static' not in p.relative_to(paths[name]).parts
+               for name, (_, changes) in targets.items() for p in changes):
             tags.append('migration/base:TestAllViews.test_views')
             required.add('TestAllViews.test_views')
-        hoot = any((addon / 'static/tests').rglob('*.test.js'))
         if hoot:
             tags.append('/web:HootSuite.test_check_suite')
             required.add('HootSuite.test_check_suite')
-        text = run('install_lint', scratch, '-i', f'{module},test_lint', '--without-demo', *test_options, tags=','.join(tags))
-        installed(scratch, module)
+        text = run('install_lint', scratch, '-i', f'{modules},test_lint', '--without-demo', *test_options, tags=','.join(tags))
+        installed(scratch, modules)
         started = set(re.findall(r': Starting (\w+\.\w+) \.\.\.', text))
         skipped = set(re.findall(r': skipped (\w+\.\w+) :', text))
         if missing := required - (started - skipped):
             raise ValueError(f'Native checks did not run ({report["logs"][-1]}): {sorted(missing)}')
-        if manifest.get('assets'):
-            script = Path(__file__).with_name('check_bundles.py').read_text()
-            run('assets', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
-        if manifest.get('demo'):
-            script = Path(__file__).with_name('check_demo.py').read_text()
-            run('demo', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
-        if any(p.suffix in ('.po', '.pot') for p in changes):
-            with tempfile.TemporaryDirectory() as directory:
-                pot = Path(directory) / f'{module}.pot'
-                run('export', scratch, module, '-o', str(pot), command=('i18n', 'export'))
-                if not pot.stat().st_size:
-                    raise ValueError(f'Empty translation export for {module}')
+        for module, (manifest, changes) in targets.items():
+            if manifest.get('assets'):
+                script = Path(__file__).with_name('check_bundles.py').read_text()
+                run('assets', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
+            if manifest.get('demo'):
+                script = Path(__file__).with_name('check_demo.py').read_text()
+                run('demo', scratch, '--no-http', command=('shell',), script=f'module = {module!r}\n' + script)
+            if any(p.suffix in ('.po', '.pot') for p in changes):
+                with tempfile.TemporaryDirectory() as directory:
+                    pot = Path(directory) / f'{module}.pot'
+                    run('export', scratch, module, '-o', str(pot), command=('i18n', 'export'))
+                    if not pot.stat().st_size:
+                        raise ValueError(f'Empty translation export for {module}')
     finally:
         db.drop(scratch)
 
     visuals = sorted({
-        node.name for source in (addon / 'tests').rglob('test_*.py')
+        (module, node.name) for module, addon in paths.items()
+        for source in (addon / 'tests').rglob('test_*.py')
         for node in ast.parse(source.read_bytes(), str(source)).body
         if isinstance(node, ast.ClassDef) and re.fullmatch(r'Test\w*Visual', node.name)
     })
     if args.visual and not visuals:
-        raise ValueError(f'{module} needs a Test...Visual class for the UI requirement')
-    tags = [f'/{module}', *(f'-:{cls}' for cls in visuals)]
-    suite = run('suite', args.database, '-u', module, *test_options, tags=','.join(tags))
-    # Cross-module Hoot wrappers can return early and inflate the Python result count.
-    ran, skipped = executed(suite, module)
-    if skipped:
-        report['checks'].append(f'Skipped: {skipped[:10]}')
-    if not ran and not hoot:
-        raise ValueError(f'No executed test from {module} in the module suite. {report["logs"][-1]}')
-    if hoot:
-        web = run('hoot', args.database, *test_options, tags=f'hoot/{module}')
-        report['checks'][-1] = hoot_result(web)
-    for cls in visuals:
+        raise ValueError(f'{modules} needs a Test...Visual class for the UI requirement')
+    tags = [f'/{name}' for name in targets]
+    tags.extend(f'-/{name}:{cls}' for name, cls in visuals)
+    suite = run('suite', args.database, '-u', modules, *test_options, tags=','.join(tags))
+    installed(args.database, modules)
+    for module in targets:
+        ran, skipped = executed(suite, module)
+        if not ran and module not in hoot:
+            raise ValueError(f'No executed test from {module} in the module suite. {report["logs"][-1]}')
+        report['checks'].append(f'{module}: {len(ran)} executed')
+        if skipped:
+            report['checks'].append(f'{module} skipped: {skipped[:10]}')
+        if module in hoot:
+            web = run('hoot', args.database, *test_options, tags=f'hoot/{module}')
+            report['checks'][-1] = hoot_result(web)
+
+    for module, cls in visuals:
         visual = run('visual', args.database, '-u', module, *test_options, tags=f'/{module}:{cls}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
         if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
@@ -268,7 +278,7 @@ def verify(args, manifest, registry, changes, report, build):
         report['screenshots'].extend(images)
 
     # Keep the command list and stage paths off the model's context.
-    log = args.logs / f'{module}_verify_{uuid.uuid4().hex}.json'
+    log = args.logs / f'{next(iter(targets))}_verify_{uuid.uuid4().hex}.json'
     log.write_text(json.dumps(report, indent=2))
     report.pop('commands')
     report.pop('logs')

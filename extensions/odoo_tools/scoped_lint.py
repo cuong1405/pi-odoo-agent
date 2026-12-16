@@ -4,12 +4,14 @@ import inspect
 import sys
 from collections import defaultdict
 from functools import partial, update_wrapper
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import odoo.cli
 from odoo import models
 from odoo.http import Controller
+from odoo.modules import Manifest
 from odoo.tests import loader
 
 
@@ -132,7 +134,17 @@ def scoped_method(case, module, method):
             method()
 
 
-def main(module):
+def scoped_modules(case, modules, method):
+    for module in modules:
+        if type(case).__name__ == 'HootSuite':
+            tests = Path(Manifest.for_addon(module).path) / 'static/tests'
+            if not any(tests.rglob('*.test.js')):
+                continue
+        with case.subTest(module=module):
+            scoped_method(case, module, method)
+
+
+def main(modules):
     discover = loader.get_module_test_cases
 
     def scoped_cases(source):
@@ -141,7 +153,7 @@ def main(module):
                 type(case).__name__, case._testMethodName,
             ) in {('TestAllViews', 'test_views'), ('HootSuite', 'test_check_suite')}:
                 method = getattr(case, case._testMethodName)
-                scoped = update_wrapper(partial(scoped_method, case, module, method), method)
+                scoped = update_wrapper(partial(scoped_modules, case, modules, method), method)
                 setattr(case, case._testMethodName, scoped)
             yield case
 
@@ -152,4 +164,4 @@ def main(module):
 
 
 if __name__ == '__main__':
-    main(sys.argv.pop(1))
+    main(sys.argv.pop(1).split(','))

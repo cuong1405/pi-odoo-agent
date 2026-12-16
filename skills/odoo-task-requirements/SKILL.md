@@ -1,7 +1,7 @@
 ---
 name: odoo-task-requirements
 description: >-
-  Start or resume a single-addon Odoo task, record its business requirements,
+  Start or resume an Odoo task in one repository, record its business requirements,
   and adapt the implementation plan as work reveals new facts.
 ---
 
@@ -32,7 +32,7 @@ The house rules live in the sibling skills, read fresh for every task:
 ## Process
 
 1. **Scope.** Read the whole prompt. Pin the base commit and target branch. Identify
-   one addon. Read its `__manifest__.py`, related code and recent commits. For a new
+   each addon in scope. Read each `__manifest__.py`, related code and recent commits. For a new
    addon, choose its technical name and `depends`. Inspect dependencies, overrides
    and consumers across Community, Enterprise and custom addons as read-only references.
 2. **Map.** Use the sibling skills' tables to map each file or area the task will
@@ -87,10 +87,12 @@ lowercase task slug with underscores. Read [the schema](requirements.schema.json
 and copy the structure of [the example](requirements.example.json). Write plain
 JSON without Markdown fences. Keep one file per task, outside the addon repository.
 
-Set `addon` to the technical name of the one target module, such as
-`leo_crm_zalo`. Map files relative to that addon. Inspect dependencies and
-their consumers as references. Keep `review` null until the gate requests it.
-Pi tools take the addon directory. The contract stores only its technical name.
+Set `addons` to a nonempty array of absolute module directory paths in one
+Git repository. Use canonical paths and unique technical names. List only
+modules in scope for edits. Other dependencies remain read-only. The first
+entry selects the shared `test_<module>` database. Keep the order fixed.
+For multiple addons use repository-relative scope paths so each area is
+unambiguous. Keep `review` null until the gate requests it.
 Plan the baseline and populated upgrade with `odoo_module`, representative
 ORM fixtures with `odoo_shell` and focused checks with `odoo_test` as applicable.
 Use the registered tool descriptions and the verification and browser skills to
@@ -126,8 +128,8 @@ when needed. Installed skills and the official checkout's `skills/` directory us
 relative paths; prefer the official guidelines if installed copies differ.
 
 Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
-Run `odoo_verify` after the review request with the addon directory and
-`database: "test_<module>"`. For UI work add `visual: true` and inspect every
+Run `odoo_verify` after the review request with the entire `addons` array in order
+and `database: "test_<first_module>"`. For UI work add `visual: true` and inspect every
 returned PNG with `describe_screenshot`. Save the review after those checks.
 
 - `results`: exactly one entry per requirement ID, with boolean `passes` and concrete
@@ -172,11 +174,11 @@ Continue in the same turn. Keep only details useful to the next step.
 
 - Replace disproven `assumptions` with verified facts. For example, once the
   original addon installs, record the populated upgrade baseline.
-- Revise `scope` within the target addon. Read relevant guidelines
+- Revise `scope` within the declared addons. Read relevant guidelines
   before working in a new area and add their paths to `planningReads`.
 - Add checks to existing rows or add a requirement with a new ID for a
   newly discovered business case. Keep all existing IDs, priorities, sources,
-  descriptions and checks. Preserve the task, addon, Git base, acceptance
+  descriptions and checks. Preserve the task, addons, Git base, acceptance
   criteria and exclusions. Append material decisions and reasons to `changes`.
 - When a user changes a commitment, repeat the planning passes for the affected
   areas and save the complete revision with `review` reset to `null` in one

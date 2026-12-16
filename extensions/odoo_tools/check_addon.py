@@ -215,7 +215,7 @@ def native_checks(manifest, changes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('addon', type=Path)
+    parser.add_argument('addons', type=Path, nargs='+')
     parser.add_argument('--base', required=True)
     parser.add_argument('--database', help='Run full verification with an upgrade on this installed test database')
     parser.add_argument('--logs', type=Path, default=CHECKOUT.parent / 'log')
@@ -227,13 +227,13 @@ def main():
     parser.add_argument('--screencasts', type=Path)
     parser.add_argument('--visual', action='store_true', help='Require a visual class and screenshots')
     args = parser.parse_args()
-    addon = args.addon.resolve(strict=True)
+    addons = [path.resolve(strict=True) for path in args.addons]
     if not re.fullmatch(r'[0-9a-f]{7,40}', args.base):
         parser.error('expected the task base commit hash')
     if args.database is not None:
-        if args.database != f'test_{addon.name}' or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
+        if args.database != f'test_{addons[0].name}' or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
             parser.error('expected a test database named test_<module>')
-        if not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) or (args.port is not None and not 0 < args.port <= 65535):
+        if any(not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) for addon in addons) or (args.port is not None and not 0 < args.port <= 65535):
             parser.error('invalid addon name or port')
         tools.config.parse_config(['-d', args.database], setup_logging=False)
         if tools.config['db_system'] == 'pouet' or tools.config['db_template'] == 'pouet':
@@ -243,21 +243,24 @@ def main():
         for root in (*tools.config['addons_path'], tools.config.addons_community_dir):
             if root not in odoo.addons.__path__:
                 odoo.addons.__path__.append(root)
-    manifest = Manifest.for_addon(addon.name)
-    if not manifest or Path(manifest.path).resolve() != addon:
-        raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
-                         f'Check addons_path in {tools.config["config"]}.')
-    changes = changed_files(addon, args.base)
-    files = {p for p in changes if p.is_file()}
-    compile_and_lint(addon, args.base, files)
-    check_assets(addon, args.base, files, manifest)
-    native_checks(manifest, changes)
-    report = {'module': addon.name, 'checks': ['static checks passed'], 'screenshots': []}
+    targets = {}
+    for addon in addons:
+        manifest = Manifest.for_addon(addon.name)
+        if not manifest or Path(manifest.path).resolve() != addon:
+            raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
+                             f'Check addons_path in {tools.config["config"]}.')
+        changes = changed_files(addon, args.base)
+        files = {p for p in changes if p.is_file()}
+        compile_and_lint(addon, args.base, files)
+        check_assets(addon, args.base, files, manifest)
+        native_checks(manifest, changes)
+        targets[addon.name] = (manifest, changes)
+    report = {'module': ','.join(targets), 'checks': ['static checks passed'], 'screenshots': []}
     if args.database:
         registry = [case.id().split('.')[-2:] for stage, case in lint_cases() if stage == 'registry']
         if not registry:
             parser.error('no native test_lint registry cases discovered')
-        verify(args, manifest, registry, changes, report, BUILD)
+        verify(args, targets, registry, report, BUILD)
     sys.stdout.write(json.dumps(report) + '\n')
 
 

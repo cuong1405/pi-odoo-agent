@@ -4,11 +4,12 @@ Checked against [Community 530bc278](https://github.com/odoo/odoo/tree/530bc2789
 and the [Odoo 20 CLI reference](https://www.odoo.com/documentation/20.0/developer/reference/cli.html).
 The checkout defines 16 commands and 14 subcommands. The tables account for
 their arguments, including options that belong to the host environment or
-fall outside one addon's development workflow.
+fall outside custom addon development.
 
 Each row describes an operation. Use the [Pi call examples](../README.md#running-odoo-operations)
-with the same `addon` directory throughout a task. Pi derives the technical name
-and `test_<module>` from that directory. Native hyphens generally become
+with `addons`, an array of absolute module paths in one repository. The first
+contract path selects the shared `test_<module>` database. Focused operations
+may select a subset. Outside a contract the first supplied path selects the database. Native hyphens generally become
 underscores in Pi. Brackets denote optional values and an ellipsis means one
 or more. Pi sets Odoo's `ODOO_RC` to `~/src/odoo/config/odoo.conf` and uses the
 file's addon roots. Native helpers and subcommands use the same baseline.
@@ -24,7 +25,7 @@ of supported options. The tool descriptions list their spelling and value syntax
 | `start` | `--path DIR -d/--database DB` | Native quick start infers paths and can create a DB. Use `odoo_module install` then `odoo_server start` for a scoped equivalent. |
 | `shell` | `--shell-file FILE --shell-interface NAME` | `odoo_shell` sends multiline Python over stdin to the native ORM shell. Both flags apply only to interactive terminals. Pass a user XML ID to test permissions. |
 | `module` | `-c/--config FILE -d/--database DB -D/--data-dir DIR` | Task database on each subcommand. `odoo_module status` also checks PostgreSQL prerequisites and the target's installed version. |
-| `module install` | `modules... -n/--dry-run` | `odoo_module install` for an initialized DB. On an absent DB use server init automatically. Dry runs need an existing DB. A single source addon is the target. Importable ZIPs need base_import_module and are outside this workflow. |
+| `module install` | `modules... -n/--dry-run` | `odoo_module install` for an initialized DB. On an absent DB use server init automatically. Dry runs need an existing DB. Pass the selected modules together. Importable ZIPs need base_import_module and are outside this workflow. |
 | `module upgrade` | `modules... -n/--dry-run --outdated` | `odoo_module upgrade` after edits. Preview the dependency impact or restrict to a newer version. Never selects all modules. |
 | `module uninstall` | `modules... -n/--dry-run` | `odoo_module uninstall` exercises removal on a disposable install. Dry runs preview the task DB. Use `--disposable=false` for intentional removal from that DB. |
 | `module force-demo` | none | `odoo_module force-demo` loads database-wide demo data. Defaults to a disposable install. |
@@ -32,7 +33,7 @@ of supported options. The tool descriptions list their spelling and value syntax
 | `db` | `-c/--config FILE -D/--data-dir DIR --addons-path DIRS -r/--db_user USER -w/--db_password PASSWORD --pg_path DIR --db_host HOST --db_port PORT --db_sslmode MODE` | Workspace config and native PostgreSQL environment. Pi derives the database name. |
 | `db init` | `database --with-demo --force --language LANG --username USER --password PASSWORD --country CODE` | `odoo_db init` for an absent database with optional demo, language and company country. Keep credentials out of tool calls. No forced replacement. |
 | `db dump` | `database [dump_path] --format zip/dump --no-filestore` | `odoo_db dump` creates an archive under logs, including the filestore by default. Raw pg_dump output is export only. |
-| `db load` | `[database] dump_file -f/--force -n/--neutralize --move` | `odoo_db load` accepts a trusted ZIP archive from that addon's dump into an absent DB. Neutralize on restore or preserve UUID with move. URL downloads and forced replacement are excluded. |
+| `db load` | `[database] dump_file -f/--force -n/--neutralize --move` | `odoo_db load` accepts a trusted ZIP archive from that task's dump into an absent DB. Neutralize on restore or preserve UUID with move. URL downloads and forced replacement are excluded. |
 | `db duplicate` | `source target -f/--force -n/--neutralize` | Requires another named DB, outside the task. |
 | `db rename` | `source target -f/--force` | Requires another named DB, outside the task. |
 | `db drop` | `database` | `odoo_db drop` removes the QA database and filestore. Keep the database through review. |
@@ -63,7 +64,7 @@ database and addon selectors, isolates previews and returns per-run logs.
 |---|---|---|
 | Discovery | `--version -h/--help` | Consult the checkout version and inline Pi help. |
 | Workspace | `-c/--config --save -D/--data-dir --pidfile --addons-path --upgrade-path --load --unsafe-policy -P/--import-partial` | Pi loads the workspace config. If it requests a PID file, Pi isolates it per server process. Data storage and addon discovery come from the baseline. |
-| Lifecycle | `-i/--init -u/--update --reinit --with-demo --without-demo --skip-auto-install --pre-upgrade-scripts` | `odoo_module` uses the server for fresh installs, reinit or explicit server options. Select one addon. Pre-upgrade scripts must be trusted files inside it. Lifecycle previews and version-gated upgrades use the module parser above. |
+| Lifecycle | `-i/--init -u/--update --reinit --with-demo --without-demo --skip-auto-install --pre-upgrade-scripts` | `odoo_module` uses the server for fresh installs, reinit or explicit server options. Select one or more addons. For pre-upgrade scripts select one addon and trusted files inside it. Lifecycle previews and version-gated upgrades use the module parser above. |
 | Languages | `--load-language --i18n-overwrite` | `odoo_module` accepts language codes during loading. Overwrite applies on upgrade only. |
 | Tests | `--test-file --test-enable -t/--test-tags --screencasts --screenshots` | `odoo_test` selects by file, class, method, tag or scoped expressions. Test execution is automatic. Test and full verification calls can override capture directories. Omit them for the configured or default paths. |
 | HTTP | `--http-interface -p/--http-port --gevent-port --no-http --proxy-mode --x-sendfile` | QA binds to loopback and tries the configured port first, falling back to a free port if occupied. Pass a port to select it explicitly. Headless stages disable HTTP. Proxy, sendfile and gevent setup belong to the host. |

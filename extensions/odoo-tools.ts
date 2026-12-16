@@ -8,10 +8,10 @@ const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.j
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
-  "Call Odoo tools with the task addon directory.",
+  "Call Odoo tools with addons, an array of absolute module directory paths.",
   "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
   "Use odoo_module for install or upgrade, odoo_shell for full ORM workflows and odoo_test for focused reruns.",
-  "Run odoo_verify after applicable edits. For review pass database=test_<module> on the target addon and visual=true for UI requirements. Stop odoo_server first.",
+  "Run odoo_verify after applicable edits. For review pass database=test_<module> with all task addons in contract order and visual=true for UI requirements. Stop odoo_server first.",
 ].join("\n");
 
 // Check executable positions only. Reading a script or searching for an example is fine.
@@ -96,7 +96,7 @@ export default function (pi: ExtensionAPI) {
     const tool = nativeHint(event.input.command);
     return {
       block: true,
-      reason: tool ? "Use " + tool + " for this operation." : "No matching single-addon operation. Use the tool descriptions or inspect the checkout with read.",
+      reason: tool ? "Use " + tool + " for this operation." : "No matching addon operation. Use the tool descriptions or inspect the checkout with read.",
     };
   });
 }

@@ -38,12 +38,13 @@ packages and refreshes stale checks. Use `--check` for diagnosis only.
 Setup runs outside Pi. Continue checks that can run independently.
 For browser checks follow the browser skill's prerequisites.
 
-Use the same `addon` directory through review.
-The tools load `~/src/odoo/config/odoo.conf` and derive `test_<module>` from
-the addon. For missing dependencies check that their roots are in the
-config's `addons_path` and visible to Pi.
+Pass `addons` as an array of absolute module directories, even for one addon.
+The first contract path selects the shared `test_<module>` database. Focused
+calls may select a subset. Use one entry for a test file, catalog import or
+pre-upgrade scripts. Check dependency roots in `~/src/odoo/config/odoo.conf`
+under `addons_path`.
 Check `odoo_module` with `action: "status"` when the initial state is unclear.
-Pass only `addon` and `action` for `status` or `list`.
+Pass only `addons` and `action` for `status` or `list`.
 It checks PostgreSQL prerequisites without changing the database.
 Report missing host packages or privileges you cannot restore
 and continue independent checks.
@@ -51,7 +52,9 @@ and continue independent checks.
 ## Verify changes
 
 - For existing addons, install the previous version when possible. Use
-  `odoo_module` with `action: "install"` once. Use `odoo_shell` to create
+  `odoo_module` with `action: "install"` for the existing addons together.
+  Let Odoo resolve dependency order. For related addons include a test of the
+  behavior across their boundary. Install new modules once they exist. Use `odoo_shell` to create
   representative records and read back the values to check after upgrade.
   Pass multiline Python in `code` for full ORM operations. Print results and
   set `user` to the actual user's XML ID for access checks. Code otherwise starts
@@ -90,7 +93,7 @@ and continue independent checks.
   Use `prepare` to install the QA dependency or rescan blueprints.
   Use `odoo_db` with `action: "neutralize"` and `args: ["--stdout"]` to inspect the installed
   modules' SQL before applying it without that flag.
-- For the final `odoo_verify` pass the populated `database` and use `visual: true`
+- For the final `odoo_verify` pass all contract `addons` in order, the populated `database` and use `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,
   inspect required images and save review results last. Assert post-upgrade
   outcomes in addon tests. Any shell call or upgrade requires fresh verification.
