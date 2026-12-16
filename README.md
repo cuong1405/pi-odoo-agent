@@ -108,8 +108,11 @@ includes Community and sibling addons. For dependencies elsewhere, pass
 Paths resolve from Pi's working directory. Options apply to one call.
 For tools with an `action`, choose it first. The field description lists
 allowed arguments for each action. Brackets mark optional fields and
-`script|from` means choose exactly one. Omit unrelated fields, even when
-their value would be `false` or `0`. Pi and the runner share
+`script|from` means choose exactly one. Omit unused fields. If strict generation
+requires every field, use `null` for unused options. Both `false` and `0` count
+as supplied values. Use arrays for repeatable options, even for one item.
+Pi checks field types. The extension checks the selected action before starting
+Odoo. The extension and the runner share
 [`actions.json`](extensions/odoo_tools/actions.json). Copy the whole
 `odoo_tools/` directory when updating.
 Only full verification takes an explicit `database` and it must match the addon.
@@ -126,7 +129,7 @@ and workflow limits.
 | `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes are `run`, `install`, `upgrade` and `standalone`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
 | `odoo_verify` | Check edits or run the full suite for review. | `{}` or `{"database":"test_loan"}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","dev":["qweb","access"]}` |
-| `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","blueprint":"base.fake_partners","seed":42,"scale":0.1,"jobs":2}` |
+| `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","blueprint":"base.fake_partners","seed":42,"scale":0.1,"jobs":"2"}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","stdout":true}` |
 | `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","language":["vi","fr"]}` |
 | `odoo_source` | Scaffold, count lines, preview a source migration or check JS in a private copy. | `{"action":"upgrade_code","from":"19.0","to":"20.0"}` |
@@ -138,7 +141,7 @@ and workflow limits.
   take only `addon`, `action` and optional `addons_path`.
   Odoo 20 installs without demo data by default.
   Set `with_demo: true` to include it. Use `skip_auto_install` to expose hidden dependencies or
-  `load_language` for one or more language codes. Upgrade accepts
+  `"load_language":["vi_VN"]` to load locales using their full Odoo codes. Upgrade accepts
   `i18n_overwrite` for intentional replacement and `pre_upgrade_scripts` for
   trusted addon-relative Python files to run before base loads. Keep these
   server options separate from `dry_run` and `outdated`. Use `reinit` only for
@@ -154,7 +157,7 @@ and workflow limits.
   or native expressions such as `{"test_tags":[":TestLoan","-slow"]}`.
   Pi adds the addon to each expression. Pass a directory in `screencasts` for browser
   diagnosis. For verbose logging on test, server or shell calls, pass
-  `{"debug":["odoo.http","odoo.sql_db"]}` or a single addon logger.
+  `{"debug":["odoo.http","odoo.sql_db"]}`.
 - **Module-changing tests.** Define a function taking `env` in an imported
   `tests/test_*.py` file and decorate it with `@standalone('my_tag')` from
   `odoo.tests`. Import helpers such as `install` and `uninstall` from
@@ -179,10 +182,11 @@ and workflow limits.
   or `neutralize` to apply integration cleanup during restore. For an existing DB
   inspect `neutralize` with `stdout: true` before applying it without `stdout`.
   Check remaining integration settings before testing.
-- **Translations.** Pass one language or a list for `loadlang` and `export`.
+- **Translations.** Use `"language":["vi","fr"]` for `loadlang` or `export`.
   Default exports are POT without a language and PO with one. Choose `format`
-  for CSV (requires a language) or TGZ. For `import` pass one `language` and a
-  `file` path or list of PO or CSV paths under `i18n/`. Use `overwrite: true`
+  for CSV (requires a language) or TGZ. For `import` pass exactly one locale
+  and one or more catalogs, e.g. `{"action":"import","language":["vi"],"file":["i18n/vi.po"]}`.
+  Use `overwrite: true`
   only when existing translations should be replaced.
 - **Source.** Use `scaffold` at an unused addon path with `template` set to
   `default` or `theme`. Use `cloc` with `verbose: true` for per-file counts.

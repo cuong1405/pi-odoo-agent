@@ -21,10 +21,10 @@ function url(source) {
 
 const git = url(stripTypeScriptTypes(readFileSync(new URL("../extensions/odoo_tools/scope.ts", import.meta.url), "utf8")));
 // Resolve from the installed Pi binary just as the extension loader does. A
-// TypeBox stub would silently discard required fields and conditional schemas.
+// TypeBox stub would skip Pi's input coercion and schema conversion.
 const pi = realpathSync(execFileSync("which", ["pi"], { encoding: "utf8" }).trim());
-const [ai, typebox] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
-    'console.log(JSON.stringify([import.meta.resolve("@earendil-works/pi-ai"), import.meta.resolve("typebox")]))',
+export const [ai, agent, typebox] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    'console.log(JSON.stringify(["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "typebox"].map(id => import.meta.resolve(id))))',
 ], { cwd: dirname(pi), encoding: "utf8" }));
 export const { validateToolArguments } = await import(ai);
 const commandsUrl = new URL("../extensions/odoo_tools/commands.ts", import.meta.url);
@@ -33,6 +33,7 @@ const commands = url(stripTypeScriptTypes(readFileSync(commandsUrl, "utf8"))
     .replaceAll("import.meta.url", JSON.stringify(commandsUrl.href))
     .replace('"@earendil-works/pi-ai"', JSON.stringify(ai))
     .replace('"typebox"', JSON.stringify(typebox)));
+export const { operationInput } = await import(JSON.parse(commands));
 
 export function withTaskScope(source) {
     return source.replace('"./odoo_tools/task-scope.ts"', url(scope))

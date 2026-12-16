@@ -562,7 +562,7 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     let calls = 0;
     h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
     for (const database of ["pouet", "test_a,pouet", "test_a --dev=all", ""]) {
-        await assert.rejects(h.verify({ addon: h.repo, database }), /database: expected to match .*test_/);
+        await assert.rejects(h.verify({ addon: h.repo, database }), /database.*test_<module>/);
     }
     assert.equal(calls, 0);
     await assert.rejects(h.verify(h.params), /never imported/);
@@ -1138,6 +1138,34 @@ test("Odoo tools derive paths per call and do not depend on a configuration file
     assert.deepEqual(paths, [root + "," + extra, root + "," + extra, root]);
 });
 
+test("strict nulls, scalar inputs and lists reach the runner in native form", async t => {
+    const h = await addonFixture(t);
+    const addon = h.repo;
+    const calls = [];
+    h.exec = (_cmd, args) => {
+        calls.push(JSON.parse(args.at(-1)));
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_module({
+        addon, action: "status", addons_path: null, with_demo: null, skip_auto_install: null,
+        dry_run: null, outdated: null, load_language: null, pre_upgrade_scripts: null,
+        i18n_overwrite: null, disposable: null,
+    });
+    await h.tools.odoo_module({ addon, action: "install", with_demo: false, load_language: "vi_VN" });
+    await h.tools.odoo_i18n({ addon, action: "import", language: ["vi"], file: "i18n/vi.po" });
+    await h.tools.odoo_test({ addon, test_tags: "slow", debug: "odoo.http" });
+    for (const jobs of ["2", 2, "auto"]) {
+        await h.tools.odoo_populate({ addon, action: "generate", blueprint: "loan.demo", seed: 0, jobs });
+    }
+    assert.deepEqual(calls, [
+        { action: "status" },
+        { action: "install", with_demo: false, load_language: ["vi_VN"] },
+        { action: "import", language: "vi", file: ["i18n/vi.po"] },
+        { test_tags: ["slow"], debug: ["odoo.http"] },
+        ...[2, 2, "auto"].map(jobs => ({ action: "generate", blueprint: "loan.demo", seed: 0, jobs })),
+    ]);
+});
+
 test("invalid calls never launch a runner or invalidate completed verification", async t => {
     const h = await addonFixture(t);
     await h.verify(h.params);
@@ -1146,7 +1174,7 @@ test("invalid calls never launch a runner or invalidate completed verification",
     await assert.rejects(h.tools.odoo_module({
         addon, action: "status", with_demo: false, load_language: "vi",
         pre_upgrade_scripts: ["unused"], disposable: true,
-    }), /with_demo: unknown field/);
+    }), /status: omit with_demo, load_language, pre_upgrade_scripts, disposable/);
     await assert.rejects(h.tools.odoo_module({ addon, action: "upgrade", with_demo: false }), /with_demo/);
     await assert.rejects(h.tools.odoo_populate({
         addon, action: "duplicate", models: "res.partner", factors: [2, 3],

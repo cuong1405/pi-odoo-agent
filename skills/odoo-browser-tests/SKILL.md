@@ -23,7 +23,7 @@ the sandbox mounts separately. A skipped browser test supplies no evidence.
 
 Use `odoo_test` with `selector: "Test<Module>Visual.test_<page>_screenshot"`
 to reproduce a failure. Pass a directory in `screencasts` for browser recordings or
-`debug: "odoo.http"` for HTTP logs. Use `selector: "hoot"` for JS assertions.
+`debug: ["odoo.http"]` for HTTP logs. Use `selector: "hoot"` for JS assertions.
 Stop any session-owned `odoo_server` before tests and final verification.
 
 For a UI requirement pass `visual: true` to `odoo_verify` with the addon and its
