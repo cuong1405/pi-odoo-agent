@@ -11,7 +11,7 @@ const workflow = [
   "Call Odoo tools with addons, an array of absolute module directory paths.",
   "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
   "After edits, verify the affected behavior. Choose the registered Odoo tools and options that fit the change and the evidence needed.",
-  "For managed tasks, follow odoo-review when prompted. Fix findings before the final odoo_verify run.",
+  "For managed tasks, follow odoo-review when prompted. Fix findings before final checks. odoo_verify combines the checks.",
 ].join("\n");
 
 // Check executable positions only. Reading a script or searching for an example is fine.

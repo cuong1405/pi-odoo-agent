@@ -392,7 +392,7 @@ function reviewRequest(requirementsFile: string): string {
     `and untracked work. List exact repository-relative paths in review.reviewedFiles. To see ` +
     `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
     `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
-    `   c. Fix review findings and run requirement checks first. Run odoo_verify on all contract addons in order with their shared test database after final edits. ` +
+    `   c. Fix review findings and run requirement checks first. Verify the final edits against the contract. For a combined run, odoo_verify covers all contract addons on their shared test database. ` +
     `Inspect each returned image with describe_screenshot. In review.results, record one object per ID: ` +
     `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
     `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
@@ -648,7 +648,7 @@ interface GateState {
   requirementsTouched?: boolean;
   editedDirs?: string[];
   task?: TaskLifecycle;
-  plan?: { file: string; digest: string; addons: string[]; originalIds?: string[] };
+  plan?: { file: string; digest: string; base?: string; addons: string[]; originalIds?: string[] };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -740,7 +740,7 @@ export default function (pi: ExtensionAPI) {
     const prior = plan?.file === file ? plan.originalIds ?? acceptedPlan?.requirements.map(row => row.id) : undefined;
     const ids = new Set(current.requirements.map(row => row.id));
     const originalIds = prior && prior.length < ids.size && prior.every(id => ids.has(id)) ? prior : undefined;
-    plan = { file, digest: contractDigest(current), addons: current.addons, originalIds };
+    plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons, originalIds };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
     if (task.status === "reopened") task = { ...task, file };
@@ -926,6 +926,7 @@ export default function (pi: ExtensionAPI) {
         if (isCodeEdit(abs)) {
           if (lastEdit === 0) changed = true;
           lastEdit = ++seq;
+          if (requestSeq && plan) requirementsRevisionAtEvidence = fileRevision(plan.file);
           const dir = path.dirname(abs);
           if (!editedDirs.has(dir)) {
             editedDirs.add(dir);
@@ -959,41 +960,34 @@ export default function (pi: ExtensionAPI) {
     const file = plan?.file ?? (task.status !== "open" ? task.file : undefined);
     return file && existsSync(file) ? file : undefined;
   };
-  // Only odoo-tools can submit a full run. Keep the contract, review lifetime
-  // and screenshot bookkeeping here, independent of command execution.
+  // Share the last accepted scope without making a file read a tool prerequisite.
   pi.events.on(REVIEW_CONTEXT, data => {
-    if (!inTask()) return;
+    if (!inTask() || !plan) return;
+    const { file, addons, base = acceptedPlan?.base.commit } = plan;
     (data as ReviewRequest).resolve = (selected, cwd) => {
-      const file = currentFile();
-      if (!file) throw new Error("Missing task requirements.");
-      const rejection = syncPlan();
-      const current = parseTask(file).task;
-      if (contractDigest(current) !== plan?.digest) {
-        const reason = rejection ?? (trackRequirementsWrites
-          ? "Re-save the authorized revision in the same file with review set to null."
-          : "Restore the original contract before verification.");
-        throw new Error(`Unregistered change in ${file}. ${reason}`);
-      }
-      if (selected.some(dir => !current.addons.includes(dir))) {
-        throw new Error(`This task targets ${current.addons.join(", ")}. Use only declared addon paths.`);
+      if (selected.some(dir => !addons.includes(dir))) {
+        throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
       const generation = reviewGeneration;
       const since = requestSeq;
       return {
-        addons: current.addons,
-        base: current.base.commit,
+        addons,
+        base,
         roots: reposEdited(cwd),
         invalidate() {
-          verified = failedCheck = undefined;
+          if (since && since === requestSeq && generation === reviewGeneration) {
+            requirementsRevisionAtEvidence = fileRevision(file);
+            verified = failedCheck = undefined;
+          }
         },
         record(digest, outcome) {
           if (!since || since !== requestSeq || generation !== reviewGeneration || !inTask()) return;
+          requirementsRevisionAtEvidence = fileRevision(file);
           if ("reason" in outcome) {
             failedCheck = { digest, reason: clip(outcome.reason.split("\n")[0], 500) };
             return;
           }
           verified = { digest, screenshots: outcome.screenshots };
-          requirementsRevisionAtEvidence = fileRevision(file);
           for (const image of outcome.screenshots) inspected.delete(image);
         },
       };
@@ -1043,21 +1037,17 @@ export default function (pi: ExtensionAPI) {
           blocker("Commit intended changes and check git status in " + root);
         }
       }
-      const needsRun = addons.size > 0 && verified?.digest !== digest;
-      const images = needsRun ? [] : verified?.screenshots.filter(image => !inspected.has(image)) ?? [];
+      // Review outcomes decide completion. Tool calls can supply additional
+      // evidence, but the absence of a particular command is not a blocker.
+      const images = verified?.digest === digest ? verified.screenshots.filter(image => !inspected.has(image)) : [];
+      const needsRun = failedCheck?.digest === digest;
       if (needsRun) {
-        const run = `Run odoo_verify with addons=${JSON.stringify(current.addons)}, database=test_${path.basename(current.addons[0])} on the final changes. ` +
-          "Use visual=true for UI requirements.";
-        if (failedCheck?.digest === digest) {
-          blocker(`odoo_verify failed: ${failedCheck.reason}. Diagnose and fix the failure. ${run}`,
-            failedCheck.reason.split(" (")[0]);
-        } else {
-          blocker(run);
-        }
+        blocker(`odoo_verify failed: ${failedCheck.reason}. Diagnose the failure and recheck the affected outcomes.`,
+          failedCheck.reason.split(" (")[0]);
       }
       const conditionalRun = mayNeedFix && addons.size > 0 && !needsRun;
       if (conditionalRun) {
-        steps.push("If fixes change code or fixtures, rerun full odoo_verify on the final changes.");
+        steps.push("If fixes change code or fixtures, recheck the final changes.");
       }
       if (images.length) {
         const extra = needsRun || conditionalRun ? " any newly returned images and these pending screenshots" : "";
@@ -1070,7 +1060,7 @@ export default function (pi: ExtensionAPI) {
       } else if (needsRun || conditionalRun || images.length) {
         steps.push("After verification passes and all returned images are inspected, recheck affected outcomes and save review.results last.");
       } else if (addons.size && fileRevision(requirementsFile) === requirementsRevisionAtEvidence) {
-        blocker("Final verification and required image inspections are already recorded. Save review.results with those outcomes in the requirements file after the last check.");
+        blocker("The saved review predates the latest changes or checks. Save review.results with fresh evidence after the last check.");
       }
     } catch (error) {
       blocker(errorMessage(error));

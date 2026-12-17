@@ -29,7 +29,7 @@ const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
 async function harness(t, {
     count = 1, contextTokens = 100, contextWindow = 1_048_576, planning = false, taskPrompt = injection,
-    configureTask,
+    configureTask, beforeContract = false,
 } = {}) {
     const root = mkdtempSync(path.join(tmpdir(), "pi-review-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -197,6 +197,7 @@ async function harness(t, {
     await h.emit("session_start");
     h.entries.push({ type: "message", message: { role: "user", content: taskPrompt } });
     await h.emit("before_agent_start", { messageType: "user", prompt: taskPrompt });
+    if (beforeContract) return h;
     assert.equal(await h.write(file, JSON.stringify(task)), undefined);
     if (planning) return h;
     await h.write(path.join(repo, "models/loan.py"), "# Migration fixture\n");
@@ -205,6 +206,41 @@ async function harness(t, {
     await h.read(reviewSkill);
     return h;
 }
+
+test("managed tools can run on a clean checkout before a contract exists", async t => {
+    const h = await harness(t, { beforeContract: true });
+    writeFileSync(path.join(h.repo, "__manifest__.py"), "{}");
+    execFileSync("git", ["-C", h.repo, "add", "."]);
+    execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "Fixture"]);
+    const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const addons = [h.repo];
+    const database = "test_repo";
+    h.exec = (_cmd, args) => {
+        if (args.includes("--database")) {
+            assert.equal(args[args.indexOf("--base") + 1], head);
+            return { code: 0, stdout: JSON.stringify({ module: "repo", checks: ["suite"], log: "qa", screenshots: [] }) };
+        }
+        assert.deepEqual(JSON.parse(args.at(-3)), { addons, database });
+        if (args.at(-4) === "odoo_source") assert.equal(JSON.parse(args.at(-1)).base, head);
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_module({ addons, action: "status" });
+    await h.tools.odoo_source({ addons, action: "check-diff" });
+    await h.tools.odoo_test({ addons });
+    await h.tools.odoo_shell({ addons, code: "print(env.user)" });
+    await h.tools.odoo_db({ addons, action: "dump" });
+    await h.tools.odoo_i18n({ addons, action: "export" });
+    await h.tools.odoo_populate({ addons, action: "prepare" });
+    await assert.rejects(h.tools.odoo_server({ addons, action: "stop" }), /No server owned/);
+    await h.verify({ addons, database });
+    assert.equal(existsSync(h.file), false);
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    h.exec = (_cmd, args) => {
+        assert.equal(JSON.parse(args.at(-1)).base, h.task.base.commit);
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_source({ addons, action: "check-diff" });
+});
 
 test("schema in guidelinesRead receives a correction, then a valid review completes", async t => {
     const h = await harness(t);
@@ -482,17 +518,8 @@ function nextSteps(h) {
     return message.match(/^\d+\. .+$/gm);
 }
 
-test("one follow-up covers the final run, any images and the last evidence save", async t => {
+test("a final run can supply images for inspection", async t => {
     const h = await addonFixture(t);
-    await h.finish();
-    const steps = nextSteps(h);
-    assert.equal(steps.length, 3);
-    assert.match(steps[0], /^1\. Run odoo_verify .*database=test_repo/);
-    assert.match(steps[1], /^2\. Inspect any returned screenshots with describe_screenshot/);
-    assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
-    await h.emit("session_compact");
-    assert.deepEqual(nextSteps(h), steps);
-
     const count = h.messages.length;
     h.report.screenshots = ["/tmp/thread.png", "/tmp/attachment.png"];
     await h.verify({ ...h.params, visual: true });
@@ -511,7 +538,7 @@ test("an absent review is requested before verification and saved last", async t
     await h.finish();
     const steps = nextSteps(h);
     assert.match(steps[0], /^1\. Resume the requested odoo-review/);
-    assert.match(steps[1], /^2\. Run odoo_verify/);
+    assert.match(steps[1], /recheck the final changes/);
     assert.match(steps[2], /^3\. Inspect any .*describe_screenshot/);
     assert.match(steps[3], /^4\. Save a fresh review .*after all checks/);
     assert.notEqual(h.state().status, "complete");
@@ -525,7 +552,7 @@ test("a business failure after a passing suite explains when to rerun it", async
     await h.finish();
     const steps = nextSteps(h);
     assert.match(steps[0], /Every MUST must pass/);
-    assert.match(steps.at(-3), /If fixes change code or fixtures, rerun full odoo_verify/);
+    assert.match(steps.at(-3), /If fixes change code or fixtures, recheck the final changes/);
     assert.match(steps.at(-2), /describe_screenshot/);
     assert.match(steps.at(-1), /save review\.results last/);
 
@@ -536,15 +563,15 @@ test("a business failure after a passing suite explains when to rerun it", async
     assert.equal(h.state().status, "complete");
 });
 
-test("a green JSON review and static checks cannot substitute for the final suite", async t => {
+test("a fresh review with evidence can complete without invoking an Odoo tool", async t => {
     const h = await addonFixture(t);
-    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /context was compacted/);
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
-    assert.doesNotMatch(h.messages.at(-1).content, /Try to finish/);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.equal(h.state().status, "complete");
+});
+
+test("edits after a saved review require fresh outcomes", async t => {
+    const h = await addonFixture(t);
     await h.verify(h.params);
     await h.write(path.join(h.repo, "models/loan.py"), "# Another edit\n");
     h.commit();
@@ -591,7 +618,7 @@ test("a failed verification retains its blocker across compaction and fresh log 
         assert.match(content, /install_lint failed/);
         if (attempt < 4) {
             const steps = nextSteps(h);
-            assert.match(steps[0], /Diagnose .*Run odoo_verify/);
+            assert.match(steps[0], /Diagnose .*recheck/);
             assert.match(steps[1], /describe_screenshot/);
             assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
         }
@@ -634,7 +661,7 @@ test("a script can submit the review after the final screenshot", async t => {
     saveWithScript();
     await h.emit("tool_result", { toolName: "describe_screenshot", input: { path: "/tmp/final.png" }, isError: false });
     await h.finish();
-    assert.match(h.messages.at(-1).content, /already recorded.*Save review.results/);
+    assert.match(h.messages.at(-1).content, /predates.*Save review.results/);
     assert.notEqual(h.state().status, "complete");
     saveWithScript();
     await h.finish();
@@ -853,7 +880,8 @@ test("failed writes do not bind a revision and script additions get the same pro
     writeFileSync(h.file, JSON.stringify(h.task));
     await h.emit("tool_result", { toolName: "bash", input: { command: "replace task" }, isError: false });
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
-    await assert.rejects(h.tools.odoo_module({ addons: [h.repo], action: "status" }), /Keep contract requirement 1 and its checks intact/);
+    h.exec = () => ({ code: 0, stdout: "OK" });
+    await h.tools.odoo_module({ addons: [h.repo], action: "status" });
     await h.finish();
     await h.finish();
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
@@ -941,13 +969,11 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     };
     await h.verify({ addons, database });
     await h.tools.odoo_shell({ addons: [addons[1]], code: "env.cr.commit()" });
-    await h.saveReview(review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify.*fs_attachment.*fs_storage.*test_fs_attachment/);
+    assert.notEqual(h.state().status, "complete");
     await h.verify({ addons, database });
     await h.write(path.join(addons[1], "__manifest__.py"), "{'name': 'Changed'}");
     commit();
-    await h.saveReview(review);
     await h.finish();
     assert.notEqual(h.state().status, "complete");
     await h.verify({ addons, database });
@@ -991,16 +1017,17 @@ test("a dependency remains readable but cannot become a target through edits, to
     assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
 });
 
-test("verification before the review request runs but cannot certify the task", async t => {
+test("verification before review does not replace the review request", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.verify(h.params);
     await h.finish();
+    assert.match(h.messages.at(-1).content, /review your own work first/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.equal(h.state().status, "complete");
 });
 
 test("an in-scope discovery proceeds through verification and review without an extra gate cycle", async t => {
@@ -1100,7 +1127,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     await h.finish();
     assert.match(h.messages.at(-1).content, /Every MUST must pass/);
     const steps = nextSteps(h);
-    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*Run odoo_verify.*describe_screenshot.*save review\.results last/s);
+    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*recheck.*describe_screenshot.*save review\.results last/s);
     await h.emit("session_compact");
     assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
@@ -1168,7 +1195,6 @@ test("unmanaged verification uses only working changes and never submits task ev
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.notEqual(head, h.task.base.commit);
-    await assert.rejects(h.verify(h.params), /No changed addon/);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     h.exec = (_cmd, args) => {
         assert.equal(args[args.indexOf("--base") + 1], head);
@@ -1184,7 +1210,7 @@ test("unmanaged verification uses only working changes and never submits task ev
     await h.read(guideline);
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.match(h.messages.at(-1).content, /Commit intended changes/);
 });
 
 test("Odoo tools share the workspace config and let it supply addon discovery", async t => {
@@ -1272,7 +1298,7 @@ test("invalid calls never launch a runner or invalidate completed verification",
     assert.equal(h.state().status, "complete");
 });
 
-test("only the full verifier submits evidence and a fixture change revokes it", async t => {
+test("a fixture change requires updated review evidence", async t => {
     const h = await addonFixture(t);
     const verify = h.exec;
     const addon = h.repo;
@@ -1288,15 +1314,12 @@ test("only the full verifier submits evidence and a fixture change revokes it", 
         return h.tools[tool]({ addons: [addon], ...input });
     };
     await run("odoo_test", { selector: "TestLoan.test_read" });
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
     h.exec = verify;
     const result = await h.verify(h.params);
     assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
     await run("odoo_shell", { code: "env['res.partner'].create({'name': 'Fixture'})\nenv.cr.commit()" });
-    await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.match(h.messages.at(-1).content, /fresh evidence/);
     h.exec = verify;
     await h.verify(h.params);
     await run("odoo_test", { selector: "TestLoan.test_read" });
@@ -1314,10 +1337,13 @@ test("verification is bound to the addon database and active contract", async t 
     await assert.rejects(h.verify({ addons: [h.repo], visual: true }), /database/);
     h.task.task = "Replace the task";
     writeFileSync(h.file, JSON.stringify(h.task));
-    await assert.rejects(h.tools.odoo_module({ addons: [h.repo], action: "install" }), /original contract/);
+    h.exec = () => ({ code: 0, stdout: "OK" });
+    await h.tools.odoo_module({ addons: [h.repo], action: "install" });
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Restore the original contract/);
 });
 
-test("Python lint uses the pinned diff base and cannot certify a review", async t => {
+test("Python lint uses the pinned diff base without requiring another tool", async t => {
     const h = await addonFixture(t);
     const calls = [];
     h.exec = (_cmd, args) => {
@@ -1334,7 +1360,7 @@ test("Python lint uses the pinned diff base and cannot certify a review", async 
     ]);
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.equal(h.state().status, "complete");
 });
 
 test("JavaScript previews use the pinned base and native shell code invalidates review evidence", async t => {
@@ -1355,9 +1381,8 @@ test("JavaScript previews use the pinned base and native shell code invalidates 
         ["odoo_source", { action: "lint-diff", base: h.task.base.commit }],
         ["odoo_shell", { code, user: "base.user_demo" }],
     ]);
-    await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.match(h.messages.at(-1).content, /fresh evidence/);
 });
 
 test("tool errors preserve a short diagnosis and log location", async t => {
@@ -1375,9 +1400,8 @@ test("failed focused replay invalidates full evidence even without a source edit
     await h.verify(h.params);
     h.exec = () => ({ code: 1, stderr: "TestLoan.test_read failed" });
     await assert.rejects(h.tools.odoo_test({ addons: [h.repo], selector: "TestLoan.test_read" }), /test_read failed/);
-    await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+    assert.match(h.messages.at(-1).content, /fresh evidence/);
 });
 
 for (const multi of [false, true]) test(`the injected requirements skill reaches a bounded review with native Odoo evidence (${multi ? "two addons" : "one addon"})`, {

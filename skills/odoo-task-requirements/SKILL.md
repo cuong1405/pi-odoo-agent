@@ -82,6 +82,9 @@ revision), not from memory.
 
 ## Where and format
 
+Odoo tools are available during discovery. Before the contract is recorded,
+diffs use HEAD and the first selected addon determines the QA database.
+
 Write `/home/ubuntu/src/odoo/log/<task>_requirements.json` via the write tool. Use a short
 lowercase task slug with underscores. Read [the schema](requirements.schema.json)
 and copy the structure of [the example](requirements.example.json). Write plain
@@ -129,7 +132,7 @@ relative paths; prefer the official guidelines if installed copies differ.
 
 Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
 After the gate requests review, follow `odoo-review`, fix findings and check the fixes.
-Then run `odoo_verify` with the entire `addons` array in order
+For combined final verification, `odoo_verify` takes the entire `addons` array in order
 and `database: "test_<first_module>"`. For UI work add `visual: true` and inspect every
 returned PNG with `describe_screenshot`. Save the review after those checks.
 

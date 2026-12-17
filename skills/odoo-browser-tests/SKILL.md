@@ -26,8 +26,8 @@ of the required states. For failures, narrow the test scope and collect
 recordings or HTTP logs as needed. Stop any session-owned `odoo_server`
 before tests and final verification.
 
-After the gate requests review and you finish `odoo-review` fixes, pass
-`visual: true` to `odoo_verify` with all contract `addons` in order
+For a combined UI check with `odoo_verify`, pass
+`visual: true` with all contract `addons` in order
 and the shared populated database. Name the class `Test<Module>Visual` so the runner selects
 it separately from the normal suite. Keep the `HttpCase` class `post_install`.
 

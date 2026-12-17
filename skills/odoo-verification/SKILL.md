@@ -81,7 +81,7 @@ building on the change. Avoid reformatting unrelated lines.
   dependency for `fake.*` data. Preview neutralization SQL before applying it
   and check remaining integrations.
 - For managed tasks, follow `odoo-review` when prompted, fix findings and rerun
-  affected checks. Then run `odoo_verify` with all contract `addons` in order,
+  affected checks. For a combined final check, `odoo_verify` takes all contract `addons` in order,
   the populated `database` and `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,
   inspect required images and save review results last. Assert post-upgrade

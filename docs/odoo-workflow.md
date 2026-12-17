@@ -37,9 +37,10 @@ session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGE
 
 Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
 `require-review-gate.ts` together. Reload Pi after copying them. The tools
-extension owns execution and shell routing. In an injected task,
-addon operations use the review gate's pinned contract and Git base. The gate
-accepts evidence only from the full verifier during a live review.
+extension owns execution and shell routing. All nine tools are available
+before the requirements file exists. Diff checks use HEAD until a contract
+is recorded. After that, operations use the accepted addon list and Git
+base even if the file needs repair. The gate validates the file at review.
 
 Pass `addons` as an array of absolute module directories in one Git repository.
 Use the same shape for one module. For example, install two related modules together.
@@ -57,7 +58,7 @@ Use the same shape for one module. For example, install two related modules toge
 Odoo resolves dependency order. The first contract entry selects the shared
 `test_fs_attachment` database in this example. A focused `odoo_test` or
 `odoo_shell` call with only the storage path still uses that database.
-Outside a managed task the first path in the call selects the database.
+Without a recorded contract the first path in the call selects the database.
 Use one entry for a test file, translation import or pre-upgrade scripts.
 Source previews run per addon. Shell and database operations run once.
 For full verification pass all contract paths in order. Pi checks each
@@ -158,7 +159,7 @@ and workflow limits.
   Use `python-lint-diff` to compile changed Python files, run Ruff on changed
   lines and run Odoo Pylint on those files. Use `python-lint-all` to check
   all tracked and non-ignored untracked Python files in each selected addon.
-  Both actions leave files unchanged and do not count as review evidence.
+  Both actions leave files unchanged.
   Use `lint-diff` or `format-diff` for JS since the task base, `lint-all` or
   `format-all` for addon JS, and `format-staged` for the Git index.
   Inspect previews and apply selected edits with Pi's edit and write tools.
@@ -265,10 +266,9 @@ views and bundles. Only the selected addons' demo data is checked. The runner av
 repository-wide scans, upstream license defaults, external website tests and
 linter self-tests. Hoot test files trigger a separate browser selection with
 actual assertion counts.
-Each suite needs one fresh successful result with a positive count. The review
-gate accepts only successful runs after its request with matching task file
-contents and successful inspection calls for each screenshot. An unfinished
-review requires new verification after reload. No extra evidence fields are needed.
+The gate checks recorded outcomes without requiring a particular Odoo tool.
+Use `odoo_verify` for a combined final check. When run during review, failures
+must be resolved and returned screenshots inspected before saving the verdict.
 
 Run the native checker integration tests after setup without a database.
 
@@ -298,8 +298,8 @@ accepted update protects the added requirements and checks through reload.
 The original set and the expanded set must each reach 90%, with every MUST
 passing. Changing an existing commitment requires a user-injected revision.
 
-The gate freezes the plan for review. Save the review after the last full
-verification and required screenshot inspections. The gate checks the saved
+The gate freezes the plan for review. Save the review after the final checks
+and required screenshot inspections. The gate checks the saved
 file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.
 

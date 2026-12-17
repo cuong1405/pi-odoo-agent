@@ -317,7 +317,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     }
     const request: ReviewRequest = {};
     if (active()) pi.events.emit(REVIEW_CONTEXT, request);
-    if (active() && !request.resolve) throw new Error("Odoo task requires the matching review gate. Install both extensions and /reload.");
     const review = request.resolve?.(paths, cwd);
     const base = review?.base ?? git(root, ["rev-parse", "HEAD"])?.trim();
     if (!base || git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) === undefined) {
@@ -368,7 +367,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       const roots = review?.roots ?? new Set<string>();
       roots.add(root);
       const before = verificationScope(roots, base);
-      if (!params.addons.some(dir => before.addons.has(dir))) throw new Error("No changed addon at " + params.addons.join(", "));
       const argv = [...launch(), helper("check_addon.py"), ...params.addons, "--base", base];
       if (servers.has(database)) throw new Error("Stop odoo_server before verification.");
       review?.invalidate();

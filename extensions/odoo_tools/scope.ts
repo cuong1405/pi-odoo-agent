@@ -8,7 +8,7 @@ import path from "node:path";
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
   addons: string[];
-  base: string;
+  base: string | undefined;
   roots: Set<string>;
   invalidate: () => void;
   record: (digest: string, outcome: { screenshots: string[] } | { reason: string }) => void;
