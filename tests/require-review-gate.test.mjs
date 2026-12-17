@@ -921,7 +921,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     assert.match(await h.write(path.join(h.repo, "misc.py"), ""), /Edit only/);
     await assert.rejects(h.tools.odoo_module({ addons: [duplicate], action: "status" }), /declared addon/);
     await assert.rejects(h.tools.odoo_module({ addons: [addons[0], duplicate], action: "status" }), /one Git/);
-    await assert.rejects(h.tools.odoo_test({ addons, file: "tests/test_example.py" }), /one addon/);
+    await assert.rejects(h.tools.odoo_test({ addons, selector: "tests/test_example.py" }), /one addon/);
     for (const invalid of [[], ["fs_storage"], [addons[1], addons[1]], [addons[1], duplicate]]) {
         await assert.rejects(h.tools.odoo_module({ addons: invalid, action: "status" }), /addon/);
     }
@@ -1213,7 +1213,7 @@ test("Pi tool arguments reach the runner in native form", async t => {
     await h.tools.odoo_i18n({ addons: [addon], action: "import", args: ["--language=vi", "--file=i18n/vi.po"] });
     await h.tools.odoo_db({ addons: [addon], action: "load", args: ["--archive=/tmp/QA archive.zip", "--neutralize"] });
     await h.tools.odoo_source({ addons: [addon], action: "upgrade_code", args: ["--from=19.0", "--glob=**/*.xml"] });
-    await h.tools.odoo_test({ addons: [addon], test_tags: "slow", debug: "odoo.http" });
+    await h.tools.odoo_test({ addons: [addon], selector: "tags:slow", debug: "odoo.http", visual: false });
     for (const jobs of ["2", "auto"]) {
         await h.tools.odoo_populate({ addons: [addon], action: "generate", args: ["--blueprint=loan.demo", "--seed=0", "--jobs=" + jobs] });
     }

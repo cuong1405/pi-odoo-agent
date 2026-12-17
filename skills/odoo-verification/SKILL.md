@@ -66,7 +66,7 @@ and continue independent checks.
   `force-demo` on a disposable install. Test reinstall and upgrade behavior
   in imported `tests/test_*.py` functions using `@standalone` from `odoo.tests`.
   Import lifecycle helpers from `odoo.tests.test_module_operations` as needed.
-  Use `odoo_test` with `mode: "standalone"` and an optional tag. These tests
+  Use `odoo_test` with `mode: "standalone"` and an optional tag in `selector`. These tests
   run outside ordinary transactions on a fresh install. Check them separately.
   For focused Python checks use `odoo_source` with `python-lint-diff` or
   `python-lint-all`.
@@ -76,8 +76,8 @@ and continue independent checks.
 - To reproduce a failure or check a fix, use `odoo_test` with a selector such as
   `TestLoan.test_portal_edit` or `hoot`. Use `mode: "upgrade"` for stored fields,
   XML or data changes. Default `run` assumes an up-to-date installed schema.
-  Use `file` for one tests/ file or `test_tags` for scoped include and exclude
-  expressions. Enable `screencasts` for browser reproduction when useful.
+  Set `selector` to `tests/test_loan.py` for one file or `tags:standard:TestLoan,-slow`
+  for scoped include and exclude expressions. Enable `screencasts` for browser reproduction when useful.
   Investigate skips. A focused run cannot establish that related workflows pass.
 - For manual UI diagnosis use `odoo_server` with `action: "start"`. Use
   `action: "stop"` before testing, shell calls, database changes or verification.

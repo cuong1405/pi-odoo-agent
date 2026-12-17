@@ -130,27 +130,33 @@ function validateAction(name: string, input: Options) {
   }
 }
 
-function validateTest(input: Options) {
-  if ("visual" in input && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
-  if (["registry", "suite"].includes(String(input.mode)) &&
-      ["tag", "selector", "file", "test_tags"].some(key => key in input)) {
-    throw new Error("Registry and suite modes run without test filters.");
-  }
-  if (input.mode === "standalone") {
-    if (Object.keys(input).some(key => key !== "mode" && key !== "tag")) {
-      throw new Error("Standalone tests accept only mode and an optional tag.");
+// Pi's strict schema supports one scalar selector. Translate it into the
+// runner's mutually exclusive fields before applying their syntax checks.
+function normalizeTest(input: Options) {
+  if (input.visual === false) delete input.visual;
+  if (input.visual && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
+  const { selector, mode } = input;
+  if (mode === "standalone") {
+    if (Object.keys(input).some(key => key !== "mode" && key !== "selector")) {
+      throw new Error("Standalone tests accept only mode and an optional selector for the tag.");
+    }
+    if (typeof selector === "string") {
+      input.tag = selector;
+      delete input.selector;
     }
     return;
   }
-  if (typeof input.file === "string" && !/^tests\/(?:\w+\/)*\w+\.py$/.test(input.file)) {
-    throw new Error("Choose a Python file under tests/.");
-  }
-  const filters = ["file", "test_tags", "selector", "tag"].filter(key => key in input);
-  if (filters.length > 1 && ("file" in input || "test_tags" in input)) {
-    throw new Error("Choose file, test_tags, or a Python selector with an optional tag.");
-  }
-  if ("tag" in input && (input.selector === "hoot" || !/^(?:\*|\w+)$/.test(String(input.tag)))) {
-    throw new Error("Use tag only for Python tests. Pass one word or *.");
+  if (selector === undefined) return;
+  if (mode === "registry" || mode === "suite") throw new Error("Omit selector for registry and suite.");
+  if (typeof selector !== "string") throw new Error("Supply one test selector.");
+  if (selector.startsWith("tests/")) {
+    if (!/^tests\/(?:\w+\/)*\w+\.py$/.test(selector)) throw new Error("Choose a Python file under tests/.");
+    input.file = selector;
+    delete input.selector;
+  } else if (selector.startsWith("tags:")) {
+    // A native parameter list can contain commas, e.g. TestLoan.test_case[a,b].
+    input.test_tags = selector.slice(5).split(/,(?![^\[\]]*\])/).map(spec => spec.trim());
+    delete input.selector;
   }
 }
 
@@ -230,7 +236,8 @@ export function operationInput(name: string, params: Options) {
   if ("database" in input && !/^test_[a-z_][a-z0-9_]{0,57}$/.test(String(input.database))) {
     throw new Error("Expected database name test_<module>.");
   }
-  validateFields(name, params);
+  if (name === "odoo_test") normalizeTest(input);
+  validateFields(name, { addons, ...input });
   switch (name) {
     case "odoo_verify":
       if (!input.database) throw new Error("Pass database for review verification.");
@@ -244,9 +251,6 @@ export function operationInput(name: string, params: Options) {
       if (typeof input.code !== "string" || !input.code.trim() || input.code.includes("\0") || [...input.code].length > 32000) {
         throw new Error("Supply nonempty Python code up to 32000 characters.");
       }
-      break;
-    case "odoo_test":
-      validateTest(input);
       break;
     case "odoo_module":
       if (input.dry_run || input.outdated) {
@@ -528,21 +532,17 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run focused Python, HTTP, browser, Hoot or standalone tests",
-    "to reproduce failures. Choose selector, file or test_tags. For standalone tests add only an optional tag.", [
-    "Run the standard addon suite with addons alone. For Python tests use selector and optional tag, or tag alone. For JS use selector=hoot without tag.",
-    "Use file or test_tags as an alternative to selector and tag. Pi scopes each expression to selected addons.",
+    "to reproduce failures. Use one selector or omit it to run all standard addon tests.", [
+    "Examples of selector values include TestLoan.test_confirm, hoot, tests/test_loan.py and tags:standard:TestLoan,-slow.",
     "Browser and Hoot tests require Chromium and websocket-client. Recording video also needs ffmpeg.",
     "Use mode=registry for disposable installation, registry lint, views, bundles, demo and translation checks. Use mode=suite for populated upgrade, per-addon tests, Hoot and visual screenshot checks. Neither accepts filters.",
-    "For @standalone functions that change modules use mode=standalone on a disposable install. Only tag may accompany this mode.",
+    "For @standalone functions that change modules use mode=standalone on a disposable install. Only selector may accompany this mode, as a standalone tag.",
   ].join("\n"), {
     mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
       description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
     })),
     visual: flag("With mode=suite require visual tests and screenshots."),
-    selector: option("Class, Class.test_method or hoot."),
-    tag: option("Python tag (standard by default, * for all) or standalone tag."),
-    file: option("One addon-relative Python test file under tests/."),
-    test_tags: strings("One native spec per entry, e.g. :TestLoan.test_confirm or -slow. Syntax [-][tag][/module][:class][.method][[params]]."),
+    selector: option("Class, Class.test_method, hoot, tests/path.py or tags: followed by comma-separated native test specs scoped to the selected addons. For standalone use a bare tag. Omit for registry and suite."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });

@@ -131,6 +131,31 @@ test("Pi enforces every action's required and allowed fields, including explicit
     }
 });
 
+test("odoo_test exposes one selector and treats visual=false as omitted", () => {
+    const tool = fixture().tools.get("odoo_test");
+    const parse = fields => validateToolArguments(tool, {
+        name: tool.name, arguments: { addons: ["/srv/addons/loan"], ...fields },
+    });
+    for (const key of ["tag", "file", "test_tags"]) assert.ok(!(key in tool.parameters.properties));
+    assert.throws(() => parse({
+        mode: "run", visual: false, selector: "TestCrmProjectTask", tag: "standard",
+        file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
+    }), /Validation failed/);
+    for (const [fields, expected] of [
+        [{ mode: "run", selector: "TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
+        [{ mode: "standalone", selector: "my-tag" }, { mode: "standalone", tag: "my-tag" }],
+        [{ mode: "install", selector: "tests/test_loan.py" }, { mode: "install", file: "tests/test_loan.py" }],
+        [{ selector: "tags:*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
+            { test_tags: ["*:TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"] }],
+        [{ mode: "registry" }, { mode: "registry" }],
+        [{ mode: "suite" }, { mode: "suite" }],
+    ]) {
+        for (const args of [fields, { ...fields, visual: false }]) {
+            assert.deepEqual(operationInput(tool.name, parse(args)), expected);
+        }
+    }
+});
+
 test("Pi enforces native modes, filters and incompatible combinations before execution", () => {
     const check = schemaChecks();
     for (const [tool, calls] of Object.entries({
@@ -141,10 +166,8 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "standalone", tag: "my-tag" }, { mode: "run", selector: "hoot", port: 8069 },
-            { mode: "install", file: "tests/test_loan.py", screencasts: "video" },
-            { mode: "upgrade", selector: "TestLoan.test_confirm", tag: "*" },
-            { test_tags: [":TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"], debug: ["odoo.http"] },
+            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "run", selector: "hoot", port: 8069 },
+            { mode: "upgrade", selector: "TestLoan.test_confirm" },
         ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
         odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],
@@ -163,11 +186,11 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
         ],
         odoo_test: [
-            { mode: "run", visual: true }, { mode: "registry", selector: "hoot" }, { mode: "suite", tag: "*" },
+            { mode: "run", visual: true }, { mode: "registry", selector: "hoot" }, { mode: "suite", selector: "TestLoan" },
             { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
             { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
             { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },
-            { file: "tests/../test_loan.py" }, { debug: ["invalid logger"] },
+            { selector: "tests/../test_loan.py" }, { selector: "tags:" }, { selector: "tags:bad/tag/path" }, { debug: ["invalid logger"] },
         ],
         odoo_source: [
             { action: "upgrade_code" }, { action: "upgrade_code", script: "a.py", from: "19" },

@@ -112,8 +112,8 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** Choose a selector, a file such as `tests/test_loan.py`,
-  or native expressions such as `{"test_tags":[":TestLoan","-slow"]}`.
+- **Focused tests.** Set `selector` to a class, method, `hoot`, a file such as `tests/test_loan.py`,
+  or native expressions such as `tags:standard:TestLoan,-slow`.
   Pi scopes unqualified expressions to the selected addons. Pass a directory in `screencasts` for browser
   diagnosis. For verbose logging on test or shell calls, pass
   `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
@@ -125,7 +125,7 @@ and workflow limits.
   `odoo.tests`. Import helpers such as `install` and `uninstall` from
   `odoo.tests.test_module_operations` in that test. Odoo forbids module changes
   in ordinary transactional tests. Run `odoo_test` with
-  `{"mode":"standalone","tag":"my_tag"}` to execute the functions in a fresh
+  `{"mode":"standalone","selector":"my_tag"}` to execute the functions in a fresh
   Odoo shell on a disposable install. Omit the tag for all standalone tests
   in the addon. Check these separately before full verification.
 - **Volume tests.** Run `odoo_populate` with `{"action":"prepare"}` to install
