@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import { withTaskScope } from "./task-scope.mjs";
 
 const source = readFileSync(new URL("../extensions/auto-recover.ts", import.meta.url), "utf8");
 const { default: register } = await import(
-    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
+    `data:text/javascript;base64,${Buffer.from(withTaskScope(stripTypeScriptTypes(source))).toString("base64")}`
 );
 const quotaError =
     'kilo API error (429): {"error":"Rate limit exceeded","error_type":"rate_limit_exceeded",' +
@@ -111,6 +112,7 @@ test("an upstream Kilo throttle uses the short schedule and still compacts", asy
         assert.equal(h.compactions.length, index);
         t.mock.timers.tick(1);
         assert.equal(h.compactions.length, index + 1);
+        assert.match(h.compactions.at(-1).customInstructions, /only undocumented facts/);
         h.compactions.at(-1).onError(new Error("Compaction failed"));
         assert.equal(h.messages.length, index + 1);
         assert.equal(h.messages.at(-1).message.details.max, 3);
@@ -179,14 +181,14 @@ test("permanent Kilo errors stop without scheduling and a successful response re
 });
 
 test("managed recovery respects the gate decision and checkpoint instructions", async t => {
-    let instructions = null;
-    const h = await session(t, { checkpoint(policy) { policy.instructions = instructions; } });
+    const h = await session(t, { checkpoint(policy) { policy.managed = true; } });
+    h.ctx.getContextUsage = () => ({ tokens: 245760 });
     await h.fail(upstreamError);
     t.mock.timers.tick(60_000);
     assert.equal(h.compactions.length, 0);
     assert.equal(h.messages.length, 1);
-    instructions = "Managed checkpoint";
+    h.ctx.getContextUsage = () => ({ tokens: 245761 });
     await h.fail(upstreamError);
     t.mock.timers.tick(120_000);
-    assert.equal(h.compactions[0].customInstructions, instructions);
+    assert.match(h.compactions[0].customInstructions, /only undocumented facts/);
 });

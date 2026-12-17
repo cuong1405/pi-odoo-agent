@@ -1226,8 +1226,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.events.on("odoo:recovery-checkpoint", data => {
     if (!inTask()) return;
-    const policy = data as { instructions?: string | null; usage: ReturnType<ExtensionContext["getContextUsage"]> };
-    policy.instructions = task.status !== "complete" && shouldCheckpoint(policy.usage) ? CHECKPOINT : null;
+    Object.assign(data as object, { managed: true, complete: task.status === "complete" });
   });
 
   pi.on("turn_end", async (event, ctx) => {

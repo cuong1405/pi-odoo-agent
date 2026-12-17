@@ -380,8 +380,8 @@ test("a malformed review remains repairable after reload", async t => {
     assert.equal(h.state().status, "complete", "Invalid old review metadata must not make session recovery impossible");
 });
 
-for (const contextTokens of [60_000, 114_688]) {
-    test(`the simulated 131072-token window keeps context intact at ${contextTokens} tokens`, async t => {
+for (const contextTokens of [60_000, 114_689, 245_760]) {
+    test(`the simulated 262144-token window keeps context intact at ${contextTokens} tokens`, async t => {
         const h = await harness(t, { contextTokens });
         assert.equal(h.compactions, 0, "The gate must retain context until the simulated window has less than 16384 tokens free");
         assert.notEqual(h.state().status, "complete", "Skipping compaction must still request the required review");
@@ -389,7 +389,7 @@ for (const contextTokens of [60_000, 114_688]) {
 }
 
 test("gate compaction preserves a usable review request above the simulated window's reserve", async t => {
-    const h = await harness(t, { contextTokens: 114_689 });
+    const h = await harness(t, { contextTokens: 245_761 });
     assert.equal(h.compactions, 1, "A large context should compact before the first review request");
     await h.emit("session_compact");
     await h.reread();
@@ -1544,7 +1544,7 @@ function toolBoundary(h) {
 }
 
 test("managed tool boundaries compact once without interrupting the agent or starting review", async t => {
-    const h = await harness(t, { planning: true, contextTokens: 114_688 });
+    const h = await harness(t, { planning: true, contextTokens: 245_760 });
     const turn = toolBoundary(h);
     assert.equal(await h.emit("turn_end", turn), undefined);
     h.contextUsage.tokens++;
@@ -1558,6 +1558,9 @@ test("managed tool boundaries compact once without interrupting the agent or sta
     assert.equal(result.entries[0].firstKeptEntryId, "1");
     assert.equal(result.entries[0].summary, "Checkpoint");
     assert.match(h.summaryPrompt, /Never base any decision on memory/);
+    assert.ok(h.summaryPrompt.includes("**Never base any decision on memory.** Check the relevant sources first."));
+    assert.match(h.summaryPrompt, /at most 200 words/);
+    assert.match(h.summaryPrompt, /only undocumented facts/);
     assert.match(h.summaryPrompt, /old instructions/);
     assert.doesNotMatch(h.summaryPrompt, /a{500}/);
     assert.match(result.entries[1].content, /migration_requirements.json/);
@@ -1593,7 +1596,7 @@ test("failed checkpoint and unknown usage leave the working turn intact", async 
     const h = await harness(t, { planning: true, contextTokens: null });
     const turn = toolBoundary(h);
     assert.equal(await h.emit("turn_end", turn), undefined);
-    h.contextUsage.tokens = 120000;
+    h.contextUsage.tokens = 245_761;
     h.ctx.modelRegistry.streamSimple = () => { throw new Error("offline"); };
     assert.equal(await h.emit("turn_end", turn), undefined);
     assert.match(h.notices.at(-1), /offline/);
@@ -1603,15 +1606,16 @@ test("failed checkpoint and unknown usage leave the working turn intact", async 
     assert.equal(h.notices.length, 1);
 });
 
-test("managed Kilo recovery shares the tool and review threshold", async t => {
+test("the gate identifies managed recovery only during a task", async t => {
     const h = await harness(t, { planning: true });
-    for (const tokens of [null, 114688, 114689]) {
-        h.contextUsage.tokens = tokens;
-        const policy = { usage: h.contextUsage };
+    const managed = () => {
+        const policy = { managed: false };
         h.bus.emit("odoo:recovery-checkpoint", policy);
-        assert.notEqual(policy.instructions, undefined);
-        assert.equal(Boolean(policy.instructions), tokens > 114688);
-    }
+        return policy.managed;
+    };
+    assert.equal(managed(), true);
+    await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
+    assert.equal(managed(), false);
 });
 
 test("native compaction includes managed instructions and the caller's focus", async t => {

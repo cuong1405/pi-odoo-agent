@@ -3,7 +3,7 @@ import {
   type ContextUsage, type ExtensionContext, type SessionBeforeCompactEvent, type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 
-const WINDOW = 131_072;
+const WINDOW = 262_144;
 const RESERVE = 16_384;
 
 export function shouldCheckpoint(usage: ContextUsage | undefined) {
@@ -11,17 +11,11 @@ export function shouldCheckpoint(usage: ContextUsage | undefined) {
   return usage.tokens > Math.max(0, Math.min(usage.contextWindow ?? WINDOW, WINDOW) - RESERVE);
 }
 
-export const RESUME = "Never base any decision on memory, including this summary. " +
-  "Use the summary only to locate evidence. Read AGENTS.md and the current requirements file if present. " +
-  "Reopen applicable skills and relevant sources, check Git status, the diff and test evidence. " +
-  "Revalidate conclusions against current sources before acting and throughout the task.";
+export const RESUME = "**Never base any decision on memory.** Check the relevant sources first.";
 
-export const CHECKPOINT = RESUME + "\nCheckpoint the active Odoo task. Preserve the original goal and user corrections, " +
-  "requirements file path, base commit, branch, phase, unmet requirement IDs, changed files, commits and uncommitted work. " +
-  "Keep confirmed findings and their sources, decision rationale, failed approaches and why they failed, " +
-  "verification commands, results, relevant log paths, genuine blockers and the exact next action. " +
-  "Identify the database, server and session-owned resources without secrets. " +
-  "Drop raw tool output, redundant exploration, superseded information, transient provider errors and invented limits.";
+export const CHECKPOINT = RESUME + "\nWrite a fresh summary of at most 200 words. " +
+  "Keep only undocumented facts needed to continue. Omit anything available in the contract, " +
+  "instructions, source, Git or logs. Do not append earlier summaries.";
 
 // ctx.compact() aborts a running agent. At a tool boundary, append a compaction
 // draft instead, retaining the recent assistant/tool pairs and any prior drafts.

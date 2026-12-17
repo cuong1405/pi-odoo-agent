@@ -312,22 +312,15 @@ did not pass. Inject `odoo-task-requirements` again to resume review.
 ### Managed task compaction
 
 The gate checks context after a completed tool batch and before a queued
-review continuation. It compacts above **114,688 tokens** during both
-implementation and review. That leaves 16,384 tokens in a 131,072-token
+review continuation. It compacts above **245,760 tokens** during both
+implementation and review. That leaves 16,384 tokens in a simulated 262,144-token
 budget. Smaller model windows lower the trigger by the same reserve.
 Unknown usage skips the check. Pi's own overflow recovery remains enabled.
 
-The default aims to fit a typical review between checkpoints. Budget roughly
-8K tokens for the Pi prompt and tools, 18K to 21K for instructions and
-guidelines, 20K for retained messages, 7K for the summary and 20K for
-the contract, investigation and verification. That leaves about 36K to 39K
-for changes and related source. These are estimates. Larger migrations
-may need multiple checkpoints.
-
-During a running turn, Pi keeps roughly 20,000 recent tokens and summarizes
-older messages. The checkpoint records the task, decisions, failed attempts,
-verification, open problems and next action. The summary helps locate evidence.
-Recheck the source before making decisions.
+During a running turn, Pi keeps roughly 20,000 recent tokens. The gate asks
+for a fresh summary of at most 200 words covering only undocumented facts
+needed to continue. **Never base any decision on memory.** Check the relevant
+sources first.
 
 After compaction, the gate blocks `edit` and `write` until Pi reads the working
 directory's `AGENTS.md` and the active requirements file, when present.

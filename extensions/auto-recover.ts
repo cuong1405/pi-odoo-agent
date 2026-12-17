@@ -11,6 +11,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CHECKPOINT, shouldCheckpoint } from "./odoo_tools/compaction.ts";
 
 const CUSTOM_TYPE = "auto-recover";
 const STATUS_KEY = "auto-recover";
@@ -21,13 +22,6 @@ const HOURLY_MAX_RECOVERIES = 7;
 /** Below this context size a compaction only costs a model call. */
 const COMPACT_MIN_TOKENS = 20_000;
 const MAX_WAIT_S = 600;
-const COMPACT_INSTRUCTIONS =
-  "Never base any decision on memory or this summary. Recheck sources before acting. " +
-  "Checkpoint after a provider error interrupted a long task. Keep: the task and the path of " +
-  "its requirements file if there is one, every file changed and commit made, the commands and " +
-  "tests run with their results, open problems, decision rationale, failed approaches and the next step. " +
-  "Drop exploration and long tool output. Discard transient provider errors and invented constraints.";
-
 // Kilo's signed-in gateway response and the older wording in its public API docs.
 const KILO_HOURLY_LIMIT =
   /\b(?:rate limit exceeded for free models|free model usage limit reached)\b/i;
@@ -177,17 +171,16 @@ export default function (pi: ExtensionAPI) {
     } catch {
       usage = undefined;
     }
-    // A managed task can supply its own instructions or decline compaction.
-    const policy: { usage: typeof usage; instructions?: string | null } = { usage };
+    const policy = { managed: false, complete: false };
     pi.events.emit("odoo:recovery-checkpoint", policy);
-    if (policy.instructions === null ||
-        (policy.instructions === undefined && usage?.tokens != null && usage.tokens < COMPACT_MIN_TOKENS)) {
+    const compact = policy.managed ? shouldCheckpoint(usage) : usage?.tokens == null || usage.tokens >= COMPACT_MIN_TOKENS;
+    if (policy.complete || !compact) {
       resume(false);
       return;
     }
     try {
       ctx.compact({
-        customInstructions: policy.instructions ?? COMPACT_INSTRUCTIONS,
+        customInstructions: CHECKPOINT,
         onComplete: () => resume(true),
         onError: (failure: Error) => {
           if (!/nothing to compact|already compact/i.test(failure.message)) {
