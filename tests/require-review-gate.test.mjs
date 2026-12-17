@@ -99,6 +99,7 @@ async function harness(t, {
         appendEntry: (customType, data) => h.entries.push({ type: "custom", customType, data: structuredClone(data) }),
         sendMessage: message => h.messages.push(message),
     };
+    h.bus = pi.events;
     const load = () => {
         handlers.clear();
         bus.clear();
@@ -170,6 +171,11 @@ async function harness(t, {
             ...event, isError: fail,
             content: [{ type: "text", text: fail ? "Read failed" : readFileSync(target, "utf8") }],
         });
+    };
+    h.reread = async () => {
+        for (const target of [path.join(repo, "AGENTS.md"), file]) {
+            if (existsSync(target)) await h.read(path.relative(skills, target));
+        }
     };
     h.finish = async (outcome = "completed") => {
         const decision = await h.emit("agent_before_settle", { outcome, entries: [] });
@@ -374,8 +380,8 @@ test("a malformed review remains repairable after reload", async t => {
     assert.equal(h.state().status, "complete", "Invalid old review metadata must not make session recovery impossible");
 });
 
-for (const contextTokens of [60_000, 150_000, 245_760]) {
-    test(`the simulated 262144-token window keeps context intact at ${contextTokens} tokens`, async t => {
+for (const contextTokens of [60_000, 114_688]) {
+    test(`the simulated 131072-token window keeps context intact at ${contextTokens} tokens`, async t => {
         const h = await harness(t, { contextTokens });
         assert.equal(h.compactions, 0, "The gate must retain context until the simulated window has less than 16384 tokens free");
         assert.notEqual(h.state().status, "complete", "Skipping compaction must still request the required review");
@@ -383,9 +389,10 @@ for (const contextTokens of [60_000, 150_000, 245_760]) {
 }
 
 test("gate compaction preserves a usable review request above the simulated window's reserve", async t => {
-    const h = await harness(t, { contextTokens: 245_761 });
+    const h = await harness(t, { contextTokens: 114_689 });
     assert.equal(h.compactions, 1, "A large context should compact before the first review request");
     await h.emit("session_compact");
+    await h.reread();
     assert.match(h.messages.at(-1).content, /Resume the requested odoo-review/);
     await h.read(guideline);
     await h.saveReview(h.review());
@@ -394,7 +401,7 @@ test("gate compaction preserves a usable review request above the simulated wind
 });
 
 test("a smaller configured context window lowers the gate's compaction trigger", async t => {
-    const h = await harness(t, { contextTokens: 111_616, contextWindow: 128_000 });
+    const h = await harness(t, { contextTokens: 49_152, contextWindow: 65_536 });
     assert.equal(h.compactions, 0, "Exactly 16384 free tokens must not trigger compaction");
     h.contextUsage.tokens++;
     await h.finish();
@@ -486,6 +493,7 @@ test("one follow-up covers the final run, any images and the last evidence save"
     assert.match(steps[1], /^2\. Inspect any returned screenshots with describe_screenshot/);
     assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
     await h.emit("session_compact");
+    await h.reread();
     assert.deepEqual(nextSteps(h), steps);
 
     const count = h.messages.length;
@@ -535,6 +543,7 @@ test("a green JSON review and static checks cannot substitute for the final suit
     const h = await addonFixture(t);
     await h.verify({ addons: [h.repo] });
     await h.emit("session_compact");
+    await h.reread();
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
     assert.doesNotMatch(h.messages.at(-1).content, /Try to finish/);
@@ -579,6 +588,7 @@ test("a failed verification retains its blocker across compaction and fresh log 
         await h.saveReview(h.task.review);
         if (attempt === 1) {
             await h.emit("session_compact");
+            await h.reread();
             assert.match(h.messages.at(-1).content, /install_lint failed.*check-1\.log/);
         }
         await h.finish();
@@ -1064,6 +1074,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     const steps = nextSteps(h);
     assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*Run odoo_verify.*describe_screenshot.*save review\.results last/s);
     await h.emit("session_compact");
+    await h.reread();
     assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Portal users cannot edit a confirmed loan/);
@@ -1509,4 +1520,121 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     assert.equal(h.state().status, "complete");
     assert.equal(h.messages.length, requests);
     assert.ok(!existsSync(baselineLog), "Runs must use their per-run logs");
+});
+
+function toolBoundary(h) {
+    const messages = [
+        { role: "user", content: "old instructions" },
+        { role: "assistant", content: [{ type: "toolCall", name: "read", arguments: {}, id: "call" }] },
+        { role: "toolResult", toolCallId: "call", toolName: "read", content: [{ type: "text", text: "a".repeat(85000) }] },
+    ];
+    const contextEntries = messages.map((message, index) => ({
+        sourceEntry: { type: "message", id: String(index), message }, messages: [message],
+    }));
+    h.ctx.model = { id: "fixture", provider: "offline", contextWindow: 524288, maxTokens: 8000 };
+    h.ctx.modelRegistry = {
+        streamSimple(_model, context) {
+            h.summaryPrompt = JSON.stringify(context);
+            return { result: async () => ({
+                role: "assistant", content: [{ type: "text", text: "Checkpoint" }], stopReason: "stop", usage: {},
+            }) };
+        },
+    };
+    return { outcome: "completed", entries: [], toolResults: [messages[2]], context: { contextEntries } };
+}
+
+test("managed tool boundaries compact once without interrupting the agent or starting review", async t => {
+    const h = await harness(t, { planning: true, contextTokens: 114_688 });
+    const turn = toolBoundary(h);
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    h.contextUsage.tokens++;
+    for (const override of [{ outcome: "error" }, { outcome: "aborted" }, { toolResults: [] },
+        { entries: [{ type: "compaction" }] }]) {
+        assert.equal(await h.emit("turn_end", { ...turn, ...override }), undefined);
+    }
+    assert.equal(h.summaryPrompt, undefined);
+    const result = await h.emit("turn_end", turn);
+    assert.equal(result?.entries[0].type, "compaction", h.notices.join("; "));
+    assert.equal(result.entries[0].firstKeptEntryId, "1");
+    assert.equal(result.entries[0].summary, "Checkpoint");
+    assert.match(h.summaryPrompt, /Never base any decision on memory/);
+    assert.match(h.summaryPrompt, /old instructions/);
+    assert.doesNotMatch(h.summaryPrompt, /a{500}/);
+    assert.match(result.entries[1].content, /migration_requirements.json/);
+    assert.equal(result.continue, undefined);
+    assert.equal(h.compactions, 0);
+    assert.equal(h.messages.length, 0);
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /After compaction/);
+    await h.reread();
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+});
+
+test("post-compaction edits require successful complete workspace and contract reads", async t => {
+    const h = await harness(t, { planning: true });
+    const workspace = path.join(h.repo, "AGENTS.md");
+    writeFileSync(workspace, "one\ntwo");
+    await h.emit("session_compact");
+    const edit = () => h.emit("tool_call", { toolName: "edit", input: { path: h.file } });
+    assert.match((await edit()).reason, /AGENTS.md/);
+    await h.read(path.relative(h.skills, h.file), { fail: true });
+    assert.match((await edit()).reason, /migration_requirements/);
+    await h.read(path.relative(h.skills, h.file));
+    const chunk = (offset, text) => h.emit("tool_result", {
+        toolName: "read", input: { path: workspace, offset }, isError: false, content: [{ type: "text", text }],
+    });
+    await chunk(1, "one\n\n[1 more lines in file. Use offset=2 to continue.]");
+    await chunk(3, "skipped");
+    assert.match((await edit()).reason, /AGENTS.md/);
+    await chunk(2, "two");
+    assert.equal(await h.write(path.join(h.repo, "model.py"), "# ok"), undefined);
+});
+
+test("failed checkpoint and unknown usage leave the working turn intact", async t => {
+    const h = await harness(t, { planning: true, contextTokens: null });
+    const turn = toolBoundary(h);
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    h.contextUsage.tokens = 120000;
+    h.ctx.modelRegistry.streamSimple = () => { throw new Error("offline"); };
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    assert.match(h.notices.at(-1), /offline/);
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    assert.equal(h.notices.length, 1);
+});
+
+test("managed Kilo recovery shares the tool and review threshold", async t => {
+    const h = await harness(t, { planning: true });
+    for (const tokens of [null, 114688, 114689]) {
+        h.contextUsage.tokens = tokens;
+        const policy = { usage: h.contextUsage };
+        h.bus.emit("odoo:recovery-checkpoint", policy);
+        assert.notEqual(policy.instructions, undefined);
+        assert.equal(Boolean(policy.instructions), tokens > 114688);
+    }
+});
+
+test("native compaction includes managed instructions and the caller's focus", async t => {
+    const h = await harness(t, { planning: true });
+    const turn = toolBoundary(h);
+    const result = await h.emit("session_before_compact", {
+        reason: "manual", customInstructions: "Keep the failing selector", signal: new AbortController().signal,
+        preparation: {
+            firstKeptEntryId: "1", messagesToSummarize: turn.context.contextEntries[0].messages,
+            turnPrefixMessages: [], isSplitTurn: false, tokensBefore: 120000,
+            fileOps: { edited: new Set(), written: new Set(), read: new Set() },
+        },
+    });
+    assert.match(result?.compaction.summary ?? "", /Checkpoint/, h.notices.join("; "));
+    assert.match(h.summaryPrompt, /Never base any decision on memory/);
+    assert.match(h.summaryPrompt, /Keep the failing selector/);
+});
+
+test("a reloaded compacted task still needs fresh reads before edits", async t => {
+    const h = await harness(t, { planning: true });
+    h.entries.push({ type: "compaction", summary: "Earlier checkpoints" });
+    await h.reload();
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /After compaction/);
+    await h.reread();
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
 });

@@ -1,6 +1,7 @@
 # Odoo 20.0 workspace rules
 
 - **Never base any decision on memory.** Check the relevant sources first.
+  Use summaries only to locate evidence. Recheck decisions against current sources.
 - Treat `/home/ubuntu/src/odoo/odoo/` (20.0) as read-only.
 - Use only task-owned `test_<module>` databases for QA.
   Stop only processes started by this session. Choose another port if necessary.
@@ -43,7 +44,8 @@ Use the first addon for the shared QA database name. Follow the skill and review
 - Verify Odoo APIs in the checkout. Before changing existing behavior, trace
   its definition, overrides, and consumers across available Community,
   Enterprise, and custom addons.
-- After compaction or a scope change, reopen the contract and the sources
-  relevant to the next decision.
+- After compaction or a scope change, reread AGENTS.md, the active contract
+  and applicable skills. Check the Git state, source and verification evidence
+  before continuing. Complete truncated reads before editing.
 - Preserve unrelated work and existing tests, permissions, and acceptance
   criteria. Commit verified changes in small steps and remove temporary files.

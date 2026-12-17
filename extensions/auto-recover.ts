@@ -22,11 +22,11 @@ const HOURLY_MAX_RECOVERIES = 7;
 const COMPACT_MIN_TOKENS = 20_000;
 const MAX_WAIT_S = 600;
 const COMPACT_INSTRUCTIONS =
+  "Never base any decision on memory or this summary. Recheck sources before acting. " +
   "Checkpoint after a provider error interrupted a long task. Keep: the task and the path of " +
   "its requirements file if there is one, every file changed and commit made, the commands and " +
-  "tests run with their results, every problem still open and the next step. Drop exploration " +
-  "and long tool output. Do not record the provider error, a time limit or missing " +
-  "infrastructure as a constraint of the task.";
+  "tests run with their results, open problems, decision rationale, failed approaches and the next step. " +
+  "Drop exploration and long tool output. Discard transient provider errors and invented constraints.";
 
 // Kilo's signed-in gateway response and the older wording in its public API docs.
 const KILO_HOURLY_LIMIT =
@@ -171,19 +171,23 @@ export default function (pi: ExtensionAPI) {
       return;
     }
 
-    let tokens: number | null | undefined;
+    let usage: ReturnType<ExtensionContext["getContextUsage"]>;
     try {
-      tokens = ctx.getContextUsage()?.tokens;
+      usage = ctx.getContextUsage();
     } catch {
-      tokens = undefined;
+      usage = undefined;
     }
-    if (tokens != null && tokens < COMPACT_MIN_TOKENS) {
+    // A managed task can supply its own instructions or decline compaction.
+    const policy: { usage: typeof usage; instructions?: string | null } = { usage };
+    pi.events.emit("odoo:recovery-checkpoint", policy);
+    if (policy.instructions === null ||
+        (policy.instructions === undefined && usage?.tokens != null && usage.tokens < COMPACT_MIN_TOKENS)) {
       resume(false);
       return;
     }
     try {
       ctx.compact({
-        customInstructions: COMPACT_INSTRUCTIONS,
+        customInstructions: policy.instructions ?? COMPACT_INSTRUCTIONS,
         onComplete: () => resume(true),
         onError: (failure: Error) => {
           if (!/nothing to compact|already compact/i.test(failure.message)) {

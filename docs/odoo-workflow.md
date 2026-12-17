@@ -309,12 +309,30 @@ if the agent alternates between blockers or rewrites review metadata.
 The task stays open and the agent reports that review
 did not pass. Inject `odoo-task-requirements` again to resume review.
 
-For its own compaction decisions, the review gate uses a simulated 262,144-token
-window with a 16,384-token reserve. It compacts before a review continuation only
-when measured usage exceeds 245,760 tokens. A smaller window reported by Pi lowers
-the trigger to that window minus the reserve; unknown usage skips gate compaction.
-This changes only the gate's budget, not the model's actual context capacity or
-Pi's native compaction settings. The separate `auto-recover` policy below still applies.
+### Managed task compaction
+
+The gate checks context after a completed tool batch and before a queued
+review continuation. It compacts above **114,688 tokens** during both
+implementation and review. That leaves 16,384 tokens in a 131,072-token
+budget. Smaller model windows lower the trigger by the same reserve.
+Unknown usage skips the check. Pi's own overflow recovery remains enabled.
+
+The default aims to fit a typical review between checkpoints. Budget roughly
+8K tokens for the Pi prompt and tools, 18K to 21K for instructions and
+guidelines, 20K for retained messages, 7K for the summary and 20K for
+the contract, investigation and verification. That leaves about 36K to 39K
+for changes and related source. These are estimates. Larger migrations
+may need multiple checkpoints.
+
+During a running turn, Pi keeps roughly 20,000 recent tokens and summarizes
+older messages. The checkpoint records the task, decisions, failed attempts,
+verification, open problems and next action. The summary helps locate evidence.
+Recheck the source before making decisions.
+
+After compaction, the gate blocks `edit` and `write` until Pi reads the working
+directory's `AGENTS.md` and the active requirements file, when present.
+Finish truncated reads with the indicated offsets. Other applicable skills,
+Git state and source checks remain required by the workspace instructions.
 
 ## Testing the extensions
 
@@ -347,9 +365,9 @@ quota response by retrying every 10 minutes for up to 7 attempts (70 minutes of
 waits). It also uses those waits for a free model if Pi retains only Kilo's plain
 429 rate-limit message. It resumes directly to save a model request. Kilo's
 signed-out quota response prompts the user to sign in or wait for the reset.
-Other transient Kilo errors get waits of 60, 120, and 240 seconds, with compaction
-before resuming if the context is large
-or its size is unknown. Invalid requests, authentication, and billing errors
+Other transient Kilo errors get waits of 60, 120, and 240 seconds.
+Managed tasks use the same compaction budget during these retries.
+Ordinary sessions compact at 20,000 tokens or when usage is unknown. Invalid requests, authentication, and billing errors
 stop immediately. A new run, model change, or session shutdown cancels pending
 recovery. A successful Kilo response or new user prompt resets both retry counts.
 Recovery runs in interactive and RPC sessions.

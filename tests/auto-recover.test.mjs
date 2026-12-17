@@ -14,7 +14,7 @@ const upstreamError =
     'kilo API error (429): {"message":"Provider returned error","code":429,"metadata":{"raw":"Temporarily rate-limited upstream."}}';
 const tenMinutes = 600_000;
 
-async function session(t, { provider = "kilo", installed = true, inputCost = 0, mode = "tui" } = {}) {
+async function session(t, { provider = "kilo", installed = true, inputCost = 0, mode = "tui", checkpoint } = {}) {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const handlers = new Map();
     const messages = [];
@@ -38,6 +38,7 @@ async function session(t, { provider = "kilo", installed = true, inputCost = 0, 
     try {
         for (const key of overrides) delete process.env[key];
         register({
+            events: { emit: (key, policy) => { if (key === "odoo:recovery-checkpoint") checkpoint?.(policy); } },
             on: (event, handler) => handlers.set(event, handler),
             sendMessage: (message, options) => messages.push({ message, options }),
         });
@@ -175,4 +176,17 @@ test("permanent Kilo errors stop without scheduling and a successful response re
     t.mock.timers.tick(tenMinutes);
     assert.equal(h.messages.length, 2);
     assert.equal(h.messages.at(-1).message.details.attempt, 1);
+});
+
+test("managed recovery respects the gate decision and checkpoint instructions", async t => {
+    let instructions = null;
+    const h = await session(t, { checkpoint(policy) { policy.instructions = instructions; } });
+    await h.fail(upstreamError);
+    t.mock.timers.tick(60_000);
+    assert.equal(h.compactions.length, 0);
+    assert.equal(h.messages.length, 1);
+    instructions = "Managed checkpoint";
+    await h.fail(upstreamError);
+    t.mock.timers.tick(120_000);
+    assert.equal(h.compactions[0].customInstructions, instructions);
 });

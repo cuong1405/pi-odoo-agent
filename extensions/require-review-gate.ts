@@ -53,15 +53,9 @@
  *  - Next steps: review corrections, final addon runs, any returned screenshots, then
  *    the evidence save. Conditional instructions do not count as unresolved problems.
  *
- * Compaction. Before sending a continuation, the gate compacts the session (`ctx.compact`,
- * from `agent_settled`) when measured context exceeds a simulated 262,144-token window
- * minus a 16,384-token reserve: 245,760 tokens. A smaller window reported by Pi lowers
- * the trigger; unknown usage does not force compaction. This budget applies only to the
- * gate and does not change the model, provider or Pi's native compaction settings. The
- * summary preserves requirement ids and open problems. The continuation is a custom message that
- * starts a new turn (not a user prompt, so the review stage is not restarted). If compaction
- * fails or has nothing to do, the message is sent anyway.
- * After other compactions, steer the current task with its state and next steps.
+ * Use one compaction budget at completed tool boundaries and before queued
+ * continuations. A successful checkpoint requires fresh reads before edits.
+ * Never interrupt a running agent with manual compaction.
  * Never queue an idle reminder that could leak into an unrelated user prompt.
  *
  * A review with no findings has an empty `review.findings` array.
@@ -90,16 +84,8 @@ import { trackTask } from "./odoo_tools/task-scope.ts";
 const MIN_FIXED_RATIO = 0.9;
 const MIN_MET_RATIO = 0.9;
 const MAX_IDLE_RUNS = 3;
-/** Gate-local context budget; use Pi's default reserve without enlarging smaller model windows. */
-const COMPACT_CONTEXT_WINDOW = 262_144;
-const COMPACT_RESERVE_TOKENS = 16_384;
-const COMPACT_INSTRUCTIONS =
-  "Checkpoint of a long Odoo task. Keep: the task and the path of its requirements file " +
-  "(<task>_requirements.json) with its Base commit, the numbers of the requirements still not " +
-  "met, every file changed and commit made, the commands and tests run with their results, " +
-  "and every problem still open. Drop exploration and long tool output. Do not record a time " +
-  "limit, an effort limit or missing infrastructure as a constraint: there is none, and the " +
-  "environment is described in AGENTS.md.";
+import { CHECKPOINT, RESUME, nativeCheckpoint, shouldCheckpoint, turnCheckpoint } from "./odoo_tools/compaction.ts";
+
 const STATE_ENTRY = "review-gate-state";
 const LOG_DIR = path.resolve(
   process.env.ODOO_LOG_DIR || path.join(os.homedir(), "src", "odoo", "log"),
@@ -666,6 +652,7 @@ export default function (pi: ExtensionAPI) {
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let outbox: { content: string; requestFile?: string } | undefined; // sent after a compaction
+  const pendingReads = new Map<string, number>();
   let gateCompacting = false; // the compaction in progress was started by the gate
   const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
@@ -771,6 +758,7 @@ export default function (pi: ExtensionAPI) {
 
   let legacyTask: GateState | undefined;
   const restore = (ctx: ExtensionContext) => {
+    pendingReads.clear();
     seq = lastEdit = 0;
     requirementsTouched = false;
     promptTime = 0;
@@ -798,6 +786,8 @@ export default function (pi: ExtensionAPI) {
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
     legacyTask = plan ? undefined : saved;
+    const branch = ctx.sessionManager.getBranch();
+    if (task.status !== "complete" && branch.some(e => e.type === "compaction")) requireFreshReads(ctx);
   };
 
   const { active: inTask } = trackTask(pi, {
@@ -806,6 +796,7 @@ export default function (pi: ExtensionAPI) {
       clearSkillInvocation();
       resetReview();
       if (!active) return;
+      if (pendingReads.size) requireFreshReads(ctx);
       promptTime = Date.now();
       // Only an opted-in legacy session may look up an unbound requirements file.
       if (legacyTask) {
@@ -846,6 +837,9 @@ export default function (pi: ExtensionAPI) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
     if (event.toolName !== "edit" && event.toolName !== "write") return;
+    if (pendingReads.size) {
+      return { block: true, reason: `After compaction, use read first on ${[...pendingReads.keys()].join(", ")}. ${RESUME}` };
+    }
     const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
@@ -905,7 +899,17 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (raw) {
       const abs = expand(raw, ctx.cwd);
-      if (event.toolName === "read") noteSkillRead(abs);
+      if (event.toolName === "read") {
+        noteSkillRead(abs);
+        const next = pendingReads.get(abs);
+        const offset = Number(event.input.offset ?? 1);
+        if (next && offset <= next) {
+          const text = event.content.find(c => c.type === "text")?.text ?? "";
+          const more = text.match(/Use offset=(\d+) to continue\.\]$/);
+          if (more) pendingReads.set(abs, Math.max(next, Number(more[1])));
+          else if (text && !/^\[Line \d+ is .* exceeds .* limit\./.test(text)) pendingReads.delete(abs);
+        }
+      }
       if (event.toolName === "describe_screenshot" && requestSeq && !inspected.has(abs)) {
         inspected.add(abs);
         if (plan && verified?.screenshots.includes(abs)) {
@@ -1179,23 +1183,21 @@ export default function (pi: ExtensionAPI) {
         }
       }
       pi.sendMessage(
-        { customType: "review-gate", content: msg.content, display: true },
+        { customType: "review-gate", content: pendingReads.size ? resumeText() + "\n\n" + msg.content : msg.content, display: true },
         { triggerTurn: true },
       );
     };
-    const usage = ctx.getContextUsage?.();
-    const contextWindow = Math.min(usage?.contextWindow ?? COMPACT_CONTEXT_WINDOW, COMPACT_CONTEXT_WINDOW);
-    const compactAbove = Math.max(0, contextWindow - COMPACT_RESERVE_TOKENS);
-    if (usage?.tokens == null || usage.tokens <= compactAbove) {
+    if (!shouldCheckpoint(ctx.getContextUsage())) {
       send();
       return;
     }
     gateCompacting = true;
     try {
       ctx.compact({
-        customInstructions: COMPACT_INSTRUCTIONS,
+        customInstructions: CHECKPOINT,
         onComplete: send,
         onError: (error: Error) => {
+          gateCompacting = false;
           if (!/nothing to compact|already compact/i.test(error.message)) {
             ctx.ui?.notify?.(`require-review-gate: compaction skipped (${error.message})`, "warning");
           }
@@ -1203,6 +1205,7 @@ export default function (pi: ExtensionAPI) {
         },
       });
     } catch {
+      gateCompacting = false;
       send();
     }
   });
@@ -1211,15 +1214,59 @@ export default function (pi: ExtensionAPI) {
     gateCompacting = false;
   });
 
-  pi.on("session_compact", async (_event, ctx) => {
+  const requireFreshReads = (ctx: ExtensionContext) => {
+    pendingReads.clear();
+    const workspace = path.resolve(ctx.cwd, "AGENTS.md");
+    if (existsSync(workspace)) pendingReads.set(workspace, 1);
+    const file = currentFile();
+    if (file) pendingReads.set(file, 1);
+  };
+  const resumeText = () => "The context was compacted. " + RESUME +
+    (pendingReads.size ? "\nBefore editing, use read on " + [...pendingReads.keys()].join(", ") + "." : "");
+
+  pi.events.on("odoo:recovery-checkpoint", data => {
     if (!inTask()) return;
+    const policy = data as { instructions?: string | null; usage: ReturnType<ExtensionContext["getContextUsage"]> };
+    policy.instructions = task.status !== "complete" && shouldCheckpoint(policy.usage) ? CHECKPOINT : null;
+  });
+
+  pi.on("turn_end", async (event, ctx) => {
+    if (!inTask() || task.status === "complete") return;
+    const generation = reviewGeneration;
+    try {
+      const draft = await turnCheckpoint(event, ctx);
+      if (!draft || !inTask() || generation !== reviewGeneration) return;
+      requireFreshReads(ctx);
+      return { entries: [...event.entries, draft, {
+        type: "custom_message", customType: "review-gate", content: resumeText(), display: true,
+      }] };
+    } catch (error) {
+      if (!ctx.signal?.aborted) ctx.ui?.notify?.("Checkpoint skipped: " + errorMessage(error), "warning");
+    }
+  });
+
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (!inTask() || task.status === "complete") return;
+    try {
+      return await nativeCheckpoint(event, ctx);
+    } catch (error) {
+      if (!event.signal.aborted) ctx.ui?.notify?.("Using Pi fallback compaction: " + errorMessage(error), "warning");
+    }
+  });
+
+  pi.on("session_compact", async (_event, ctx) => {
+    if (!inTask() || task.status === "complete") return;
+    requireFreshReads(ctx);
     if (gateCompacting) {
-      gateCompacting = false; // the gate's own compaction: its message follows with the state
+      gateCompacting = false;
       return;
     }
-    if (ctx.isIdle() || task.status === "complete" || !inFlight()) return;
+    if (ctx.isIdle()) return;
     const requirementsFile = currentFile();
-    if (!requirementsFile) return;
+    if (!requirementsFile) {
+      pi.sendMessage({ customType: "review-gate", content: resumeText(), display: true }, { deliverAs: "steer" });
+      return;
+    }
     try {
       const roots = reposEdited(ctx.cwd);
       const state = snapshot({
@@ -1235,7 +1282,7 @@ export default function (pi: ExtensionAPI) {
         {
           customType: "review-gate",
           content:
-            `The context was compacted. Resume from the files, not from the summary.\n\n` +
+            `${resumeText()}\n\n` +
             `${state.text}\n\nNext steps, highest priority first:\n${numbered(state.steps)}`,
           display: true,
         },

@@ -35,8 +35,12 @@ const commands = url(stripTypeScriptTypes(readFileSync(commandsUrl, "utf8"))
     .replace('"typebox"', JSON.stringify(typebox)));
 export const { operationInput } = await import(JSON.parse(commands));
 
+const compaction = url(stripTypeScriptTypes(readFileSync(new URL("../extensions/odoo_tools/compaction.ts", import.meta.url), "utf8"))
+    .replace('"@earendil-works/pi-coding-agent"', JSON.stringify(agent)));
+
 export function withTaskScope(source) {
     return source.replace('"./odoo_tools/task-scope.ts"', url(scope))
+        .replace('"./odoo_tools/compaction.ts"', compaction)
         .replace('"./odoo_tools/scope.ts"', git)
         .replace('"./odoo_tools/commands.ts"', commands);
 }
