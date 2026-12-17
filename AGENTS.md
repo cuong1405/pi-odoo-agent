@@ -38,7 +38,9 @@ or model memory.
 ## Managed Odoo tasks
 
 For prompts that inject `odoo-task-requirements` and their automatic
-continuations, work only in the declared addon directories in one Git repository.
+continuations, keep repository changes within the declared addon directories
+in one Git repository. You may write and edit scratch files under `/tmp`
+outside addons and Git checkouts.
 Use the first addon for the shared QA database name. Follow the skill and review gate.
 
 - Verify Odoo APIs in the checkout. Before changing existing behavior, trace

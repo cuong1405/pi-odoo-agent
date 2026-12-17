@@ -74,7 +74,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
@@ -112,6 +112,19 @@ function inputPath(input: Record<string, unknown>): string | undefined {
 
 function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
+}
+
+// Scratch files are allowed even during review. A checkout under /tmp
+// still follows addon scope. Reject dangling links that canonical() cannot resolve.
+function isScratchFile(file: string, resolved: string): boolean {
+  if (!file.startsWith("/tmp/") || !resolved.startsWith("/tmp/")) return false;
+  for (let entry = file; !existsSync(entry); entry = path.dirname(entry)) {
+    if (lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  }
+  for (let dir = path.dirname(resolved); dir !== "/tmp"; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ".git"))) return false;
+  }
+  return true;
 }
 
 /** Files that are not "the work": logs and the requirements file, scratch, installed skills. */
@@ -840,8 +853,9 @@ export default function (pi: ExtensionAPI) {
       if (targets) {
         const resolved = canonical(file);
         const owner = addonDirectory(resolved);
+        if (!owner && isScratchFile(file, resolved)) return;
         if ((owner && !targets.includes(owner)) || !targets.some(dir => resolved.startsWith(dir + path.sep))) {
-          return { block: true, reason: `Edit only ${targets.join(", ")}. Other paths are read-only references.` };
+          return { block: true, reason: `Edit only ${targets.join(", ")} or scratch files under /tmp. Other paths are read-only references.` };
         }
       }
       return;

@@ -274,7 +274,9 @@ and checks the results in the same file using the skill's JSON schema.
 
 Set `addons` to the ordered list of canonical absolute module directories.
 The gate pins that list and checks edits, tool calls and the combined Git diff.
-Dependencies outside the list remain read-only. Start a fresh contract when
+Pi can write and edit temporary scripts and other scratch files under `/tmp`.
+Addon and Git checkout restrictions still apply there. Dependencies outside
+the list remain read-only. Start a fresh contract when
 changing the addon list. The former singular field is no longer accepted.
 
 During implementation Pi can revise assumptions and the scope map, add

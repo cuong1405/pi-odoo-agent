@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -948,6 +948,22 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     assert.equal(h.state().status, "complete");
 });
 
+test("managed tasks allow scratch writes and edits without opening paths outside /tmp", async t => {
+    const h = await harness(t, { planning: true });
+    const file = path.join(h.root, "scratch", "update_req.py");
+    assert.equal(await h.write(file, "# temporary script"), undefined);
+    await h.finish();
+    const edit = target => h.emit("tool_call", { toolName: "edit", input: { path: target } });
+    assert.equal(await edit(file), undefined);
+    assert.equal(await h.write(file, "# updated script"), undefined);
+    symlinkSync("/etc", path.join(h.root, "link"));
+    symlinkSync("/virtual/missing", path.join(h.root, "dangling"));
+    for (const target of ["/tmp-other/script", "/tmp/../etc/script", path.join(h.root, "link", "script"),
+        path.join(h.root, "dangling")]) {
+        assert.match((await edit(target)).reason, /Edit only/);
+    }
+});
+
 test("a dependency remains readable but cannot become a target through edits, tools or Git", async t => {
     const h = await addonFixture(t);
     const other = path.join(h.repo, "addons", "other");
@@ -1567,7 +1583,7 @@ test("compaction reminds without blocking edits or weakening review protections"
     assert.match(h.messages.at(-1).content, /AGENTS.md.*migration_requirements.json/);
     const edit = target => h.emit("tool_call", { toolName: "edit", input: { path: target } });
     assert.equal(await edit(path.join(h.repo, "model.py")), undefined);
-    assert.match((await edit(path.join(h.root, "unrelated.py"))).reason, /Edit only/);
+    assert.match((await edit("/virtual/unrelated.py")).reason, /Edit only/);
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Changed" })), /frozen/);
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), undefined);
 });
