@@ -98,7 +98,7 @@ def compile_and_lint(addon, base, files):
     for issue in json.loads(result.stdout):
         path = Path(issue['filename'])
         first, last = issue['location']['row'], issue['end_location']['row']
-        if changed_line(addon, base, path, first, last):
+        if base is None or changed_line(addon, base, path, first, last):
             errors.append(f"{path}:{first} {issue['code']} {issue['message']}")
     if errors:
         raise ValueError('\n'.join(errors[:12]))
@@ -118,6 +118,33 @@ def compile_and_lint(addon, base, files):
     })
     if result.returncode:
         raise ValueError(f'Odoo Pylint failed\n{result.stdout[:1600]}\n{result.stderr[-1000:]}')
+
+
+def static_addon_paths():
+    """Make dependencies visible to static checks without creating a data directory."""
+    for root in (*tools.config['addons_path'], tools.config.addons_community_dir):
+        if root not in odoo.addons.__path__:
+            odoo.addons.__path__.append(root)
+
+
+def python_lint(addon, base=None):
+    """Lint a Git-scoped addon without running the verification workflow."""
+    if base is None:
+        names = git(addon, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.py')
+        candidates = {addon / name for name in names.split('\0') if name}
+    else:
+        if not re.fullmatch(r'[0-9a-f]{7,40}', base):
+            message = 'Expected the task base commit hash'
+            raise ValueError(message)
+        candidates = changed_files(addon, base)
+    files = {p for p in candidates if p.suffix == '.py' and p.is_file()}
+    for path in files:
+        if path.resolve() != path:
+            raise ValueError(f'Cannot lint symlink {path}')
+    if not files:
+        return f'{addon.name}: no Python files in the selected scope'
+    compile_and_lint(addon, base, files)
+    return f'{addon.name}: Python lint passed for {len(files)} file(s)'
 
 
 def check_assets(addon, base, files, manifest):
@@ -213,6 +240,35 @@ def native_checks(manifest, changes):
                 check_sql(path)
 
 
+def registry_cases():
+    cases = [case.id().split('.')[-2:] for stage, case in lint_cases() if stage == 'registry']
+    if not cases:
+        message = 'No native test_lint registry cases discovered'
+        raise ValueError(message)
+    return cases
+
+
+def check_targets(addons, base, *, static):
+    if not re.fullmatch(r'[0-9a-f]{7,40}', base):
+        message = 'Expected the task base commit hash'
+        raise ValueError(message)
+    targets = {}
+    for addon in addons:
+        manifest = Manifest.for_addon(addon.name)
+        if not manifest or Path(manifest.path).resolve() != addon:
+            raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
+                             f'Check addons_path in {tools.config["config"]}.')
+        changes = changed_files(addon, base)
+        targets[addon.name] = (manifest, changes)
+        if not static:
+            continue
+        files = {p for p in changes if p.is_file()}
+        compile_and_lint(addon, base, files)
+        check_assets(addon, base, files, manifest)
+        native_checks(manifest, changes)
+    return targets
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('addons', type=Path, nargs='+')
@@ -239,28 +295,11 @@ def main():
         if tools.config['db_name'] != [args.database]:
             parser.error('unexpected database selection')
     else:
-        # Static checks need the same dependency roots without creating a data directory.
-        for root in (*tools.config['addons_path'], tools.config.addons_community_dir):
-            if root not in odoo.addons.__path__:
-                odoo.addons.__path__.append(root)
-    targets = {}
-    for addon in addons:
-        manifest = Manifest.for_addon(addon.name)
-        if not manifest or Path(manifest.path).resolve() != addon:
-            raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
-                             f'Check addons_path in {tools.config["config"]}.')
-        changes = changed_files(addon, args.base)
-        files = {p for p in changes if p.is_file()}
-        compile_and_lint(addon, args.base, files)
-        check_assets(addon, args.base, files, manifest)
-        native_checks(manifest, changes)
-        targets[addon.name] = (manifest, changes)
+        static_addon_paths()
+    targets = check_targets(addons, args.base, static=True)
     report = {'module': ','.join(targets), 'checks': ['static checks passed'], 'screenshots': []}
     if args.database:
-        registry = [case.id().split('.')[-2:] for stage, case in lint_cases() if stage == 'registry']
-        if not registry:
-            parser.error('no native test_lint registry cases discovered')
-        verify(args, targets, registry, report, BUILD)
+        verify(args, targets, registry_cases(), report, BUILD)
     sys.stdout.write(json.dumps(report) + '\n')
 
 

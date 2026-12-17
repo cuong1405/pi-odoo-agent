@@ -68,8 +68,10 @@ and continue independent checks.
   Import lifecycle helpers from `odoo.tests.test_module_operations` as needed.
   Use `odoo_test` with `mode: "standalone"` and an optional tag. These tests
   run outside ordinary transactions on a fresh install. Check them separately.
+  For focused Python checks use `odoo_source` with `python-lint-diff` or
+  `python-lint-all`.
   Use `odoo_source` to preview JS formatting or source migrations on private copies.
-- After each applicable change run `odoo_verify` without `database` for static checks.
+- After applicable edits run `odoo_source` with `action: "check-diff"` for static checks.
   Fix static failures before stacking changes. Avoid reformatting unrelated lines.
 - To reproduce a failure or check a fix, use `odoo_test` with a selector such as
   `TestLoan.test_portal_edit` or `hoot`. Use `mode: "upgrade"` for stored fields,
@@ -93,7 +95,13 @@ and continue independent checks.
   Use `prepare` to install the QA dependency or rescan blueprints.
   Use `odoo_db` with `action: "neutralize"` and `args: ["--stdout"]` to inspect the installed
   modules' SQL before applying it without that flag.
-- For the final `odoo_verify` pass all contract `addons` in order, the populated `database` and use `visual: true`
+- During implementation use `odoo_test` with `mode: "registry"` for fresh installation,
+  registry lint, views, assets, demo data and translation export. Use `mode: "suite"`
+  for a populated upgrade, addon tests, Hoot and visual tests. Add `visual: true`
+  to require screenshots. Choose the checks relevant to the change.
+- Only after the review gate fires, follow `odoo-review`, fix findings and rerun
+  affected checks. Then run `odoo_verify` with all contract `addons` in order,
+  the populated `database` and `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,
   inspect required images and save review results last. Assert post-upgrade
   outcomes in addon tests. Any shell call or upgrade requires fresh verification.

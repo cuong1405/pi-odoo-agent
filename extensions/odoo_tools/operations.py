@@ -1,6 +1,7 @@
 """Task-scoped Odoo operations, including trusted native shell input."""
 import json
 import os
+import py_compile
 import re
 import signal
 import subprocess
@@ -18,8 +19,10 @@ from run_odoo import (
     prerequisites,
     qa_http_port,
     qa_run_env,
+    registry_checks,
     runner,
     server_options,
+    suite_checks,
 )
 
 from odoo import sql_db, tools
@@ -29,11 +32,12 @@ from odoo.tests.tag_selector import TagsSelector
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
 # Public action fields shared with Pi. Stop is handled by Pi, and the Git base
-# for JavaScript previews comes from the review context, never from the model.
+# for diff checks and JavaScript previews comes from the review context, never from the model.
 ACTIONS = json.loads(Path(__file__).with_name('actions.json').read_text())
 del ACTIONS['odoo_server']['stop']
 JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith(('lint-', 'format-')))
 ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
+ACTIONS['odoo_source'].update(dict.fromkeys(('python-lint-diff', 'check-diff'), 'base'))
 ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -103,6 +107,10 @@ def validate(tool, params):
         if action not in spec:
             raise ValueError(f'Unsupported operation: {tool} {action}')
         schema = ['action', *spec[action].split()]
+    if tool == 'odoo_test' and params.get('mode') == 'registry':
+        schema.append('base')
+    if tool == 'odoo_test' and params.get('mode') == 'suite':
+        schema.append('?visual')
     required = {key for key in schema if not key.startswith('?') and '|' not in key}
     allowed = {key for field in schema for key in field.lstrip('?').split('|')}
     for field in schema:
@@ -210,6 +218,9 @@ def validate(tool, params):
                 msg_0 = 'Standalone tests accept only an optional tag'
                 raise ValueError(msg_0)
             return action
+        if params.get('mode') in ('registry', 'suite') and params.keys() & {'file', 'selector', 'tag', 'test_tags'}:
+            message = 'Registry and suite modes run without test filters'
+            raise ValueError(message)
         if ('file' in params or 'test_tags' in params) and len(params.keys() & {'file', 'test_tags', 'selector', 'tag'}) > 1:
             msg_0 = 'Choose file, test_tags, or selector with optional tag'
             raise ValueError(msg_0)
@@ -225,7 +236,7 @@ def validate(tool, params):
         if 'selector' in params and not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
             message = 'Expected Class, Class.test_method or hoot'
             raise ValueError(message)
-        if params.get('mode', 'run') not in ('install', 'upgrade', 'run'):
+        if params.get('mode', 'run') not in ('install', 'upgrade', 'run', 'registry', 'suite'):
             message = 'Invalid test mode'
             raise ValueError(message)
     return action
@@ -516,6 +527,15 @@ def main(tool, selection, logs, payload):
             raise ValueError(message)
     args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port'), addon=addons[0])
     args.logs.mkdir(parents=True, exist_ok=True)
+    if action in ('check-diff', 'python-lint-diff', 'python-lint-all'):
+        # Avoid importing the native lint test suite for unrelated operations.
+        import check_addon  # noqa: PLC0415
+
+        check_addon.static_addon_paths()
+        if action == 'check-diff':
+            check_addon.check_targets(addons, p['base'], static=True)
+            return 'Static checks passed'
+        return '\n'.join(check_addon.python_lint(addon, p.get('base')) for addon in addons)
     if action in JS_ACTIONS:
         return '\n'.join(javascript(addon, action, p['base'], args.logs, BUILD) for addon in addons)
     if tool == 'odoo_source':
@@ -530,9 +550,24 @@ def main(tool, selection, logs, payload):
             raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
                              f'Check addons_path in {tools.config["config"]}.')
     module = ','.join(addon.name for addon in addons)
-    report = {'checks': [], 'logs': []}
+    report = {'checks': [], 'logs': [], 'screenshots': []}
     run = runner(args, module, report, BUILD)
     try:
+        if tool == 'odoo_test' and p.get('mode') in ('registry', 'suite'):
+            options = debug_options(p) + server_options(p) + capture_options(p)
+            if p['mode'] == 'registry':
+                from check_addon import check_targets, registry_cases  # noqa: PLC0415
+
+                targets = check_targets(addons, p['base'], static=False)
+                registry_checks(run, targets, registry_cases(), report, options)
+            else:
+                if not db.exist(database):
+                    raise ValueError(f'{database} missing. Use odoo_module install first.')
+                prerequisites(database)
+                installed(database, module)
+                paths = {addon.name: addon for addon in addons}
+                suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
+            return '\n'.join([*report['checks'], *report['screenshots'], *report['logs']])
         summary = operate(tool, action, p, args, module, run)
     except ValueError as exc:
         if report['logs'] and (log := report['logs'][-1]) not in str(exc):
@@ -548,5 +583,5 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         sys.stdout.write(main(*sys.argv[1:]) + '\n')
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, py_compile.PyCompileError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

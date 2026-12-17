@@ -9,6 +9,8 @@ export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
   addons: string[];
   base: string;
+  reviewing: boolean;
+  reviewSkillRead: boolean;
   roots: Set<string>;
   invalidate: () => void;
   record: (digest: string, outcome: { screenshots: string[] } | { reason: string }) => void;

@@ -465,6 +465,10 @@ async function addonFixture(t) {
     h.report = { module: "repo", checks: ["passed"], log: "/logs/qa.json", commands: ["odoo-bin -u repo"], screenshots: [] };
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
+        if (args.at(-4) === "odoo_source") {
+            assert.equal(JSON.parse(args.at(-1)).action, "check-diff");
+            return { code: 0, stdout: "Static checks passed" };
+        }
         assert.ok(args.includes(h.task.base.commit));
         assert.ok(args.some(arg => arg.endsWith("/odoo_tools/check_addon.py")));
         return { code: 0, stdout: JSON.stringify(h.report) };
@@ -534,7 +538,7 @@ test("a business failure after a passing suite explains when to rerun it", async
 
 test("a green JSON review and static checks cannot substitute for the final suite", async t => {
     const h = await addonFixture(t);
-    await h.verify({ addons: [h.repo] });
+    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
@@ -693,14 +697,19 @@ test("an injected script can update the baseline before upgrade and verification
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     const calls = [];
     h.exec = (_cmd, args) => {
-        const check = args.some(arg => arg.endsWith("/check_addon.py"));
-        calls.push(check ? "verify" : JSON.parse(args.at(-1)).action);
-        return { code: 0, stdout: check ? JSON.stringify({ module: "repo", checks: ["static"], screenshots: [] }) : "OK" };
+        calls.push(JSON.parse(args.at(-1)));
+        return { code: 0, stdout: "OK" };
     };
     await h.tools.odoo_module({ addons: [h.repo], action: "upgrade" });
     await h.reload();
-    await h.verify({ addons: [h.repo] });
-    assert.deepEqual(calls, ["upgrade", "verify"]);
+    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
+    await h.tools.odoo_test({ addons: [h.repo], mode: "registry" });
+    await h.tools.odoo_test({ addons: [h.repo], mode: "suite" });
+    await assert.rejects(h.verify({ addons: [h.repo], database: "test_repo" }), /review gate/);
+    assert.deepEqual(calls, [
+        { action: "upgrade" }, { action: "check-diff", base: h.task.base.commit },
+        { mode: "registry", base: h.task.base.commit }, { mode: "suite" },
+    ]);
     assert.equal(h.messages.length, 0);
 });
 
@@ -991,9 +1000,10 @@ test("an in-scope discovery proceeds through verification and review without an 
     h.task.assumptions.push("Confirmed the populated database has a pending loan.");
     h.task.requirements[0].checks.push("Check the loan after upgrade.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    await h.verify({ addons: [h.repo] });
+    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.finish();
     const requests = h.messages.length;
+    await assert.rejects(h.verify(h.params), /odoo-review/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.verify(h.params);
@@ -1142,19 +1152,19 @@ test("plain steering cancels a pending review continuation without completing th
     assert.equal(h.state().status, "open");
 });
 
-test("voluntary verification uses only working changes and never submits task evidence", async t => {
+test("unmanaged static analysis uses only working changes and never submits task evidence", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.notEqual(head, h.task.base.commit);
-    await assert.rejects(h.verify({ addons: [h.repo] }), /No changed addon/);
+    await assert.rejects(h.verify(h.params), /review gate/);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     h.exec = (_cmd, args) => {
-        assert.equal(args[args.indexOf("--base") + 1], head);
+        assert.equal(JSON.parse(args.at(-1)).base, head);
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
     const count = h.messages.length;
-    await h.verify(h.params);
+    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.finish();
     assert.equal(h.messages.length, count);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
@@ -1294,6 +1304,26 @@ test("verification is bound to the addon database and active contract", async t 
     h.task.task = "Replace the task";
     writeFileSync(h.file, JSON.stringify(h.task));
     await assert.rejects(h.tools.odoo_module({ addons: [h.repo], action: "install" }), /original contract/);
+});
+
+test("Python lint uses the pinned diff base and cannot certify a review", async t => {
+    const h = await addonFixture(t);
+    const calls = [];
+    h.exec = (_cmd, args) => {
+        assert.equal(args.at(-4), "odoo_source");
+        calls.push(JSON.parse(args.at(-1)));
+        return { code: 0, stdout: "OK" };
+    };
+    for (const action of ["python-lint-diff", "python-lint-all"]) {
+        await h.tools.odoo_source({ addons: [h.repo], action });
+    }
+    assert.deepEqual(calls, [
+        { action: "python-lint-diff", base: h.task.base.commit },
+        { action: "python-lint-all" },
+    ]);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
 });
 
 test("JavaScript previews use the pinned base and native shell code invalidates review evidence", async t => {

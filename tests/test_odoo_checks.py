@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
-from check_addon import BUILD, CHECKOUT, lint_cases
+from check_addon import BUILD, CHECKOUT, lint_cases, python_lint
 from operations import (
     ACTIONS,
     JS_ACTIONS,
@@ -180,10 +180,21 @@ class OperationTest(unittest.TestCase):
             validate('odoo_db', {'action': 'load'})
         for fields in ({'script': 'migration.py'}, {'from': '19.0', 'to': '20.0'}):
             self.assertEqual(validate('odoo_source', {'action': 'upgrade_code', **fields}), 'upgrade_code')
-        for action in JS_ACTIONS:
+        self.assertEqual(validate('odoo_source', {'action': 'python-lint-all'}), 'python-lint-all')
+        with self.assertRaisesRegex(ValueError, 'requires base'):
+            validate('odoo_source', {'action': 'python-lint-diff'})
+        for action in (*JS_ACTIONS, 'python-lint-diff', 'check-diff'):
             self.assertEqual(validate('odoo_source', {'action': action, 'base': 'abcdef0'}), action)
         with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
             validate('odoo_server', {'action': 'stop'})
+
+    def test_development_checks(self):
+        for params in ({'mode': 'registry', 'base': 'abcdef0'}, {'mode': 'suite', 'visual': True}):
+            self.assertEqual(validate('odoo_test', params), 'test')
+            with self.assertRaisesRegex(ValueError, 'without test filters'):
+                validate('odoo_test', {**params, 'selector': 'hoot'})
+        with self.assertRaisesRegex(ValueError, 'requires base'):
+            validate('odoo_test', {'mode': 'registry'})
 
     def test_native_tag_filters_stay_in_addon(self):
         self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
@@ -531,6 +542,23 @@ class CheckAddonTest(unittest.TestCase):
             [sys.executable, '-B', script, self.addon, '--base', self.base, *extra],
             capture_output=True, text=True, check=False, env=env,
         )
+
+    def test_python_lint_scopes(self):
+        path = self.addon / 'example.py'
+        path.write_text('value = missing_name\n')
+        self.git('add', 'check_fixture')
+        self.git('-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-qm', 'Fixture')
+        base = self.git('rev-parse', 'HEAD').strip()
+        self.assertIn('no Python files', python_lint(self.addon, base))
+        with self.assertRaisesRegex(ValueError, 'F821'):
+            python_lint(self.addon)
+        self.assertEqual(path.read_text(), 'value = missing_name\n')
+        path.unlink()
+        (self.addon / 'fresh.py').write_text('value = 1\n')
+        self.assertIn('passed for 1 file', python_lint(self.addon, base))
+        (self.addon / 'link.py').symlink_to(self.root / 'broken_sibling/__init__.py')
+        with self.assertRaisesRegex(ValueError, 'symlink'):
+            python_lint(self.addon, base)
 
     def test_native_test_holes_with_ruff_clean_and_unrelated_broken_addon(self):
         subprocess.run([

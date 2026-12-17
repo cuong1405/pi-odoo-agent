@@ -128,7 +128,8 @@ when needed. Installed skills and the official checkout's `skills/` directory us
 relative paths; prefer the official guidelines if installed copies differ.
 
 Edit only `review`; keep the task's requirements, priorities, checks and base commit intact.
-Run `odoo_verify` after the review request with the entire `addons` array in order
+After the gate requests review, follow `odoo-review`, fix findings and check the fixes.
+Then run `odoo_verify` with the entire `addons` array in order
 and `database: "test_<first_module>"`. For UI work add `visual: true` and inspect every
 returned PNG with `describe_screenshot`. Save the review after those checks.
 

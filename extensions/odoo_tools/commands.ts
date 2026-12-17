@@ -31,7 +31,7 @@ const helper = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
 const actions: Record<string, Record<string, string>> = JSON.parse(readFileSync(helper("actions.json"), "utf8"));
-const jsActions = Object.keys(actions.odoo_source).filter(name => /^(lint|format)-/.test(name));
+const baseActions = new Set(Object.keys(actions.odoo_source).filter(name => /^(lint-|format-|check-diff$|python-lint-diff$)/.test(name)));
 
 type ArgumentField = TSchema & {
   type?: string;
@@ -131,6 +131,11 @@ function validateAction(name: string, input: Options) {
 }
 
 function validateTest(input: Options) {
+  if ("visual" in input && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
+  if (["registry", "suite"].includes(String(input.mode)) &&
+      ["tag", "selector", "file", "test_tags"].some(key => key in input)) {
+    throw new Error("Registry and suite modes run without test filters.");
+  }
   if (input.mode === "standalone") {
     if (Object.keys(input).some(key => key !== "mode" && key !== "tag")) {
       throw new Error("Standalone tests accept only mode and an optional tag.");
@@ -228,10 +233,7 @@ export function operationInput(name: string, params: Options) {
   validateFields(name, params);
   switch (name) {
     case "odoo_verify":
-      if (!input.database && (input.port || input.visual ||
-          ["screenshots", "screencasts", "log_handler", "log_level", "limit_time_real"].some(key => key in input))) {
-        throw new Error("Pass database for full verification options.");
-      }
+      if (!input.database) throw new Error("Pass database for review verification.");
       break;
     case "odoo_server":
       if (typeof input.max_cron_threads === "number" && input.max_cron_threads < 0) {
@@ -336,15 +338,15 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   pi.registerTool({
     name: "odoo_verify",
     label: "Verify Odoo addon",
-    promptSnippet: "Static checks after edits or full verification for review",
-    promptGuidelines: ["Run odoo_verify with addons after edits. For review add database=test_<module> and visual=true for UI changes."],
+    promptSnippet: "Final verification during managed review only",
+    promptGuidelines: ["After the gate requests review, follow odoo-review and fix findings before running odoo_verify."],
     exposure: "direct",
-    description: "After edits pass addons alone for static checks. For review pass all contract addons in order and database=test_<module> for a fresh install, scoped lint, populated upgrade and all addon tests. Only a full run accepts port or visual=true and supplies review evidence. For UI changes inspect each returned screenshot with describe_screenshot. Stop odoo_server first.",
+    description: "Stop odoo_server. Pass all contract addons in order and database=test_<module> for static checks, fresh install, scoped lint, populated upgrade and addon tests. For UI requirements set visual=true. Inspect each returned screenshot with describe_screenshot.",
     executionMode: "sequential",
     constrainedSampling: sampling,
     parameters: Type.Object({
       addons,
-      database: option("For review pass the installed test_<module> database. Omit for static checks."),
+      database: Type.String({ description: "Installed test_<module> database." }),
       port,
       screenshots,
       screencasts: option("Recording directory for full verification. Omit to inherit."),
@@ -356,46 +358,45 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     async execute(_id, params, signal, onUpdate, ctx) {
       operationInput("odoo_verify", params);
       const { module, database, root, base, review } = target(params.addons, ctx.cwd);
-      const full = params.database !== undefined;
-      if (full && review && JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
+      if (!review?.reviewing) throw new Error("Wait for the review gate. Use odoo_source check-diff and odoo_test during implementation.");
+      if (!review.reviewSkillRead) throw new Error("Read odoo-review/SKILL.md and review the diff before running odoo_verify.");
+      if (JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
         throw new Error("Full verification requires all contract addons in order.");
       }
-      if (full && params.database !== database) throw new Error("Expected test_* database " + database);
-      const roots = review?.roots ?? new Set<string>();
+      if (params.database !== database) throw new Error("Expected test_* database " + database);
+      const roots = review.roots;
       roots.add(root);
       const before = verificationScope(roots, base);
       if (!params.addons.some(dir => before.addons.has(dir))) throw new Error("No changed addon at " + params.addons.join(", "));
       const argv = [...launch(), helper("check_addon.py"), ...params.addons, "--base", base];
-      if (full && servers.has(database)) throw new Error("Stop odoo_server before verification.");
-      if (full) {
-        review?.invalidate();
-        argv.push("--database", database, "--logs", logs);
-        if (params.port) argv.push("--port", String(params.port));
-        if (params.visual) argv.push("--visual");
-        if (params.limit_time_real !== undefined) argv.push(`--limit-time-real=${params.limit_time_real}`);
-        for (const field of ["screenshots", "screencasts"] as const) {
-          if (params[field]) argv.push(`--${field}=${resolveDirectory(params[field], ctx.cwd)}`);
-        }
-        for (const handler of params.log_handler ?? []) argv.push(`--log-handler=${handler}`);
-        if (params.log_level) argv.push(`--log-level=${params.log_level}`);
+      if (servers.has(database)) throw new Error("Stop odoo_server before verification.");
+      review.invalidate();
+      argv.push("--database", database, "--logs", logs);
+      if (params.port) argv.push("--port", String(params.port));
+      if (params.visual) argv.push("--visual");
+      if (params.limit_time_real !== undefined) argv.push(`--limit-time-real=${params.limit_time_real}`);
+      for (const field of ["screenshots", "screencasts"] as const) {
+        if (params[field]) argv.push(`--${field}=${resolveDirectory(params[field], ctx.cwd)}`);
       }
+      for (const handler of params.log_handler ?? []) argv.push(`--log-handler=${handler}`);
+      if (params.log_level) argv.push(`--log-level=${params.log_level}`);
       onUpdate?.(text("Checking " + module));
       try {
         const report = JSON.parse(await run(argv, signal)) as {
           module: string; checks: string[]; screenshots: string[]; log?: string;
         };
         if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
-            (full && !report.log) || (params.visual && !report.screenshots.length)) {
+            !report.log || (params.visual && !report.screenshots.length)) {
           throw new Error("Incomplete verification result for " + module);
         }
         if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        if (full) review?.record(before.digest, { screenshots: report.screenshots });
+        review.record(before.digest, { screenshots: report.screenshots });
         const summary = report.checks.join(", ");
         return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
       } catch (error) {
         signal?.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        if (full) review?.record(before.digest, { reason });
+        review.record(before.digest, { reason });
         throw new Error("Verification failed for " + module + "\n" + reason);
       }
     },
@@ -468,7 +469,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
         const selection = JSON.stringify({ addons: value, database });
-        if (source && jsActions.some(a => a === action)) input.base = base;
+        if ((source && baseActions.has(action)) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
         if (name === "odoo_test") {
           for (const field of ["screenshots", "screencasts"]) {
             const value = input[field];
@@ -495,7 +496,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (name === "odoo_shell" || name === "odoo_populate" ||
             (name === "odoo_i18n" && action !== "export") ||
             (name === "odoo_module" && !disposable && !input.dry_run && !["status", "list"].includes(action)) ||
-            (name === "odoo_test" && ["install", "upgrade"].includes(String(input.mode))) ||
+            (name === "odoo_test" && ["install", "upgrade", "suite"].includes(String(input.mode))) ||
             (name === "odoo_db" && action !== "dump" && !(action === "neutralize" && input.stdout))) review?.invalidate();
         try {
           return text(await run(args, signal));
@@ -531,11 +532,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     "Run the standard addon suite with addons alone. For Python tests use selector and optional tag, or tag alone. For JS use selector=hoot without tag.",
     "Use file or test_tags as an alternative to selector and tag. Pi scopes each expression to selected addons.",
     "Browser and Hoot tests require Chromium and websocket-client. Recording video also needs ffmpeg.",
+    "Use mode=registry for disposable installation, registry lint, views, bundles, demo and translation checks. Use mode=suite for populated upgrade, per-addon tests, Hoot and visual screenshot checks. Neither accepts filters.",
     "For @standalone functions that change modules use mode=standalone on a disposable install. Only tag may accompany this mode.",
   ].join("\n"), {
-    mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone"], {
+    mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
       description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
     })),
+    visual: flag("With mode=suite require visual tests and screenshots."),
     selector: option("Class, Class.test_method or hoot."),
     tag: option("Python tag (standard by default, * for all) or standalone tag."),
     file: option("One addon-relative Python test file under tests/."),
@@ -600,8 +603,10 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_source", "Scaffold, count lines, migrate or check addon source",
-    "to count lines or preview scaffolds, upgrade_code migrations and JS changes before editing.", [
+    "to lint Python, count lines or preview scaffolds, upgrade_code migrations and JS changes.", [
     "Previews run per addon. Use scaffold at unused addon paths or cloc for a baseline. For upgrade_code choose --script or an inclusive range starting at --from.",
+    "Use check-diff after edits for Python, XML, JS, CSS/SCSS, manifest and native static checks.",
+    "Use python-lint-diff for changed Python files (Ruff on changed lines) or python-lint-all for all addon Python files. Both compile and run Odoo Pylint without formatting.",
     "Use lint-diff or format-diff since the task base, lint-all or format-all for addon JS, format-staged for the Git index. JS actions take no extra options.",
     "Inspect private previews and apply selected changes with edit or write.",
   ].join("\n"), {

@@ -141,7 +141,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            {}, { mode: "standalone", tag: "my-tag" }, { mode: "run", selector: "hoot", port: 8069 },
+            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "standalone", tag: "my-tag" }, { mode: "run", selector: "hoot", port: 8069 },
             { mode: "install", file: "tests/test_loan.py", screencasts: "video" },
             { mode: "upgrade", selector: "TestLoan.test_confirm", tag: "*" },
             { test_tags: [":TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"], debug: ["odoo.http"] },
@@ -153,7 +153,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "import", file: ["i18n/fr.po", "i18n/fr.csv"], language: "fr", overwrite: true },
         ],
         odoo_shell: [{ code: "import odoo\nprint(env.user)", user: "base.user_demo", debug: ["odoo.sql_db"] }],
-        odoo_verify: [{}, { database: "test_loan", visual: true, port: 8069 }],
+        odoo_verify: [{ database: "test_loan", visual: true, port: 8069 }],
     })) for (const call of calls) check(tool, call);
     for (const [tool, calls] of Object.entries({
         odoo_module: [
@@ -163,6 +163,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
         ],
         odoo_test: [
+            { mode: "run", visual: true }, { mode: "registry", selector: "hoot" }, { mode: "suite", tag: "*" },
             { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
             { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
             { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },
@@ -188,7 +189,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "export", format: "csv" }, { action: "export", format: "csv", language: ["vi", "pot"] },
         ],
         odoo_shell: [{}, { code: "  " }, { code: "print(0)\0" }, { code: "pass", action: "read" }],
-        odoo_verify: [{ visual: true }, { port: 8069 }, { database: "test_loan", port: 0 }, { database: "test_loan", port: 65536 }],
+        odoo_verify: [{}, { visual: true }, { port: 8069 }, { database: "test_loan", port: 0 }, { database: "test_loan", port: 65536 }],
     })) for (const call of calls) check(tool, call, false);
 });
 
@@ -215,14 +216,14 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         odoo_db: ["init", "dump", "load", "neutralize", "drop"],
         odoo_module: ["status", "list", "install", "upgrade", "reinit", "uninstall", "force-demo"],
         odoo_server: ["start", "stop"],
-        odoo_source: ["cloc", "scaffold", "upgrade_code", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
+        odoo_source: ["cloc", "scaffold", "upgrade_code", "check-diff", "python-lint-diff", "python-lint-all", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
     })) {
         const { properties } = h.tools.get(tool).parameters;
         assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args"]);
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
-    assert.match(section, /odoo_test.*\nRun odoo_verify/);
+    assert.match(section, /odoo_test.*\n.*check-diff.*odoo-review.*odoo_verify/);
     assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
     for (const custom of ["review-gate", "auto-recover"]) {
         assert.equal(h.start("", undefined, custom), section);
@@ -279,8 +280,10 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["odoo-bin module uninstall demo --dry-run", "odoo_module"],
         ["odoo-bin module force-demo", "odoo_module"],
         ["python3 odoo/tests/test_module_operations.py -d test_demo uninstall demo", "odoo_test"],
-        ["python3 extensions/odoo_tools/check_addon.py", "odoo_verify"],
-        ["uv run ruff check example.py", "odoo_verify"],
+        ["python3 extensions/odoo_tools/check_addon.py", "odoo_source with action check-diff"],
+        ["uv run ruff check example.py", "odoo_source with action python-lint-diff"],
+        ["python -m pylint example.py", "python-lint-all"],
+        ["ruff format example.py", "No matching addon operation"],
         ["dropdb test_demo", "odoo_db"],
     ]) {
         const result = h.bash(command);

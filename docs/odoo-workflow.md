@@ -83,13 +83,13 @@ and workflow limits.
 |---|---|---|
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes are `run`, `install`, `upgrade` and `standalone`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
-| `odoo_verify` | Check edits or run the full suite for review. | `{}` or `{"database":"test_loan"}` |
+| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes include `run`, `install`, `upgrade`, `standalone`, `registry` and `suite`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
+| `odoo_verify` | Run final checks after the gate requests review and you address findings. | `{"database":"test_loan"}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
 | `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
-| `odoo_source` | Scaffold, count lines, preview a source migration or check JS in a private copy. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
+| `odoo_source` | Check edits, lint Python, scaffold, count lines, preview source migrations or check JS. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
 ### Choose an operation
 
@@ -155,6 +155,10 @@ and workflow limits.
   For `upgrade_code`, choose one `--script` filename or an inclusive range starting
   at `--from` with optional `--to`. Use `--glob` to select files and `--dry-run` to list
   changes. The access converter uses temporary copies of dependency sources.
+  Use `python-lint-diff` to compile changed Python files, run Ruff on changed
+  lines and run Odoo Pylint on those files. Use `python-lint-all` to check
+  all tracked and non-ignored untracked Python files in each selected addon.
+  Both actions leave files unchanged and do not count as review evidence.
   Use `lint-diff` or `format-diff` for JS since the task base, `lint-all` or
   `format-all` for addon JS, and `format-staged` for the Git index.
   Inspect previews and apply selected edits with Pi's edit and write tools.
@@ -231,11 +235,19 @@ options, addon requirements, scripts and web tasks.
 
 Complete the [host setup](../README.md#prepare-ubuntu) first.
 
-| Tool arguments | Checks |
-|---|---|
-| `{"addons":["/srv/addons/loan"]}` | Python compilation, changed-line Ruff, Odoo Pylint plugins, scoped native lint including test imports, XML and JS syntax, Odoo ESLint and formatting |
-| Add `"database":"test_loan"` | Fresh install with registry lint, applicable view, asset, demo and translation checks, then upgrade and full addon suite on the installed task database |
-| Add `"visual":true` | Require a visual class and PNGs. Existing `Test...Visual` classes always run separately. |
+During implementation choose the relevant checks for the selected `addons`.
+
+| Tool | Additional arguments | Checks |
+|---|---|---|
+| `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
+| `odoo_test` | `{"mode":"registry"}` | Disposable install with registry lint and applicable view, Hoot registration, asset, demo and translation checks |
+| `odoo_test` | `{"mode":"suite"}` | Upgrade the populated database and run addon tests, Hoot and visual tests. Add `"visual":true` to require screenshots. |
+
+Only a managed review can run `odoo_verify`. After the gate requests review,
+reread `odoo-review`, review the diff and fix findings. Then pass all contract
+addons in order and the shared database (for example, `"database":"test_loan"`).
+The verifier repeats all three stages and records the result. For UI work add
+`"visual":true` and inspect every screenshot with `describe_screenshot`.
 
 Tests and live QA try Odoo's default port (8069) and fall back to
 a free port if occupied. An explicit `port` must be free. The verifier drops only the random scratch

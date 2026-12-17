@@ -200,17 +200,10 @@ def hoot_result(text):
     return f'Hoot {sum(int(n) for n, _ in result)} tests, {sum(int(n) for _, n in result)} assertions'
 
 
-def verify(args, targets, registry, report, build):
+def registry_checks(run, targets, registry, report, test_options):
     modules = ','.join(targets)
     paths = {name: Path(manifest.path) for name, (manifest, _) in targets.items()}
-    hoot = {name for name, path in paths.items() if any((path / 'static/tests').rglob('*.test.js'))}
-    if not db.exist(args.database):
-        raise ValueError(f'Create and populate {args.database} with odoo_module install and odoo_shell first')
-    prerequisites(args.database)
-    installed(args.database, modules)
-    run = runner(args, modules, report, build)
-    test_options = server_options({key: value for key, value in vars(args).items() if value is not None})
-    test_options += capture_options(vars(args))
+    hoot = hoot_modules(paths)
     # The install process scopes native checks to declarations from the selected addons.
     # Test the real task database separately, so lint counts can never satisfy the suite.
     scratch = 'test_pi_' + uuid.uuid4().hex
@@ -247,19 +240,27 @@ def verify(args, targets, registry, report, build):
     finally:
         db.drop(scratch)
 
+
+def hoot_modules(paths):
+    return {name for name, path in paths.items() if any((path / 'static/tests').rglob('*.test.js'))}
+
+
+def suite_checks(run, paths, database, report, test_options, *, visual_required=False):
+    modules = ','.join(paths)
+    hoot = hoot_modules(paths)
     visuals = sorted({
         (module, node.name) for module, addon in paths.items()
         for source in (addon / 'tests').rglob('test_*.py')
         for node in ast.parse(source.read_bytes(), str(source)).body
         if isinstance(node, ast.ClassDef) and re.fullmatch(r'Test\w*Visual', node.name)
     })
-    if args.visual and not visuals:
+    if visual_required and not visuals:
         raise ValueError(f'{modules} needs a Test...Visual class for the UI requirement')
-    tags = [f'/{name}' for name in targets]
+    tags = [f'/{name}' for name in paths]
     tags.extend(f'-/{name}:{cls}' for name, cls in visuals)
-    suite = run('suite', args.database, '-u', modules, *test_options, tags=','.join(tags))
-    installed(args.database, modules)
-    for module in targets:
+    suite = run('suite', database, '-u', modules, *test_options, tags=','.join(tags))
+    installed(database, modules)
+    for module in paths:
         ran, skipped = executed(suite, module)
         if not ran and module not in hoot:
             raise ValueError(f'No executed test from {module} in the module suite. {report["logs"][-1]}')
@@ -267,16 +268,29 @@ def verify(args, targets, registry, report, build):
         if skipped:
             report['checks'].append(f'{module} skipped: {skipped[:10]}')
         if module in hoot:
-            web = run('hoot', args.database, *test_options, tags=f'hoot/{module}')
+            web = run('hoot', database, *test_options, tags=f'hoot/{module}')
             report['checks'][-1] = hoot_result(web)
 
     for module, cls in visuals:
-        visual = run('visual', args.database, '-u', module, *test_options, tags=f'/{module}:{cls}')
+        visual = run('visual', database, '-u', module, *test_options, tags=f'/{module}:{cls}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
         if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
             raise ValueError(f'{cls}: skipped or missing PNG. {report["logs"][-1]}')
         report['screenshots'].extend(images)
 
+
+def verify(args, targets, registry, report, build):
+    modules = ','.join(targets)
+    paths = {name: Path(manifest.path) for name, (manifest, _) in targets.items()}
+    if not db.exist(args.database):
+        raise ValueError(f'Create and populate {args.database} with odoo_module install and odoo_shell first')
+    prerequisites(args.database)
+    installed(args.database, modules)
+    run = runner(args, modules, report, build)
+    test_options = server_options({key: value for key, value in vars(args).items() if value is not None})
+    test_options += capture_options(vars(args))
+    registry_checks(run, targets, registry, report, test_options)
+    suite_checks(run, paths, args.database, report, test_options, visual_required=args.visual)
     # Keep the command list and stage paths off the model's context.
     log = args.logs / f'{next(iter(targets))}_verify_{uuid.uuid4().hex}.json'
     log.write_text(json.dumps(report, indent=2))
