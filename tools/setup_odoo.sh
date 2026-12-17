@@ -165,4 +165,4 @@ if (( failures )); then
     echo "Resolve the reported issues and rerun bash tools/setup_odoo.sh on the host." >&2
     exit 1
 fi
-echo "Odoo dependencies are ready. Ensure ~/.local/bin is on PATH when starting Pi."
+echo "Odoo dependencies are ready. Ensure /home/ubuntu/.local/bin is on PATH when starting Pi."

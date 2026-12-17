@@ -16,7 +16,7 @@
  *  - Models come from pi's own registry (ctx.modelRegistry), so provider auth from
  *    pi-free / auth.json is reused; this file never reads or stores credentials.
  *
- * Install: copy to ~/.pi/agent/extensions/describe-screenshot.ts and restart pi.
+ * Install: copy to /home/ubuntu/.pi/agent/extensions/describe-screenshot.ts and restart pi.
  * Override the chain: PI_VISION_MODELS="provider/modelId,provider/modelId"
  *   (split on the FIRST "/", so ids like "nvidia/nemotron-3.5-super-vl:free" are fine).
  */

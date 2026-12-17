@@ -82,7 +82,7 @@ revision), not from memory.
 
 ## Where and format
 
-Write `~/src/odoo/log/<task>_requirements.json` via the write tool. Use a short
+Write `/home/ubuntu/src/odoo/log/<task>_requirements.json` via the write tool. Use a short
 lowercase task slug with underscores. Read [the schema](requirements.schema.json)
 and copy the structure of [the example](requirements.example.json). Write plain
 JSON without Markdown fences. Keep one file per task, outside the addon repository.

@@ -6,12 +6,12 @@ The checkout defines 16 commands and 14 subcommands. The tables account for
 their arguments, including options that belong to the host environment or
 fall outside custom addon development.
 
-Each row describes an operation. Use the [Pi call examples](../README.md#running-odoo-operations)
+Each row describes an operation. Use the [Pi call examples](odoo-workflow.md#running-odoo-operations)
 with `addons`, an array of absolute module paths in one repository. The first
 contract path selects the shared `test_<module>` database. Focused operations
 may select a subset. Outside a contract the first supplied path selects the database. Native hyphens generally become
 underscores in Pi. Brackets denote optional values and an ellipsis means one
-or more. Pi sets Odoo's `ODOO_RC` to `~/src/odoo/config/odoo.conf` and uses the
+or more. Pi sets Odoo's `ODOO_RC` to `/home/ubuntu/src/odoo/config/odoo.conf` and uses the
 file's addon roots. Native helpers and subcommands use the same baseline.
 Grouped tools take an action and a list
 of supported options. The tool descriptions list their spelling and value syntax.
@@ -87,4 +87,4 @@ database and addon selectors, isolates previews and returns per-run logs.
   and has no active consumer for the documented werkzeug developer feature.
 - The [populate parser](https://github.com/odoo/odoo/blob/530bc2789e2f5df794cc30f6daa50624db65e5c0/addons/populate/cli/populate.py)
   comes from an addon. Its availability in help does not establish installation
-  in the current database. See the [dependency setup](../README.md#prepare-odoo_verify-before-starting-pi).
+  in the current database. See the [dependency setup](../README.md#prepare-ubuntu).

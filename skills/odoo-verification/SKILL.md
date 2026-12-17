@@ -41,7 +41,7 @@ For browser checks follow the browser skill's prerequisites.
 Pass `addons` as an array of absolute module directories, even for one addon.
 The first contract path selects the shared `test_<module>` database. Focused
 calls may select a subset. Use one entry for a test file, catalog import or
-pre-upgrade scripts. Check dependency roots in `~/src/odoo/config/odoo.conf`
+pre-upgrade scripts. Check dependency roots in `/home/ubuntu/src/odoo/config/odoo.conf`
 under `addons_path`.
 Check `odoo_module` with `action: "status"` when the initial state is unclear.
 Pass only `addons` and `action` for `status` or `list`.

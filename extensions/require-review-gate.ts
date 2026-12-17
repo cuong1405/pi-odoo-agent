@@ -73,10 +73,10 @@
  * starts review again. Work and lifecycle state are stored with `pi.appendEntry` and
  * restored on `session_start` and `session_tree`.
  *
- * Install: copy this file, odoo-tools.ts and odoo_tools/ to ~/.pi/agent/extensions/ and run /reload.
- * Env: ODOO_LOG_DIR overrides the log directory (default ~/src/odoo/log);
- *      PI_SKILLS_DIR overrides the skills directory (default ~/.pi/agent/skills).
- *      ODOO_SKILLS_DIR overrides official checkout skills (default ~/src/odoo/odoo/skills).
+ * Install: copy this file, odoo-tools.ts and odoo_tools/ to /home/ubuntu/.pi/agent/extensions/ and run /reload.
+ * Env: ODOO_LOG_DIR overrides the log directory (default /home/ubuntu/src/odoo/log);
+ *      PI_SKILLS_DIR overrides the skills directory (default /home/ubuntu/.pi/agent/skills).
+ *      ODOO_SKILLS_DIR overrides official checkout skills (default /home/ubuntu/src/odoo/odoo/skills).
  */
 
 import { createHash } from "node:crypto";

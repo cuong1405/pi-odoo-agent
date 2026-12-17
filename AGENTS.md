@@ -1,15 +1,15 @@
 # Odoo 20.0 workspace rules
 
 - **Never base any decision on memory.** Check the relevant sources first.
-- Treat `~/src/odoo/odoo/` (20.0) as read-only.
+- Treat `/home/ubuntu/src/odoo/odoo/` (20.0) as read-only.
 - Use only task-owned `test_<module>` databases for QA.
   Stop only processes started by this session. Choose another port if necessary.
 - Use the registered Pi tools for Odoo operations.
-- Use `~/src/odoo/config/odoo.conf` for baseline Odoo settings. Include the
+- Use `/home/ubuntu/src/odoo/config/odoo.conf` for baseline Odoo settings. Include the
   addon roots used by the workspace in `addons_path`.
-- Use `~/src/odoo/.venv/bin/python` for Odoo. Keep logs in `~/src/odoo/log/`.
+- Use `/home/ubuntu/src/odoo/.venv/bin/python` for Odoo. Keep logs in `/home/ubuntu/src/odoo/log/`.
   For addon-specific Python packages use
-  `uv pip install --python ~/src/odoo/.venv/bin/python`. If tool prerequisites
+  `uv pip install --python /home/ubuntu/src/odoo/.venv/bin/python`. If tool prerequisites
   are missing, report the issue and the host command `bash tools/setup_odoo.sh`
   from the Pi setup repository. Run host setup outside Pi. Continue independent work.
 
@@ -17,7 +17,7 @@
 
 At each stage, identify every applicable skill below. Each is required when
 its conditions apply, including on ordinary prompts. Before starting that work,
-use Pi's `read` tool to open `~/.pi/agent/skills/<skill>/SKILL.md` and the
+use Pi's `read` tool to open `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md` and the
 relevant linked sections. Continue truncated reads to the end. Follow the
 instructions in those files. Never infer conventions from repository history
 or model memory.
