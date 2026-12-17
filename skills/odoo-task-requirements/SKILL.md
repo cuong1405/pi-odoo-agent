@@ -93,8 +93,8 @@ modules in scope for edits. Other dependencies remain read-only. The first
 entry selects the shared `test_<module>` database. Keep the order fixed.
 For multiple addons use repository-relative scope paths so each area is
 unambiguous. Keep `review` null until the gate requests it.
-Plan the baseline and populated upgrade with `odoo_module`, representative
-ORM fixtures with `odoo_shell` and focused checks with `odoo_test` as applicable.
+Plan the baseline, representative fixtures, populated upgrade and focused
+checks as applicable.
 Use the registered tool descriptions and the verification and browser skills to
 choose checks for each requirement. Record the expected business outcome.
 

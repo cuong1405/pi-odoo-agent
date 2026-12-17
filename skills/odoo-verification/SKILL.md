@@ -43,62 +43,43 @@ The first contract path selects the shared `test_<module>` database. Focused
 calls may select a subset. Use one entry for a test file, catalog import or
 pre-upgrade scripts. Check dependency roots in `/home/ubuntu/src/odoo/config/odoo.conf`
 under `addons_path`.
-Check `odoo_module` with `action: "status"` when the initial state is unclear.
-Pass only `addons` and `action` for `status` or `list`.
-It checks PostgreSQL prerequisites without changing the database.
-Report missing host packages or privileges you cannot restore
-and continue independent checks.
+If the initial state is unclear, inspect the installed modules and PostgreSQL
+prerequisites before making changes. Report missing host packages or privileges
+you cannot restore and continue independent checks.
 
 ## Verify changes
 
-- For existing addons, install the previous version when possible. Use
-  `odoo_module` with `action: "install"` for the existing addons together.
-  Let Odoo resolve dependency order. For related addons include a test of the
-  behavior across their boundary. Install new modules once they exist. Use `odoo_shell` to create
-  representative records and read back the values to check after upgrade.
-  Pass multiline Python in `code` for full ORM operations. Print results and
-  set `user` to the actual user's XML ID for access checks. Code otherwise starts
-  as superuser. Pending changes roll back on exit. Commit only intended fixtures.
-  Run code before final verification and cover business outcomes in addon tests.
-  Use a normal `upgrade` to check preservation. `reinit` skips upgrade scripts
-  and reloads noupdate records and dependent modules. Reserve it for debugging.
-- For removal or demo loading use `odoo_module` with `uninstall` or
-  `force-demo` on a disposable install. Test reinstall and upgrade behavior
-  in imported `tests/test_*.py` functions using `@standalone` from `odoo.tests`.
-  Import lifecycle helpers from `odoo.tests.test_module_operations` as needed.
-  Use `odoo_test` with `mode: "standalone"` and an optional tag in `selector`. These tests
-  run outside ordinary transactions on a fresh install. Check them separately.
-  For focused Python checks use `odoo_source` with `python-lint-diff` or
-  `python-lint-all`.
-  Use `odoo_source` to preview JS formatting or source migrations on private copies.
-- After applicable edits run `odoo_source` with `action: "check-diff"` for static checks.
-  Fix static failures before stacking changes. Avoid reformatting unrelated lines.
-- To reproduce a failure or check a fix, use `odoo_test` with a selector such as
-  `TestLoan.test_portal_edit` or `hoot`. Use `mode: "upgrade"` for stored fields,
-  XML or data changes. Default `run` assumes an up-to-date installed schema.
-  Set `selector` to `tests/test_loan.py` for one file or `tags:standard:TestLoan,-slow`
-  for scoped include and exclude expressions. Enable `screencasts` for browser reproduction when useful.
-  Investigate skips. A focused run cannot establish that related workflows pass.
-- For manual UI diagnosis use `odoo_server` with `action: "start"`. Use
-  `action: "stop"` before testing, shell calls, database changes or verification.
-  For translation QA, omit developer modes `xml` and `all`. Use `odoo_i18n`
-  to export terms or activate languages. Prove shipped catalogs load on a fresh
-  install and populated upgrade without manual imports or forced overwrite.
-- For inbound mail routing, import `MailCase` from
-  `odoo.addons.mail.tests.common`. Use `format_and_process()` with the addon
-  target model or call `self.env['mail.thread'].message_process()` directly.
-  Mock outgoing mail, assert the expected thread or record and run the addon
-  test with `odoo_test`.
-- For volume tests use `odoo_populate` with `generate` and a blueprint, `resume`
-  for an interrupted session or `duplicate` with models and factors. Confirm
-  that `populate` has loaded the blueprint and Faker is available for `fake.*`.
-  Use `prepare` to install the QA dependency or rescan blueprints.
-  Use `odoo_db` with `action: "neutralize"` and `args: ["--stdout"]` to inspect the installed
-  modules' SQL before applying it without that flag.
-- During implementation use `odoo_test` with `mode: "registry"` for fresh installation,
-  registry lint, views, assets, demo data and translation export. Use `mode: "suite"`
-  for a populated upgrade, addon tests, Hoot and visual tests. Add `visual: true`
-  to require screenshots. Choose the checks relevant to the change.
+Choose tools, actions and options from their registered descriptions based on
+the change, database state and evidence needed. After applicable edits, run
+relevant static checks and test the affected behavior. Fix failures before
+building on the change. Avoid reformatting unrelated lines.
+
+- **Upgrades.** For existing addons, install the previous version when possible.
+  Create representative records, read back the baseline values and verify them
+  after a normal upgrade. Reinitialization skips upgrade scripts and reloads
+  noupdate data and dependents. Install new addons once available. Test related
+  addons together, including behavior across their boundaries.
+- **Fixtures and access.** Commit only intended fixtures. Pending shell changes
+  roll back on exit. Check access as the actual user since the shell defaults
+  to superuser. Assert business outcomes in addon tests.
+- **Lifecycle.** Check removal and demo loading on disposable installs. Cover
+  reinstall and upgrade scenarios in imported `tests/test_*.py` functions
+  decorated with `@standalone` from `odoo.tests`. These run separately from
+  ordinary transactional tests. See `odoo.tests.test_module_operations` for helpers.
+- **Runtime.** Bring the schema and data up to date before testing. Reproduce
+  the failure, check the fix and cover related workflows. Investigate skips.
+  Include fresh installation, registry lint, views, assets, demo data, translation
+  exports, Hoot or browser checks when relevant.
+- **Interactive QA.** Stop the session-owned server before shell calls, tests,
+  database changes or verification. For translation checks avoid developer
+  modes `xml` and `all`. Verify shipped catalogs on fresh installation and
+  populated upgrade without manual imports or forced overwrite.
+- **Inbound mail.** Exercise routing with `MailCase.format_and_process()` from
+  `odoo.addons.mail.tests.common` or `mail.thread.message_process()`. Mock
+  outgoing mail and assert the expected thread or record.
+- **Volume and restore checks.** Verify the population blueprint and Faker
+  dependency for `fake.*` data. Preview neutralization SQL before applying it
+  and check remaining integrations.
 - Only after the review gate fires, follow `odoo-review`, fix findings and rerun
   affected checks. Then run `odoo_verify` with all contract `addons` in order,
   the populated `database` and `visual: true`

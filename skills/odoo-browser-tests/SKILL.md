@@ -21,12 +21,11 @@ a fallback when native discovery finds no browser. For missing dependencies repo
 `bash tools/setup_odoo.sh` from the Pi setup repository on the host. Check
 the sandbox mounts separately. A skipped browser test supplies no evidence.
 
-Use `odoo_test` with `selector: "Test<Module>Visual.test_<page>_screenshot"`
-to reproduce a failure. Pass a directory in `screencasts` for browser recordings or
-`debug: ["odoo.http"]` for HTTP logs. Use `selector: "hoot"` for JS assertions.
-Stop any session-owned `odoo_server` before tests and final verification.
+Choose browser checks that exercise the affected UI and capture screenshots
+of the required states. For failures, narrow the test scope and collect
+recordings or HTTP logs as needed. Stop any session-owned `odoo_server`
+before tests and final verification.
 
-For UI work use `odoo_test` with `mode: "suite"` and `visual: true` to require screenshots.
 After the gate requests review and you finish `odoo-review` fixes, pass
 `visual: true` to `odoo_verify` with all contract `addons` in order
 and the shared populated database. Name the class `Test<Module>Visual` so the runner selects

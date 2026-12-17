@@ -10,8 +10,8 @@ const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh
 const workflow = [
   "Call Odoo tools with addons, an array of absolute module directory paths.",
   "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
-  "Use odoo_module for install or upgrade, odoo_shell for full ORM workflows and odoo_test for focused reruns.",
-  "Use odoo_source action=check-diff after edits. Only after the gate requests review, follow odoo-review, fix findings, then run odoo_verify with database=test_<module>, all task addons in contract order and visual=true for UI requirements. Stop odoo_server first.",
+  "After edits, verify the affected behavior. Choose the registered Odoo tools and options that fit the change and the evidence needed.",
+  "Only after the gate requests review, follow odoo-review, fix findings, then run odoo_verify with database=test_<module>, all task addons in contract order and visual=true for UI requirements. Stop odoo_server first.",
 ].join("\n");
 
 // Check executable positions only. Reading a script or searching for an example is fine.
@@ -67,21 +67,18 @@ function nativeHint(command: string) {
     const name = cli[1] ?? "server";
     if (name === "db" && /\bdb\s+(?:duplicate|rename)\b/.test(command)) return;
     if (["db", "i18n", "module", "shell", "populate"].includes(name)) return "odoo_" + name;
-    if (name === "neutralize") return "odoo_db with action neutralize";
-    if (name === "duplicate") return "odoo_populate with action duplicate";
-    if (["cloc", "scaffold", "upgrade_code"].includes(name)) return "odoo_source with action " + name;
+    if (name === "neutralize") return "odoo_db";
+    if (name === "duplicate") return "odoo_populate";
+    if (["cloc", "scaffold", "upgrade_code"].includes(name)) return "odoo_source";
     if (name !== "server" && name !== "start") return;
     if (/--test-|\s-t/.test(command)) return "odoo_test";
     if (/\s(?:-[iu]|--init\b|--update\b|--reinit\b)/.test(command)) return "odoo_module";
     return "odoo_server";
   }
-  if (/\btest_module_operations\b/.test(command)) return "odoo_test with mode standalone and lifecycle helpers in addon tests";
-  if (/\bodoo-mailgate\.py\b/.test(command)) return "odoo_test with MailCase or mail.thread.message_process in addon tests";
+  if (/\b(?:test_module_operations|odoo-mailgate\.py)\b/.test(command)) return "odoo_test";
   if (/\b(?:lint|format)-(?:all|diff|staged)\b|tooling\/hooks\/pre-commit\b/.test(command)) return "odoo_source";
   if (/\bruff\s+format\b/.test(command)) return;
-  if (/\b(?:ruff|pylint)\b/.test(command)) return "odoo_source with action python-lint-diff or python-lint-all";
-  if (/\b(?:eslint|check_addon|scoped_lint)\b/.test(command)) return "odoo_source with action check-diff";
-  if (/\bupgrade_code\.py\b/.test(command)) return "odoo_source with action upgrade_code";
+  if (/\b(?:ruff|pylint|eslint|check_addon|scoped_lint|upgrade_code\.py)\b/.test(command)) return "odoo_source";
   if (/\b(?:createdb|dropdb)\b/.test(command)) return "odoo_db";
 }
 

@@ -131,6 +131,20 @@ test("Pi enforces every action's required and allowed fields, including explicit
     }
 });
 
+test("the workflow guide includes a valid Pi example for each tool", () => {
+    const { tools } = fixture();
+    const guide = readFileSync(new URL("../docs/odoo-workflow.md", import.meta.url), "utf8");
+    const examples = new Map([...guide.matchAll(/^\| `(odoo_\w+)` \| .* \| `(\{.*\})` \|$/gm)]
+        .map(([, name, json]) => [name, JSON.parse(json)]));
+    for (const tool of tools.values()) {
+        assert.ok(examples.has(tool.name), tool.name);
+        const args = { addons: ["/srv/addons/loan"], ...examples.get(tool.name) };
+        const parsed = validateToolArguments(tool, { name: tool.name, arguments: args });
+        assert.deepEqual(parsed, args, tool.name);
+        if (!tool.parameters.properties.args) operationInput(tool.name, parsed);
+    }
+});
+
 test("odoo_test exposes one selector and treats visual=false as omitted", () => {
     const tool = fixture().tools.get("odoo_test");
     const parse = fields => validateToolArguments(tool, {
@@ -230,8 +244,8 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.doesNotMatch(tool.description, /odoo_tools/);
     }
     const shell = h.tools.get("odoo_shell");
-    assert.match(shell.description, /Execute Odoo ORM operations/);
-    assert.match(shell.description, /backend\/orm\.html/);
+    assert.match(shell.description, /Odoo ORM/);
+    assert.match(shell.description, /roll back/);
     assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addons", "code", "debug", "log_handler", "log_level", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
@@ -246,7 +260,12 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
-    assert.match(section, /odoo_test.*\n.*check-diff.*odoo-review.*odoo_verify/);
+    assert.match(section, /verify the affected behavior/);
+    assert.match(section, /odoo-review.*odoo_verify/);
+    assert.doesNotMatch(section, /check-diff|action=|mode=|selector=/);
+    for (const tool of h.tools.values()) {
+        assert.doesNotMatch(tool.promptGuidelines.join(" "), /check-diff|action=|mode=|selector=/);
+    }
     assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
     for (const custom of ["review-gate", "auto-recover"]) {
         assert.equal(h.start("", undefined, custom), section);
@@ -303,15 +322,16 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["odoo-bin module uninstall demo --dry-run", "odoo_module"],
         ["odoo-bin module force-demo", "odoo_module"],
         ["python3 odoo/tests/test_module_operations.py -d test_demo uninstall demo", "odoo_test"],
-        ["python3 extensions/odoo_tools/check_addon.py", "odoo_source with action check-diff"],
-        ["uv run ruff check example.py", "odoo_source with action python-lint-diff"],
-        ["python -m pylint example.py", "python-lint-all"],
+        ["python3 extensions/odoo_tools/check_addon.py", "odoo_source"],
+        ["uv run ruff check example.py", "odoo_source"],
+        ["python -m pylint example.py", "odoo_source"],
         ["ruff format example.py", "No matching addon operation"],
         ["dropdb test_demo", "odoo_db"],
     ]) {
         const result = h.bash(command);
         assert.equal(result?.block, true, command);
         assert.ok(result.reason.includes(expected), command);
+        if (expected.startsWith("odoo_")) assert.equal(result.reason, "Use " + expected + " for this operation.");
     }
     for (const command of [
         "odoo-bin --help",
