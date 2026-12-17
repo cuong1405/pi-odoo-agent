@@ -982,8 +982,6 @@ export default function (pi: ExtensionAPI) {
       return {
         addons: current.addons,
         base: current.base.commit,
-        reviewing: since > 0,
-        reviewSkillRead: skillSeq > since,
         roots: reposEdited(cwd),
         invalidate() {
           verified = failedCheck = undefined;

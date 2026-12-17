@@ -705,7 +705,6 @@ test("an injected script can update the baseline before upgrade and verification
     await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.tools.odoo_test({ addons: [h.repo], mode: "registry" });
     await h.tools.odoo_test({ addons: [h.repo], mode: "suite" });
-    await assert.rejects(h.verify({ addons: [h.repo], database: "test_repo" }), /review gate/);
     assert.deepEqual(calls, [
         { action: "upgrade" }, { action: "check-diff", base: h.task.base.commit },
         { mode: "registry", base: h.task.base.commit }, { mode: "suite" },
@@ -992,6 +991,18 @@ test("a dependency remains readable but cannot become a target through edits, to
     assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
 });
 
+test("verification before the review request runs but cannot certify the task", async t => {
+    const h = await addonFixture(t);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    await h.verify(h.params);
+    await h.finish();
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.saveReview(h.task.review);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Run odoo_verify/);
+});
+
 test("an in-scope discovery proceeds through verification and review without an extra gate cycle", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
@@ -1003,7 +1014,7 @@ test("an in-scope discovery proceeds through verification and review without an 
     await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
     await h.finish();
     const requests = h.messages.length;
-    await assert.rejects(h.verify(h.params), /odoo-review/);
+    await h.verify(h.params);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.verify(h.params);
@@ -1152,19 +1163,19 @@ test("plain steering cancels a pending review continuation without completing th
     assert.equal(h.state().status, "open");
 });
 
-test("unmanaged static analysis uses only working changes and never submits task evidence", async t => {
+test("unmanaged verification uses only working changes and never submits task evidence", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.notEqual(head, h.task.base.commit);
-    await assert.rejects(h.verify(h.params), /review gate/);
+    await assert.rejects(h.verify(h.params), /No changed addon/);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     h.exec = (_cmd, args) => {
-        assert.equal(JSON.parse(args.at(-1)).base, head);
+        assert.equal(args[args.indexOf("--base") + 1], head);
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
     const count = h.messages.length;
-    await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
+    await h.verify(h.params);
     await h.finish();
     assert.equal(h.messages.length, count);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });

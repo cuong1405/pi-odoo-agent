@@ -80,7 +80,7 @@ building on the change. Avoid reformatting unrelated lines.
 - **Volume and restore checks.** Verify the population blueprint and Faker
   dependency for `fake.*` data. Preview neutralization SQL before applying it
   and check remaining integrations.
-- Only after the review gate fires, follow `odoo-review`, fix findings and rerun
+- For managed tasks, follow `odoo-review` when prompted, fix findings and rerun
   affected checks. Then run `odoo_verify` with all contract `addons` in order,
   the populated `database` and `visual: true`
   for UI requirements. Compare the upgraded records with expected outcomes,

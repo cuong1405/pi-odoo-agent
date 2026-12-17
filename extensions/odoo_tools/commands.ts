@@ -341,10 +341,10 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   pi.registerTool({
     name: "odoo_verify",
     label: "Verify Odoo addon",
-    promptSnippet: "Final verification during managed review only",
-    promptGuidelines: ["After the gate requests review, follow odoo-review and fix findings before running odoo_verify."],
+    promptSnippet: "Verify final addon changes",
+    promptGuidelines: ["Run odoo_verify at the end of the task, after review and any fixes."],
     exposure: "direct",
-    description: "Verify the final changes on a fresh install and populated upgrade. Pass all contract addons in order and the shared database. For UI changes set visual=true and inspect every screenshot with describe_screenshot.",
+    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. For UI changes set visual=true and inspect every screenshot with describe_screenshot.",
     executionMode: "sequential",
     constrainedSampling: sampling,
     parameters: Type.Object({
@@ -361,19 +361,17 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     async execute(_id, params, signal, onUpdate, ctx) {
       operationInput("odoo_verify", params);
       const { module, database, root, base, review } = target(params.addons, ctx.cwd);
-      if (!review?.reviewing) throw new Error("odoo_verify is reserved for the review gate. During implementation, choose the Odoo tools appropriate for the required checks.");
-      if (!review.reviewSkillRead) throw new Error("Read odoo-review/SKILL.md and review the diff before running odoo_verify.");
-      if (JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
+      if (review && JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
         throw new Error("Full verification requires all contract addons in order.");
       }
       if (params.database !== database) throw new Error("Expected test_* database " + database);
-      const roots = review.roots;
+      const roots = review?.roots ?? new Set<string>();
       roots.add(root);
       const before = verificationScope(roots, base);
       if (!params.addons.some(dir => before.addons.has(dir))) throw new Error("No changed addon at " + params.addons.join(", "));
       const argv = [...launch(), helper("check_addon.py"), ...params.addons, "--base", base];
       if (servers.has(database)) throw new Error("Stop odoo_server before verification.");
-      review.invalidate();
+      review?.invalidate();
       argv.push("--database", database, "--logs", logs);
       if (params.port) argv.push("--port", String(params.port));
       if (params.visual) argv.push("--visual");
@@ -393,13 +391,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           throw new Error("Incomplete verification result for " + module);
         }
         if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        review.record(before.digest, { screenshots: report.screenshots });
+        review?.record(before.digest, { screenshots: report.screenshots });
         const summary = report.checks.join(", ");
         return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
       } catch (error) {
         signal?.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        review.record(before.digest, { reason });
+        review?.record(before.digest, { reason });
         throw new Error("Verification failed for " + module + "\n" + reason);
       }
     },
