@@ -172,11 +172,6 @@ async function harness(t, {
             content: [{ type: "text", text: fail ? "Read failed" : readFileSync(target, "utf8") }],
         });
     };
-    h.reread = async () => {
-        for (const target of [path.join(repo, "AGENTS.md"), file]) {
-            if (existsSync(target)) await h.read(path.relative(skills, target));
-        }
-    };
     h.finish = async (outcome = "completed") => {
         const decision = await h.emit("agent_before_settle", { outcome, entries: [] });
         h.decisions.push(decision);
@@ -392,7 +387,6 @@ test("gate compaction preserves a usable review request above the simulated wind
     const h = await harness(t, { contextTokens: 245_761 });
     assert.equal(h.compactions, 1, "A large context should compact before the first review request");
     await h.emit("session_compact");
-    await h.reread();
     assert.match(h.messages.at(-1).content, /Resume the requested odoo-review/);
     await h.read(guideline);
     await h.saveReview(h.review());
@@ -493,7 +487,6 @@ test("one follow-up covers the final run, any images and the last evidence save"
     assert.match(steps[1], /^2\. Inspect any returned screenshots with describe_screenshot/);
     assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
     await h.emit("session_compact");
-    await h.reread();
     assert.deepEqual(nextSteps(h), steps);
 
     const count = h.messages.length;
@@ -543,7 +536,6 @@ test("a green JSON review and static checks cannot substitute for the final suit
     const h = await addonFixture(t);
     await h.verify({ addons: [h.repo] });
     await h.emit("session_compact");
-    await h.reread();
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Run odoo_verify/);
     assert.doesNotMatch(h.messages.at(-1).content, /Try to finish/);
@@ -588,7 +580,6 @@ test("a failed verification retains its blocker across compaction and fresh log 
         await h.saveReview(h.task.review);
         if (attempt === 1) {
             await h.emit("session_compact");
-            await h.reread();
             assert.match(h.messages.at(-1).content, /install_lint failed.*check-1\.log/);
         }
         await h.finish();
@@ -1074,7 +1065,6 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     const steps = nextSteps(h);
     assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*Run odoo_verify.*describe_screenshot.*save review\.results last/s);
     await h.emit("session_compact");
-    await h.reread();
     assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Portal users cannot edit a confirmed loan/);
@@ -1567,29 +1557,19 @@ test("managed tool boundaries compact once without interrupting the agent or sta
     assert.equal(result.continue, undefined);
     assert.equal(h.compactions, 0);
     assert.equal(h.messages.length, 0);
-    assert.match(await h.write(h.file, JSON.stringify(h.task)), /After compaction/);
-    await h.reread();
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
 });
 
-test("post-compaction edits require successful complete workspace and contract reads", async t => {
-    const h = await harness(t, { planning: true });
-    const workspace = path.join(h.repo, "AGENTS.md");
-    writeFileSync(workspace, "one\ntwo");
+test("compaction reminds without blocking edits or weakening review protections", async t => {
+    const h = await harness(t);
+    writeFileSync(path.join(h.repo, "AGENTS.md"), "Workspace rules");
     await h.emit("session_compact");
-    const edit = () => h.emit("tool_call", { toolName: "edit", input: { path: h.file } });
-    assert.match((await edit()).reason, /AGENTS.md/);
-    await h.read(path.relative(h.skills, h.file), { fail: true });
-    assert.match((await edit()).reason, /migration_requirements/);
-    await h.read(path.relative(h.skills, h.file));
-    const chunk = (offset, text) => h.emit("tool_result", {
-        toolName: "read", input: { path: workspace, offset }, isError: false, content: [{ type: "text", text }],
-    });
-    await chunk(1, "one\n\n[1 more lines in file. Use offset=2 to continue.]");
-    await chunk(3, "skipped");
-    assert.match((await edit()).reason, /AGENTS.md/);
-    await chunk(2, "two");
-    assert.equal(await h.write(path.join(h.repo, "model.py"), "# ok"), undefined);
+    assert.match(h.messages.at(-1).content, /AGENTS.md.*migration_requirements.json/);
+    const edit = target => h.emit("tool_call", { toolName: "edit", input: { path: target } });
+    assert.equal(await edit(path.join(h.repo, "model.py")), undefined);
+    assert.match((await edit(path.join(h.root, "unrelated.py"))).reason, /Edit only/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Changed" })), /frozen/);
+    assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), undefined);
 });
 
 test("failed checkpoint and unknown usage leave the working turn intact", async t => {
@@ -1634,11 +1614,9 @@ test("native compaction includes managed instructions and the caller's focus", a
     assert.match(h.summaryPrompt, /Keep the failing selector/);
 });
 
-test("a reloaded compacted task still needs fresh reads before edits", async t => {
+test("reloading a compacted task does not block contract writes", async t => {
     const h = await harness(t, { planning: true });
     h.entries.push({ type: "compaction", summary: "Earlier checkpoints" });
     await h.reload();
-    assert.match(await h.write(h.file, JSON.stringify(h.task)), /After compaction/);
-    await h.reread();
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
 });

@@ -54,7 +54,7 @@
  *    the evidence save. Conditional instructions do not count as unresolved problems.
  *
  * Use one compaction budget at completed tool boundaries and before queued
- * continuations. A successful checkpoint requires fresh reads before edits.
+ * continuations. Remind Pi to reread the workspace instructions and contract.
  * Never interrupt a running agent with manual compaction.
  * Never queue an idle reminder that could leak into an unrelated user prompt.
  *
@@ -652,7 +652,6 @@ export default function (pi: ExtensionAPI) {
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let outbox: { content: string; requestFile?: string } | undefined; // sent after a compaction
-  const pendingReads = new Map<string, number>();
   let gateCompacting = false; // the compaction in progress was started by the gate
   const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
@@ -758,7 +757,6 @@ export default function (pi: ExtensionAPI) {
 
   let legacyTask: GateState | undefined;
   const restore = (ctx: ExtensionContext) => {
-    pendingReads.clear();
     seq = lastEdit = 0;
     requirementsTouched = false;
     promptTime = 0;
@@ -786,8 +784,6 @@ export default function (pi: ExtensionAPI) {
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
     legacyTask = plan ? undefined : saved;
-    const branch = ctx.sessionManager.getBranch();
-    if (task.status !== "complete" && branch.some(e => e.type === "compaction")) requireFreshReads(ctx);
   };
 
   const { active: inTask } = trackTask(pi, {
@@ -796,7 +792,6 @@ export default function (pi: ExtensionAPI) {
       clearSkillInvocation();
       resetReview();
       if (!active) return;
-      if (pendingReads.size) requireFreshReads(ctx);
       promptTime = Date.now();
       // Only an opted-in legacy session may look up an unbound requirements file.
       if (legacyTask) {
@@ -837,9 +832,6 @@ export default function (pi: ExtensionAPI) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
     if (event.toolName !== "edit" && event.toolName !== "write") return;
-    if (pendingReads.size) {
-      return { block: true, reason: `After compaction, use read first on ${[...pendingReads.keys()].join(", ")}. ${RESUME}` };
-    }
     const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
@@ -899,17 +891,7 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (raw) {
       const abs = expand(raw, ctx.cwd);
-      if (event.toolName === "read") {
-        noteSkillRead(abs);
-        const next = pendingReads.get(abs);
-        const offset = Number(event.input.offset ?? 1);
-        if (next && offset <= next) {
-          const text = event.content.find(c => c.type === "text")?.text ?? "";
-          const more = text.match(/Use offset=(\d+) to continue\.\]$/);
-          if (more) pendingReads.set(abs, Math.max(next, Number(more[1])));
-          else if (text && !/^\[Line \d+ is .* exceeds .* limit\./.test(text)) pendingReads.delete(abs);
-        }
-      }
+      if (event.toolName === "read") noteSkillRead(abs);
       if (event.toolName === "describe_screenshot" && requestSeq && !inspected.has(abs)) {
         inspected.add(abs);
         if (plan && verified?.screenshots.includes(abs)) {
@@ -1171,7 +1153,7 @@ export default function (pi: ExtensionAPI) {
     if (!inTask() || !msg || event.aborted) return;
     const generation = reviewGeneration;
     let sent = false;
-    const send = () => {
+    const send = (compacted = false) => {
       if (sent || !inTask() || generation !== reviewGeneration) return;
       sent = true;
       if (msg.requestFile) {
@@ -1183,7 +1165,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
       pi.sendMessage(
-        { customType: "review-gate", content: pendingReads.size ? resumeText() + "\n\n" + msg.content : msg.content, display: true },
+        { customType: "review-gate", content: compacted ? resumeText() + "\n\n" + msg.content : msg.content, display: true },
         { triggerTurn: true },
       );
     };
@@ -1195,7 +1177,7 @@ export default function (pi: ExtensionAPI) {
     try {
       ctx.compact({
         customInstructions: CHECKPOINT,
-        onComplete: send,
+        onComplete: () => send(true),
         onError: (error: Error) => {
           gateCompacting = false;
           if (!/nothing to compact|already compact/i.test(error.message)) {
@@ -1214,15 +1196,11 @@ export default function (pi: ExtensionAPI) {
     gateCompacting = false;
   });
 
-  const requireFreshReads = (ctx: ExtensionContext) => {
-    pendingReads.clear();
-    const workspace = path.resolve(ctx.cwd, "AGENTS.md");
-    if (existsSync(workspace)) pendingReads.set(workspace, 1);
+  const resumeText = () => {
     const file = currentFile();
-    if (file) pendingReads.set(file, 1);
+    return "The context was compacted. " + RESUME +
+      "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
   };
-  const resumeText = () => "The context was compacted. " + RESUME +
-    (pendingReads.size ? "\nBefore editing, use read on " + [...pendingReads.keys()].join(", ") + "." : "");
 
   pi.events.on("odoo:recovery-checkpoint", data => {
     if (!inTask()) return;
@@ -1235,7 +1213,6 @@ export default function (pi: ExtensionAPI) {
     try {
       const draft = await turnCheckpoint(event, ctx);
       if (!draft || !inTask() || generation !== reviewGeneration) return;
-      requireFreshReads(ctx);
       return { entries: [...event.entries, draft, {
         type: "custom_message", customType: "review-gate", content: resumeText(), display: true,
       }] };
@@ -1255,7 +1232,6 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
-    requireFreshReads(ctx);
     if (gateCompacting) {
       gateCompacting = false;
       return;

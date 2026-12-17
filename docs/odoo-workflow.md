@@ -322,8 +322,8 @@ for a fresh summary of at most 200 words covering only undocumented facts
 needed to continue. **Never base any decision on memory.** Check the relevant
 sources first.
 
-After compaction, the gate blocks `edit` and `write` until Pi reads the working
-directory's `AGENTS.md` and the active requirements file, when present.
+After compaction, Pi must reread the workspace `AGENTS.md` and the active
+requirements file when present. The gate reminds Pi without blocking edits.
 Finish truncated reads with the indicated offsets. Other applicable skills,
 Git state and source checks remain required by the workspace instructions.
 
