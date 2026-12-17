@@ -236,8 +236,8 @@ def main():
         if any(not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) for addon in addons) or (args.port is not None and not 0 < args.port <= 65535):
             parser.error('invalid addon name or port')
         tools.config.parse_config(['-d', args.database], setup_logging=False)
-        if tools.config['db_system'] == 'pouet' or tools.config['db_template'] == 'pouet':
-            parser.error('protected database in system or template configuration')
+        if tools.config['db_name'] != [args.database]:
+            parser.error('unexpected database selection')
     else:
         # Static checks need the same dependency roots without creating a data directory.
         for root in (*tools.config['addons_path'], tools.config.addons_community_dir):

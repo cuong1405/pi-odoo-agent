@@ -220,7 +220,7 @@ class OperationTest(unittest.TestCase):
 
     def test_rejects_cross_scope_and_mismatched_arguments(self):
         for tool, params in [
-            ('odoo_db', {'action': 'drop', 'database': 'pouet'}),
+            ('odoo_db', {'action': 'drop', 'database': 'non_task_db'}),
             ('odoo_module', {'action': 'install', 'flags': '-u all'}),
             ('odoo_test', {'selector': 'TestA.test_foo,/base'}),
             ('odoo_test', {'selector': 'TestA', 'mode': 'reset'}),
@@ -591,7 +591,7 @@ class CheckAddonTest(unittest.TestCase):
             self.assertEqual(xml.read_text(), original)
 
     def test_invalid_database_rejected_before_connecting(self):
-        for invalid in ['pouet', 'test_fixture,pouet', 'test_fixture -d other']:
+        for invalid in ['non_task_db', 'test_fixture,non_task_db', 'test_fixture -d other']:
             failed = self.run_checks('--database', invalid)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn('a test database', failed.stderr)

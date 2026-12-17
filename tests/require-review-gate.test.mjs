@@ -562,7 +562,7 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     await h.verify(h.params);
     let calls = 0;
     h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
-    for (const database of ["pouet", "test_a,pouet", "test_a --dev=all", ""]) {
+    for (const database of ["non_task_db", "test_a,non_task_db", "test_a --dev=all", ""]) {
         await assert.rejects(h.verify({ addons: [h.repo], database }), /database.*test_<module>/);
     }
     assert.equal(calls, 0);

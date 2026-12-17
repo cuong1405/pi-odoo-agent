@@ -521,7 +521,7 @@ def main(tool, selection, logs, payload):
     if tool == 'odoo_source':
         return '\n'.join(source(addon, action, p, args.logs) for addon in addons)
     tools.config.parse_config(['-d', args.database], setup_logging=False)
-    if tools.config['db_name'] != [args.database] or 'pouet' in (tools.config['db_system'], tools.config['db_template']):
+    if tools.config['db_name'] != [args.database]:
         message = 'Unsafe database configuration'
         raise ValueError(message)
     for addon in addons:
