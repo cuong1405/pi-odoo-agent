@@ -261,7 +261,7 @@ Run the native checker integration tests after setup without a database.
 
 ```bash
 ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
-  PYTHONPATH="$HOME/src/odoo/odoo:$PWD/extensions/odoo_tools" \
+  PYTHONPATH="$HOME/src/odoo/community:$PWD/extensions/odoo_tools" \
   /home/ubuntu/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
 ```
 

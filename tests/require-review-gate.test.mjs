@@ -35,7 +35,7 @@ async function harness(t, {
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const repo = path.join(root, "repo");
     const skills = path.join(root, "skills");
-    const upstream = path.join(root, "odoo", "skills");
+    const upstream = path.join(root, "community", "skills");
     const logs = path.join(root, "log");
     const file = path.join(logs, "migration_requirements.json");
     function put(target, text) {
@@ -1343,7 +1343,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     skip: !process.env.PI_ODOO_E2E_WORKSPACE,
 }, async t => {
     const workspace = process.env.PI_ODOO_E2E_WORKSPACE;
-    const checkout = path.join(workspace, "odoo");
+    const checkout = path.join(workspace, "community");
     const python = path.join(workspace, ".venv/bin/python");
     const socket = process.env.PI_ODOO_E2E_PG_SOCKET;
     assert.ok(socket?.startsWith("/tmp/"), "Use a disposable local PostgreSQL instance with a socket under /tmp");

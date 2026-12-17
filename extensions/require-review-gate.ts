@@ -70,7 +70,7 @@
  * Install: copy this file, odoo-tools.ts and odoo_tools/ to /home/ubuntu/.pi/agent/extensions/ and run /reload.
  * Env: ODOO_LOG_DIR overrides the log directory (default /home/ubuntu/src/odoo/log);
  *      PI_SKILLS_DIR overrides the skills directory (default /home/ubuntu/.pi/agent/skills).
- *      ODOO_SKILLS_DIR overrides official checkout skills (default /home/ubuntu/src/odoo/odoo/skills).
+ *      ODOO_SKILLS_DIR overrides official checkout skills (default /home/ubuntu/src/odoo/community/skills).
  */
 
 import { createHash } from "node:crypto";
@@ -95,7 +95,7 @@ const SKILLS_DIR = path.resolve(
 );
 const REVIEW_SKILL_MD = path.join(SKILLS_DIR, "odoo-review", "SKILL.md");
 const ODOO_SKILLS_DIR = path.resolve(
-  process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src", "odoo", "odoo", "skills"),
+  process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src", "odoo", "community", "skills"),
 );
 const REQUIREMENTS_SUFFIX = "_requirements.json";
 const REQUIREMENTS_SCHEMA = path.join(SKILLS_DIR, "odoo-task-requirements", "requirements.schema.json");

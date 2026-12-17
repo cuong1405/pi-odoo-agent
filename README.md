@@ -8,7 +8,7 @@ and review Odoo addons.
 
 Run these steps on the host from the root of this repository, outside Pi.
 
-1. Check out Odoo 20 Community at `/home/ubuntu/src/odoo/odoo`.
+1. Check out Odoo 20 Community at `/home/ubuntu/src/odoo/community`.
 2. Set the PostgreSQL connection, data directory and `addons_path` in
    `/home/ubuntu/src/odoo/config/odoo.conf`. Include your custom addons
    and any Enterprise dependencies.
@@ -34,7 +34,7 @@ when the instructions, extensions or skills change.
 ```bash
 mkdir -p /home/ubuntu/.pi/agent/extensions /home/ubuntu/.pi/agent/skills
 cp AGENTS.md /home/ubuntu/src/odoo/AGENTS.md
-cp -r /home/ubuntu/src/odoo/odoo/skills/odoo-* /home/ubuntu/.pi/agent/skills/
+cp -r /home/ubuntu/src/odoo/community/skills/odoo-* /home/ubuntu/.pi/agent/skills/
 cp extensions/*.ts /home/ubuntu/.pi/agent/extensions/
 cp -r extensions/odoo_tools /home/ubuntu/.pi/agent/extensions/
 cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests /home/ubuntu/.pi/agent/skills/
@@ -45,7 +45,7 @@ For screenshot checks, configure a model that accepts images.
 
 ## Start an Odoo task
 
-In Pi, start or resume a managed task with the skill command.
+Launch Pi from `/home/ubuntu/src/odoo/`. Start or resume a managed task with the skill command.
 
 ```text
 /skill:odoo-task-requirements Fix the invoice rounding bug in my addon and add a regression test.

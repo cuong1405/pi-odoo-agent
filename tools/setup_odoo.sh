@@ -9,7 +9,7 @@ case "${1:-}" in
 esac
 (( $# <= 1 )) || exit 2
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/odoo/skills}/..")
+checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/community/skills}/..")
 workspace=$(dirname "$checkout")
 python=$workspace/.venv/bin/python
 config=$workspace/config/odoo.conf

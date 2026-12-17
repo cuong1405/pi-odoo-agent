@@ -13,7 +13,7 @@ function fixture(t) {
     const home = mkdtempSync(join(tmpdir(), "odoo-setup-"));
     t.after(() => rmSync(home, { recursive: true, force: true }));
     const workspace = join(home, "src/odoo");
-    const checkout = join(workspace, "odoo");
+    const checkout = join(workspace, "community");
     const current = join(workspace, ".pi-odoo-checks/current");
     const calls = join(home, "calls");
     function file(path, body = "", executable = false) {
@@ -70,7 +70,7 @@ test("installation targets missing Ubuntu packages and both pinned Python requir
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.calls, /^sudo apt-get install -y --no-install-recommends libldap-dev$/m);
     assert.doesNotMatch(result.calls, /^sudo .*postgresql|^npm install|^uv venv/m);
-    assert.match(result.calls, /uv pip install --python .*\.venv\/bin\/python -r .*odoo\/requirements.txt -r .*populate\/requirements.txt ruff websocket-client watchdog/);
+    assert.match(result.calls, /uv pip install --python .*\.venv\/bin\/python -r .*community\/requirements.txt -r .*populate\/requirements.txt ruff websocket-client watchdog/);
     assert.match(result.calls, /npm ls --offline/);
     assert.ok(existsSync(join(workspace, "log")));
 });

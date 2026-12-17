@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { agent, ai, injection, operationInput, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
-const checkout = homedir() + "/src/odoo/odoo";
+const checkout = homedir() + "/src/odoo/community";
 const source = toolsSource.replace("process.env.ODOO_SKILLS_DIR", JSON.stringify(checkout + "/skills"));
 const extension = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
@@ -246,8 +246,8 @@ test("recognized Odoo launches redirect to their operation without a search", ()
     const h = fixture();
     h.start();
     for (const [command, expected] of [
-        ["python3 -B ~/src/odoo/odoo/odoo-bin shell -d test_demo", "odoo_shell"],
-        ["printf 'print(env.user)' | python3 -B odoo/odoo-bin shell -d test_demo", "odoo_shell"],
+        ["python3 -B ~/src/odoo/community/odoo-bin shell -d test_demo", "odoo_shell"],
+        ["printf 'print(env.user)' | python3 -B community/odoo-bin shell -d test_demo", "odoo_shell"],
         ["env DEBUG=x python -m odoo shell", "odoo_shell"],
         ["bash -lc 'odoo-bin module list'", "odoo_module"],
         ["odoo-bin -u demo --test-tags /demo", "odoo_test"],
@@ -290,14 +290,14 @@ test("recognized Odoo launches redirect to their operation without a search", ()
     for (const command of [
         "odoo-bin --help",
         "odoo-bin shell --help",
-        "cd ~/src/odoo/odoo && python3 setup/package.py",
-        "timeout 30s python $HOME/src/odoo/odoo/addons/web/tooling/icons/generate_icons.py",
+        "cd ~/src/odoo/community && python3 setup/package.py",
+        "timeout 30s python $HOME/src/odoo/community/addons/web/tooling/icons/generate_icons.py",
         "odoo-bin help",
     ]) {
         assert.equal(h.bash(command)?.block, true, command);
         assert.doesNotMatch(h.bash(command).reason, /odoo_tools/);
     }
-    for (const command of ["./odoo/addons/populate/scripts/plot_distributions.py", "odoo-bin db rename old new", "odoo-bin db duplicate old new", "odoo-bin deploy demo --db test_demo"]) {
+    for (const command of ["./community/addons/populate/scripts/plot_distributions.py", "odoo-bin db rename old new", "odoo-bin db duplicate old new", "odoo-bin deploy demo --db test_demo"]) {
         assert.match(h.bash(command).reason, /No matching addon operation/);
     }
 });
@@ -309,7 +309,7 @@ test("source inspection and unrelated scripts have no discovery prerequisite", (
         "git grep 'odoo-bin shell' -- addons",
         "rg 'test_.*' ~/src/odoo/log/suite.log",
         "cat addons/web/tooling/refresh.sh",
-        "cd ~/src/odoo/odoo && git status --short",
+        "cd ~/src/odoo/community && git status --short",
         "python3 /tmp/task_report.py",
         "python3 -c 'import json; print(json.loads(\"1\"))'",
     ]) assert.equal(h.bash(command), undefined, command);

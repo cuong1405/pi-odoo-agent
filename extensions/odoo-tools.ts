@@ -4,7 +4,7 @@ import { type ExtensionAPI, isToolCallEventType } from "@earendil-works/pi-codin
 import { registerCommands } from "./odoo_tools/commands.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
-const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/odoo/skills")));
+const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/community/skills")));
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [

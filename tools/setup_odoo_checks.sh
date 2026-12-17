@@ -5,7 +5,7 @@ case ${1:-rebuild} in
     refresh|rebuild) ;;
     *) echo "Usage: bash tools/setup_odoo_checks.sh [refresh|rebuild]" >&2; exit 2 ;;
 esac
-checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/odoo/skills}/..")
+checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/community/skills}/..")
 python="$checkout/../.venv/bin/python"
 dest=$(realpath -m "${ODOO_CHECK_TOOLS:-$checkout/../.pi-odoo-checks}")
 [[ $dest/ != "$checkout"/* ]] || { echo "Keep verifier tools outside Community." >&2; exit 1; }
