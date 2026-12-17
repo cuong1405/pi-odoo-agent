@@ -358,7 +358,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     async execute(_id, params, signal, onUpdate, ctx) {
       operationInput("odoo_verify", params);
       const { module, database, root, base, review } = target(params.addons, ctx.cwd);
-      if (!review?.reviewing) throw new Error("Wait for the review gate. Use odoo_source check-diff and odoo_test during implementation.");
+      if (!review?.reviewing) throw new Error("odoo_verify is reserved for the review gate. During implementation, choose the Odoo tools appropriate for the required checks.");
       if (!review.reviewSkillRead) throw new Error("Read odoo-review/SKILL.md and review the diff before running odoo_verify.");
       if (JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
         throw new Error("Full verification requires all contract addons in order.");
