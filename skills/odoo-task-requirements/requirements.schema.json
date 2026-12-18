@@ -23,7 +23,7 @@
     "changes": {"$ref": "#/$defs/strings"},
     "review": {"$ref": "#/$defs/review"}
   },
-  "required": ["task", "addons", "base", "scope", "requirements", "outOfScope", "commitPlan", "changes", "review"],
+  "required": ["task", "addons", "base", "scope", "requirements", "outOfScope", "changes", "review"],
   "additionalProperties": false,
   "title": "Pi Odoo task requirements and review",
   "$defs": {
@@ -73,14 +73,9 @@
         "scenario": {"$ref": "#/$defs/nonblank"},
         "fix": {"$ref": "#/$defs/nonblank"},
         "guideline": {"$ref": "#/$defs/nonblank"},
-        "status": {"enum": ["open", "fixed", "flagged"]},
-        "fixCommit": {
-          "type": ["string", "null"],
-          "pattern": "^[0-9a-f]{7,40}$",
-          "description": "A Git commit hash when status is fixed, otherwise null."
-        }
+        "status": {"enum": ["open", "fixed", "flagged"]}
       },
-      "required": ["id", "file", "location", "defect", "scenario", "fix", "guideline", "status", "fixCommit"],
+      "required": ["id", "file", "location", "defect", "scenario", "fix", "guideline", "status"],
       "additionalProperties": false
     },
     "review": {

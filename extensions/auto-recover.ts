@@ -1,9 +1,9 @@
 /**
  * Resume Kilo sessions after Pi's own retry loop settles. Kilo's signed-in free-model
  * allowance uses an hourly account window. The rejection provides no reset time.
- * Check every ten minutes for up to seventy minutes and resume without compaction.
+ * Check every ten minutes for up to seventy minutes.
  *
- * Other transient Kilo errors keep the shorter backoff and can compact before resuming.
+ * Other transient Kilo errors keep the shorter backoff.
  * Resume with a custom message so require-review-gate keeps its current review stage.
  *
  * This extension uses the official Kilo Pi provider. PI_AUTO_RECOVER_MAX and
@@ -11,7 +11,6 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { CHECKPOINT, shouldCheckpoint } from "./odoo_tools/compaction.ts";
 
 const CUSTOM_TYPE = "auto-recover";
 const STATUS_KEY = "auto-recover";
@@ -19,8 +18,6 @@ const KILO_PROVIDER = "kilo";
 const KILO_INSTALL = "pi install git:github.com/Kilo-Org/kilo-pi-provider";
 const HOURLY_RETRY_S = 600;
 const HOURLY_MAX_RECOVERIES = 7;
-/** Below this context size a compaction only costs a model call. */
-const COMPACT_MIN_TOKENS = 20_000;
 const MAX_WAIT_S = 600;
 // Kilo's signed-in gateway response and the older wording in its public API docs.
 const KILO_HOURLY_LIMIT =
@@ -75,7 +72,6 @@ export default function (pi: ExtensionAPI) {
 
   let pending: Pending | undefined; // the recovery waiting for its timer
   const attempts = { hourly: 0, transient: 0 };
-  let activityVersion = 0; // model changes and new runs invalidate in-flight recovery callbacks
   let settleOutcome: string | undefined; // Pi's outcome of the run that is settling
   let lastProvider: string | undefined;
   let lastError: string | undefined; // error text of the last assistant message, if it failed
@@ -111,7 +107,6 @@ export default function (pi: ExtensionAPI) {
   };
 
   const reset = (ctx: ExtensionContext) => {
-    activityVersion++;
     cancel(ctx);
     resetAttempts();
     settleOutcome = undefined;
@@ -119,17 +114,15 @@ export default function (pi: ExtensionAPI) {
     lastError = undefined;
   };
 
-  const nudge = (attempt: number, max: number, error: string | undefined, compacted: boolean) =>
+  const nudge = (attempt: number, max: number, error: string | undefined) =>
     `Auto-recover: the previous run stopped on a Kilo error` +
-    `${error ? ` (${clip(error, 200)})` : ""} after Pi's own retries` +
-    `${compacted ? ", and the session was compacted before resuming" : ""} ` +
+    `${error ? ` (${clip(error, 200)})` : ""} after Pi's own retries ` +
     `(recovery ${attempt} of ${max}). Re-read the task requirements file (if the task has ` +
     `one) and \`git status\`, check your progress against them, and continue with the next ` +
     `unfinished step. If everything is done, finish so the review gate runs. Do not change your ` +
     `approach because of the error.`;
 
-  /** The timer ran out: compact when the context is big, then start the turn. */
-  const recover = (mine: Pending, attempt: number, max: number, error: string | undefined, hourly: boolean) => {
+  const recover = (mine: Pending, attempt: number, max: number, error: string | undefined) => {
     if (pending !== mine) return;
     pending = undefined;
     const ctx = mine.ctx;
@@ -139,60 +132,18 @@ export default function (pi: ExtensionAPI) {
     } catch {
       return; // the context belongs to a replaced session
     }
-    const startedAt = activityVersion;
-    let resumed = false;
-    const resume = (compacted: boolean) => {
-      if (resumed) return;
-      resumed = true;
-      try {
-        if (activityVersion !== startedAt || !ctx.isIdle()) return;
-        pi.sendMessage(
-          {
-            customType: CUSTOM_TYPE,
-            content: nudge(attempt, max, error, compacted),
-            display: true,
-            details: { attempt, max, error: error ? clip(error, 500) : undefined },
-          },
-          { triggerTurn: true },
-        );
-      } catch (failure) {
-        tell(ctx, `could not resume the session (${(failure as Error)?.message ?? failure})`, "error");
-      }
-    };
-
-    if (hourly) {
-      resume(false);
-      return;
-    }
-
-    let usage: ReturnType<ExtensionContext["getContextUsage"]>;
     try {
-      usage = ctx.getContextUsage();
-    } catch {
-      usage = undefined;
-    }
-    const policy = { managed: false, complete: false };
-    pi.events.emit("odoo:recovery-checkpoint", policy);
-    const compact = policy.managed ? shouldCheckpoint(usage) : usage?.tokens == null || usage.tokens >= COMPACT_MIN_TOKENS;
-    if (policy.complete || !compact) {
-      resume(false);
-      return;
-    }
-    try {
-      ctx.compact({
-        customInstructions: CHECKPOINT,
-        onComplete: () => resume(true),
-        onError: (failure: Error) => {
-          if (!/nothing to compact|already compact/i.test(failure.message)) {
-            tell(ctx, `compaction failed (${clip(failure.message, 200)}), resuming without it`, "warning");
-          }
-          resume(false);
+      pi.sendMessage(
+        {
+          customType: CUSTOM_TYPE,
+          content: nudge(attempt, max, error),
+          display: true,
+          details: { attempt, max, error: error ? clip(error, 500) : undefined },
         },
-      });
+        { triggerTurn: true },
+      );
     } catch (failure) {
-      const why = clip((failure as Error)?.message ?? String(failure), 200);
-      tell(ctx, `compaction failed (${why}), resuming without it`, "warning");
-      resume(false);
+      tell(ctx, `could not resume the session (${(failure as Error)?.message ?? failure})`, "error");
     }
   };
 
@@ -216,7 +167,6 @@ export default function (pi: ExtensionAPI) {
   // Any run that starts (the human's prompt, the review gate's message, ...) replaces a recovery
   // that is still waiting; a prompt typed by the human also starts the counting again.
   pi.on("before_agent_start", async (event, ctx) => {
-    activityVersion++;
     cancel(ctx);
     if (event.messageType === "user") resetAttempts();
     return undefined;
@@ -283,7 +233,7 @@ export default function (pi: ExtensionAPI) {
 
     const attempt = ++attempts[kind];
     const waitS = hourly ? HOURLY_RETRY_S : Math.min(baseWaitS * 2 ** (attempt - 1), MAX_WAIT_S);
-    const mine: Pending = { ctx, timer: setTimeout(() => recover(mine, attempt, max, error, hourly), waitS * 1000) };
+    const mine: Pending = { ctx, timer: setTimeout(() => recover(mine, attempt, max, error), waitS * 1000) };
     pending = mine;
     try {
       if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, `recovering at ${clock(Date.now() + waitS * 1000)}`);

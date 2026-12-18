@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import { withTaskScope } from "./task-scope.mjs";
 
 const source = readFileSync(new URL("../extensions/auto-recover.ts", import.meta.url), "utf8");
 const { default: register } = await import(
-    `data:text/javascript;base64,${Buffer.from(withTaskScope(stripTypeScriptTypes(source))).toString("base64")}`
+    `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
 );
 const quotaError =
     'kilo API error (429): {"error":"Rate limit exceeded","error_type":"rate_limit_exceeded",' +
@@ -15,7 +14,7 @@ const upstreamError =
     'kilo API error (429): {"message":"Provider returned error","code":429,"metadata":{"raw":"Temporarily rate-limited upstream."}}';
 const tenMinutes = 600_000;
 
-async function session(t, { provider = "kilo", installed = true, inputCost = 0, mode = "tui", checkpoint } = {}) {
+async function session(t, { provider = "kilo", installed = true, inputCost = 0, mode = "tui" } = {}) {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
     const handlers = new Map();
     const messages = [];
@@ -39,7 +38,6 @@ async function session(t, { provider = "kilo", installed = true, inputCost = 0, 
     try {
         for (const key of overrides) delete process.env[key];
         register({
-            events: { emit: (key, policy) => { if (key === "odoo:recovery-checkpoint") checkpoint?.(policy); } },
             on: (event, handler) => handlers.set(event, handler),
             sendMessage: (message, options) => messages.push({ message, options }),
         });
@@ -104,22 +102,21 @@ test("Kilo's signed-out promotion quota prompts login without scheduling a retry
     assert.match(h.notices.at(-1).message, /Run \/login kilo/);
 });
 
-test("an upstream Kilo throttle uses the short schedule and still compacts", async t => {
+test("an upstream Kilo throttle uses the short schedule and resumes directly", async t => {
     const h = await session(t);
     for (const [index, wait] of [60_000, 120_000, 240_000].entries()) {
         await h.fail(upstreamError);
         t.mock.timers.tick(wait - 1);
-        assert.equal(h.compactions.length, index);
+        assert.equal(h.messages.length, index);
         t.mock.timers.tick(1);
-        assert.equal(h.compactions.length, index + 1);
-        assert.match(h.compactions.at(-1).customInstructions, /only undocumented facts/);
-        h.compactions.at(-1).onError(new Error("Compaction failed"));
+        assert.equal(h.compactions.length, 0);
+        assert.equal(h.messages.at(-1).options.triggerTurn, true);
         assert.equal(h.messages.length, index + 1);
         assert.equal(h.messages.at(-1).message.details.max, 3);
     }
     await h.fail(upstreamError);
     t.mock.timers.tick(tenMinutes);
-    assert.equal(h.compactions.length, 3);
+    assert.equal(h.messages.length, 3);
     assert.match(h.notices.at(-1).message, /giving up after 3 transient error recoveries/);
 });
 
@@ -127,7 +124,8 @@ test("a bare throttle on a paid model uses the short schedule", async t => {
     const h = await session(t, { inputCost: 1 });
     await h.fail('kilo API error (429): 429 "Rate limit exceeded"');
     t.mock.timers.tick(60_000);
-    assert.equal(h.compactions.length, 1);
+    assert.equal(h.compactions.length, 0);
+    assert.equal(h.messages.length, 1);
 });
 
 test("other providers never trigger recovery and a missing Kilo provider shows its install command", async t => {
@@ -141,7 +139,7 @@ test("other providers never trigger recovery and a missing Kilo provider shows i
     assert.equal(h.notices.length, 1);
 });
 
-test("switching away from Kilo cancels a wait and any pending compaction callback", async t => {
+test("switching away from Kilo cancels both retry schedules", async t => {
     const h = await session(t);
     assert.equal(h.notices.length, 0);
     await h.fail(quotaError);
@@ -153,11 +151,9 @@ test("switching away from Kilo cancels a wait and any pending compaction callbac
     h.ctx.model = { provider: "kilo", cost: { input: 0, output: 0 } };
     await h.emit("model_select");
     await h.fail(upstreamError);
-    t.mock.timers.tick(60_000);
-    assert.equal(h.compactions.length, 1);
+    t.mock.timers.tick(59_999);
     h.ctx.model = { provider: "anthropic" };
     await h.emit("model_select");
-    h.compactions[0].onComplete();
     await h.fail(quotaError, "kilo");
     t.mock.timers.tick(tenMinutes);
     assert.equal(h.messages.length, 0);
@@ -180,15 +176,23 @@ test("permanent Kilo errors stop without scheduling and a successful response re
     assert.equal(h.messages.at(-1).message.details.attempt, 1);
 });
 
-test("managed recovery respects the gate decision and checkpoint instructions", async t => {
-    const h = await session(t, { checkpoint(policy) { policy.managed = true; } });
-    h.ctx.getContextUsage = () => ({ tokens: 245760 });
+test("recovery never checks token usage or compacts the session", async t => {
+    const h = await session(t);
+    h.ctx.getContextUsage = t.mock.fn(() => undefined);
     await h.fail(upstreamError);
     t.mock.timers.tick(60_000);
+    assert.equal(h.ctx.getContextUsage.mock.callCount(), 0);
     assert.equal(h.compactions.length, 0);
     assert.equal(h.messages.length, 1);
-    h.ctx.getContextUsage = () => ({ tokens: 245761 });
-    await h.fail(upstreamError);
-    t.mock.timers.tick(120_000);
-    assert.match(h.compactions[0].customInstructions, /only undocumented facts/);
+    assert.doesNotMatch(h.messages[0].message.content, /compact/i);
 });
+
+for (const event of ["before_agent_start", "session_shutdown"]) {
+    test(`${event} cancels a pending transient retry`, async t => {
+        const h = await session(t);
+        await h.fail(upstreamError);
+        await h.emit(event, { messageType: "user" });
+        t.mock.timers.tick(60_000);
+        assert.equal(h.messages.length, 0);
+    });
+}

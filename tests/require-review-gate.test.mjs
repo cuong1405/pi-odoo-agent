@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
+import { agent, injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
@@ -115,10 +115,7 @@ async function harness(t, {
         sessionManager: { getBranch: () => h.entries },
         getContextUsage: () => h.contextUsage,
         ui: { notify: message => h.notices.push(message) },
-        compact: ({ onComplete }) => {
-            h.compactions++;
-            h.compaction = h.emit("session_compact").then(onComplete);
-        },
+        compact: () => { h.compactions++; },
     };
     h.emit = async (name, event = {}) => {
         if (name === "before_agent_start") {
@@ -178,10 +175,6 @@ async function harness(t, {
         h.decisions.push(decision);
         if (decision?.continue) h.messages.push(...decision.entries.filter(entry => entry.type === "custom_message"));
         else await h.emit("agent_settled", { aborted: outcome !== "completed" });
-        if (h.compaction) {
-            await h.compaction;
-            h.compaction = undefined;
-        }
         return decision;
     };
     h.reload = async (resume = true) => {
@@ -412,32 +405,19 @@ test("a malformed review remains repairable after reload", async t => {
     assert.equal(h.state().status, "complete", "Invalid old review metadata must not make session recovery impossible");
 });
 
-for (const contextTokens of [60_000, 114_689, 245_760]) {
-    test(`the simulated 262144-token window keeps context intact at ${contextTokens} tokens`, async t => {
-        const h = await harness(t, { contextTokens });
-        assert.equal(h.compactions, 0, "The gate must retain context until the simulated window has less than 16384 tokens free");
-        assert.notEqual(h.state().status, "complete", "Skipping compaction must still request the required review");
+for (const contextTokens of [245_760, 245_761, 524_287]) {
+    test(`review starts and continues without compaction at ${contextTokens} tokens`, async t => {
+        const h = await harness(t, { contextTokens, contextWindow: 524_288 });
+        assert.equal(h.compactions, 0);
+        await h.finish();
+        assert.match(h.messages.at(-1).content, /Resume the requested odoo-review/);
+        assert.equal(h.compactions, 0);
+        await h.read(guideline);
+        await h.saveReview(h.review());
+        await h.finish();
+        assert.equal(h.state().status, "complete");
     });
 }
-
-test("gate compaction preserves a usable review request above the simulated window's reserve", async t => {
-    const h = await harness(t, { contextTokens: 245_761 });
-    assert.equal(h.compactions, 1, "A large context should compact before the first review request");
-    await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /Resume the requested odoo-review/);
-    await h.read(guideline);
-    await h.saveReview(h.review());
-    await h.finish();
-    assert.equal(h.state().status, "complete", "Reads after the compacted request must satisfy freshness");
-});
-
-test("a smaller configured context window lowers the gate's compaction trigger", async t => {
-    const h = await harness(t, { contextTokens: 49_152, contextWindow: 65_536 });
-    assert.equal(h.compactions, 0, "Exactly 16384 free tokens must not trigger compaction");
-    h.contextUsage.tokens++;
-    await h.finish();
-    assert.equal(h.compactions, 1, "A smaller actual window must compact when its remaining space falls below the reserve");
-});
 
 for (const contextUsage of [undefined, { tokens: null, contextWindow: 262_144 }]) {
     test(`unknown context usage does not force compaction: ${JSON.stringify(contextUsage)}`, async t => {
@@ -759,7 +739,7 @@ test("an injected script can revise commitments once and cannot switch the targe
     assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract requirement 1/);
     await h.scriptPlan(revised);
     await h.finish();
-    await h.scriptPlan({ ...revised, changes: [...revised.changes, "Attempt during review"] });
+    await h.scriptPlan({ ...revised, task: "Attempt during review" });
     assert.equal(digest(), accepted);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
@@ -796,13 +776,12 @@ test("new checks and requirements survive revision, compaction and reload and ne
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /2 requirements/);
+    assert.match(h.messages.at(-1).content, /one feature at a time/);
     await h.reload();
     for (const remove of [
         plan => plan.requirements.pop(),
         plan => plan.requirements[0].checks.pop(),
         plan => plan.scope[0].guidelines.pop(),
-        plan => plan.changes[0] = "Replaced history",
     ]) {
         const changed = structuredClone(h.task);
         remove(changed);
@@ -850,7 +829,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [...h.task.requirements, ...h.task.requirements] })), /Duplicate requirement/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
     await h.finish();
-    assert.match(await h.editPlan('"changes":[]', '"changes":["new"]'), /frozen for review/);
+    assert.match(await h.editPlan('"priority":"must"', '"priority":"should"'), /frozen for review/);
 });
 
 test("overlapping plan edits cannot overwrite a newly accepted check", async t => {
@@ -888,7 +867,7 @@ test("failed writes do not bind a revision and script additions get the same pro
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
 });
 
-test("passing additions cannot dilute the original 90 percent threshold", async t => {
+test("one failed SHOULD blocks review even if all other requirements pass", async t => {
     const h = await harness(t, { planning: true });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     h.task.requirements[0].priority = "should";
@@ -906,7 +885,7 @@ test("passing additions cannot dilute the original 90 percent threshold", async 
     review.results[0].passes = false;
     await h.saveReview(review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /90% of the original requirements/);
+    assert.match(h.messages.at(-1).content, /Every requirement must pass.*#1 SHOULD/);
     assert.notEqual(h.state().status, "complete");
 });
 
@@ -1121,7 +1100,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     const finding = {
         id: "F1", file: "models/loan.py", location: "write", defect: "Portal edit accepted",
         scenario: "Portal user edits a confirmed loan", fix: "Deny the write", guideline: "judgement",
-        status: "open", fixCommit: null,
+        status: "open",
     };
     review.findings.push(finding);
     await h.saveReview(review);
@@ -1136,7 +1115,6 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     assert.match(h.messages.at(-1).content, /F1/);
     await h.write(path.join(h.repo, finding.file), "# Deny portal changes to confirmed loans\n");
     h.commit();
-    finding.fixCommit = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     h.exec = run;
     await h.verify(h.params);
     finding.status = "fixed";
@@ -1180,12 +1158,10 @@ test("idle compaction never queues a task reminder for the next user prompt", as
 
 test("plain steering cancels a pending review continuation without completing the task", async t => {
     const h = await harness(t, { planning: true, contextTokens: 300_000 });
-    let pending;
-    h.ctx.compact = options => { pending = options; };
-    await h.finish();
+    await h.emit("agent_before_settle", { outcome: "completed", entries: [] });
     await h.emit("message_start", { message: { role: "user", content: "Explain this function" } });
     await h.emit("session_compact");
-    pending.onComplete();
+    await h.emit("agent_settled", { aborted: false });
     await h.finish();
     assert.equal(h.messages.length, 0);
     assert.equal(h.state().status, "open");
@@ -1211,7 +1187,7 @@ test("unmanaged verification uses only working changes and never submits task ev
     await h.read(guideline);
     await h.saveReview(h.task.review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Commit intended changes/);
+    assert.equal(h.state().status, "complete", "Review does not require a clean working tree");
 });
 
 test("Odoo tools share the workspace config and let it supply addon discovery", async t => {
@@ -1613,31 +1589,14 @@ function toolBoundary(h) {
     return { outcome: "completed", entries: [], toolResults: [messages[2]], context: { contextEntries } };
 }
 
-test("managed tool boundaries compact once without interrupting the agent or starting review", async t => {
-    const h = await harness(t, { planning: true, contextTokens: 245_760 });
+test("a full context without a commit never triggers a managed checkpoint", async t => {
+    const h = await harness(t, { planning: true, contextTokens: 524_288, contextWindow: 524_288 });
     const turn = toolBoundary(h);
+    await h.emit("tool_call", { toolName: "bash", toolCallId: "status", input: { command: "git status" } });
     assert.equal(await h.emit("turn_end", turn), undefined);
-    h.contextUsage.tokens++;
-    for (const override of [{ outcome: "error" }, { outcome: "aborted" }, { toolResults: [] },
-        { entries: [{ type: "compaction" }] }]) {
-        assert.equal(await h.emit("turn_end", { ...turn, ...override }), undefined);
-    }
     assert.equal(h.summaryPrompt, undefined);
-    const result = await h.emit("turn_end", turn);
-    assert.equal(result?.entries[0].type, "compaction", h.notices.join("; "));
-    assert.equal(result.entries[0].firstKeptEntryId, "1");
-    assert.equal(result.entries[0].summary, "Checkpoint");
-    assert.match(h.summaryPrompt, /Never base any decision on memory/);
-    assert.ok(h.summaryPrompt.includes("**Never base any decision on memory.** Check the relevant sources first."));
-    assert.match(h.summaryPrompt, /at most 200 words/);
-    assert.match(h.summaryPrompt, /only undocumented facts/);
-    assert.match(h.summaryPrompt, /old instructions/);
-    assert.doesNotMatch(h.summaryPrompt, /a{500}/);
-    assert.match(result.entries[1].content, /migration_requirements.json/);
-    assert.equal(result.continue, undefined);
     assert.equal(h.compactions, 0);
     assert.equal(h.messages.length, 0);
-    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
 });
 
 test("compaction reminds without blocking edits or weakening review protections", async t => {
@@ -1652,46 +1611,14 @@ test("compaction reminds without blocking edits or weakening review protections"
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), undefined);
 });
 
-test("failed checkpoint and unknown usage leave the working turn intact", async t => {
-    const h = await harness(t, { planning: true, contextTokens: null });
-    const turn = toolBoundary(h);
-    assert.equal(await h.emit("turn_end", turn), undefined);
-    h.contextUsage.tokens = 245_761;
-    h.ctx.modelRegistry.streamSimple = () => { throw new Error("offline"); };
-    assert.equal(await h.emit("turn_end", turn), undefined);
-    assert.match(h.notices.at(-1), /offline/);
-    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
-    assert.equal(await h.emit("turn_end", turn), undefined);
-    assert.equal(h.notices.length, 1);
-});
-
-test("the gate identifies managed recovery only during a task", async t => {
+test("managed tasks suppress native thresholds but allow manual and overflow recovery", async t => {
     const h = await harness(t, { planning: true });
-    const managed = () => {
-        const policy = { managed: false };
-        h.bus.emit("odoo:recovery-checkpoint", policy);
-        return policy.managed;
-    };
-    assert.equal(managed(), true);
+    const compact = reason => h.emit("session_before_compact", { reason });
+    assert.deepEqual(await compact("threshold"), { cancel: true });
+    assert.equal(await compact("manual"), undefined);
+    assert.equal(await compact("overflow"), undefined);
     await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
-    assert.equal(managed(), false);
-});
-
-test("native compaction includes managed instructions and the caller's focus", async t => {
-    const h = await harness(t, { planning: true });
-    const turn = toolBoundary(h);
-    const result = await h.emit("session_before_compact", {
-        reason: "manual", customInstructions: "Keep the failing selector", signal: new AbortController().signal,
-        preparation: {
-            firstKeptEntryId: "1", messagesToSummarize: turn.context.contextEntries[0].messages,
-            turnPrefixMessages: [], isSplitTurn: false, tokensBefore: 120000,
-            fileOps: { edited: new Set(), written: new Set(), read: new Set() },
-        },
-    });
-    assert.match(result?.compaction.summary ?? "", /Checkpoint/, h.notices.join("; "));
-    assert.match(h.summaryPrompt, /Never base any decision on memory/);
-    assert.match(h.summaryPrompt, /Keep the failing selector/);
+    assert.equal(await compact("threshold"), undefined);
 });
 
 test("reloading a compacted task does not block contract writes", async t => {
@@ -1705,8 +1632,8 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     const h = await harness(t, { planning: true });
     h.task.commitPlan = [...example.commitPlan];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /Next planned work.*Protect confirmed loans/);
+    h.task.changes = ["Feature verified, hash pending"];
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const turn = toolBoundary(h);
     const shell = () => h.emit("tool_call", { toolName: "bash", toolCallId: "shell", input: { command: "script" } });
     const git = (...args) => execFileSync("git", ["-C", h.repo, "-c", "user.name=Test",
@@ -1717,20 +1644,41 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     git("commit", "--allow-empty", "-qm", "First increment");
     const result = await h.emit("turn_end", turn);
     assert.equal(result?.entries[0].type, "compaction", h.notices.join("; "));
-    assert.match(result.entries[1].content, /commitPlan/);
+    const [draft, reminder] = result.entries;
+    assert.equal(draft.firstKeptEntryId, null);
+    const { SessionManager } = await import(agent);
+    const session = SessionManager.inMemory();
+    session.appendCompaction("Previous feature summary", null, 1);
+    for (const entry of turn.context.contextEntries) session.appendMessage(entry.messages[0]);
+    session.appendCompaction(draft.summary, draft.firstKeptEntryId, 100);
+    session.appendCustomMessageEntry(reminder.customType, reminder.content, reminder.display);
+    const active = session.buildSessionProjection().entries.map(e => e.sourceEntry);
+    assert.deepEqual(active.map(e => e.type), ["compaction", "custom_message"]);
+    assert.equal(active[0].summary, draft.summary);
+    assert.equal(h.summaryPrompt, undefined);
+    assert.match(result.entries[1].content, /migration_requirements.json/);
+    assert.doesNotMatch(JSON.stringify(result.entries), /old instructions|a{500}/);
     assert.equal(await h.emit("turn_end", turn), undefined);
-    h.task.commitPlan = [];
-    h.task.changes.push("Verified requirement 1");
+    await shell();
+    git("commit", "--allow-empty", "-qm", "Second increment");
+    const second = await h.emit("turn_end", turn);
+    assert.equal(second.entries.filter(e => e.type === "compaction").length, 1);
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    h.task.changes[0] = "Feature verified and committed";
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await shell();
     git("checkout", "-q", "--detach", "HEAD~1");
     assert.equal(await h.emit("turn_end", turn), undefined);
     await h.finish();
     assert.match(h.messages.at(-1).content, /review your own work first/);
-    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, commitPlan: ["New work"] })), /frozen/);
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete", "A stale feature plan cannot veto a passing review");
 });
 
-test("the commit plan contract rejects superseded fields and requires remaining steps", async t => {
+test("the gate rejects superseded fields and does not require a commit plan", async t => {
     const h = await harness(t, { planning: true });
     for (const key of ["schemaVersion", "acceptance", "planningReads", "assumptions"]) {
         assert.match(await h.write(h.file, JSON.stringify({ ...h.task, [key]: [] })), /unknown field/);
@@ -1738,5 +1686,25 @@ test("the commit plan contract rejects superseded fields and requires remaining 
     const oldScope = [{ ...h.task.scope[0], examples: [] }];
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, scope: oldScope })), /unknown field/);
     const { commitPlan, ...missing } = h.task;
-    assert.match(await h.write(h.file, JSON.stringify(missing)), /missing required field "commitPlan"/);
+    assert.equal(await h.write(h.file, JSON.stringify(missing)), undefined);
+});
+
+test("script corrections to progress cannot strand the gate on an earlier feature", async t => {
+    const h = await harness(t, { planning: true });
+    h.task.commitPlan = ["Feature 5"];
+    h.task.changes = ["Verified, pending hash"];
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    const digest = h.entries.at(-1).data.plan.digest;
+    const updated = { ...h.task, changes: ["Verified, hash 32bb48a"], commitPlan: [] };
+    await h.scriptPlan(updated);
+    await h.scriptPlan({ ...updated, review: h.review() });
+    await h.reload();
+    assert.equal(h.entries.at(-1).data.plan.digest, digest);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /review your own work first/);
+    await h.read(reviewSkill);
+    await h.read(guideline);
+    await h.scriptPlan({ ...updated, review: h.review() });
+    await h.finish();
+    assert.equal(h.state().status, "complete");
 });

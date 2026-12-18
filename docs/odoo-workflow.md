@@ -282,7 +282,7 @@ ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
 
 For each task, `odoo-task-requirements` records acceptance checks and maps each
 area of work to Odoo guideline sections in `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
-When `commitPlan` is empty and Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
+When Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
 and checks the results in the same file using the skill's JSON schema.
 
 Set `addons` to the ordered list of canonical absolute module directories.
@@ -296,10 +296,9 @@ Record each acceptance criterion once in `requirements`. Map guideline sections
 in `scope`. Append assumptions, corrections and progress to `changes`.
 Pi can revise the scope map while retaining existing guideline references. Each
 accepted update protects the added requirements and checks through reload.
-The original set and the expanded set must each reach 90%, with every MUST
-passing. Changing an existing commitment requires a user-injected revision.
+Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
 
-The gate freezes the plan for review. Save the review after the final checks
+The gate freezes the business requirements for review. Save the review after the final checks
 and required screenshot inspections. The gate checks the saved
 file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.
@@ -326,25 +325,22 @@ did not pass. Inject `odoo-task-requirements` again to resume review.
 
 ### Managed task compaction
 
-Plan small commits up front in `commitPlan`. Keep remaining steps current and
-append progress, check outcomes and commit hashes to `changes`. Save progress
-before committing and reconcile it with Git on resume. During review record
-fixes only in `review`.
+Pi groups requirements into small features in `commitPlan`. Implement one
+feature, verify its requirements, update the remaining plan and concise
+`changes` notes, then commit it alone. A failed commit leaves that feature
+unfinished. The gate ignores scheduling, progress notes and commit hashes
+when assessing the review. It still checks scope and changed-file coverage
+against the task base.
 
-The gate attempts compaction after a shell batch commits in the task repository,
-including review fixes. Use one commit per batch. Short contexts with no safe
-cut retain their history. The token threshold still applies between commits.
+After a feature commit, Pi retains **zero preceding conversation entries**
+in active context. A short instruction directs it to the workspace rules,
+bound contract and next feature or active review. No recent tool output or
+earlier summary carries over. Keep each commit in a separate shell batch.
 
-The gate checks context after a completed tool batch and before a queued
-review continuation. It compacts above **245,760 tokens** during both
-implementation and review. That leaves 16,384 tokens in a simulated 262,144-token
-budget. Smaller model windows lower the trigger by the same reserve.
-Unknown usage skips the check. Pi's own overflow recovery remains enabled.
-
-During a running turn, Pi keeps roughly 20,000 recent tokens. The gate asks
-for a fresh summary of at most 200 words covering only undocumented facts
-needed to continue. **Never base any decision on memory.** Check the relevant
-sources first.
+A commit is the only routine automatic compaction trigger for a managed
+task. Token counts, review continuations and provider retries never trigger
+one. Pi can still recover from an actual context overflow, and the user
+can request manual compaction.
 
 After compaction, Pi must reread the workspace `AGENTS.md` and the active
 requirements file when present. The gate reminds Pi without blocking edits.
@@ -383,8 +379,8 @@ waits). It also uses those waits for a free model if Pi retains only Kilo's plai
 429 rate-limit message. It resumes directly to save a model request. Kilo's
 signed-out quota response prompts the user to sign in or wait for the reset.
 Other transient Kilo errors get waits of 60, 120, and 240 seconds.
-Managed tasks use the same compaction budget during these retries.
-Ordinary sessions compact at 20,000 tokens or when usage is unknown. Invalid requests, authentication, and billing errors
+All sessions resume directly without checking token usage or compacting context.
+Invalid requests, authentication, and billing errors
 stop immediately. A new run, model change, or session shutdown cancels pending
 recovery. A successful Kilo response or new user prompt resets both retry counts.
 Recovery runs in interactive and RPC sessions.

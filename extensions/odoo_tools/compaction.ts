@@ -1,49 +1,25 @@
-import {
-  compact, DEFAULT_COMPACTION_SETTINGS, findCutPoint, generateSummaryWithUsage,
-  type ContextUsage, type ExtensionContext, type SessionBeforeCompactEvent, type TurnEndEvent,
-} from "@earendil-works/pi-coding-agent";
-
-const WINDOW = 262_144;
-const RESERVE = 16_384;
-
-export function shouldCheckpoint(usage: ContextUsage | undefined) {
-  if (usage?.tokens == null) return false;
-  return usage.tokens > Math.max(0, Math.min(usage.contextWindow ?? WINDOW, WINDOW) - RESERVE);
-}
-
+import { git } from "./scope.ts";
 export const RESUME = "**Never base any decision on memory.** Check the relevant sources first.";
 
-export const CHECKPOINT = RESUME + "\nWrite a fresh summary of at most 200 words. " +
-  "Keep only undocumented facts needed to continue. Omit anything available in the contract, " +
-  "instructions, source, Git or logs. Do not append earlier summaries.";
-
-// ctx.compact() aborts a running agent. At a tool boundary, append a compaction
-// draft instead, retaining the recent assistant/tool pairs and any prior drafts.
-export async function turnCheckpoint(event: TurnEndEvent, ctx: ExtensionContext, committed = false) {
-  if (!ctx.model || ctx.signal?.aborted || event.outcome !== "completed" ||
-      !event.toolResults.length || event.entries.some(e => e.type === "compaction") ||
-      (!committed && !shouldCheckpoint(ctx.getContextUsage()))) return;
-  const visible = event.context.contextEntries.filter(e => e.messages.length);
-  const previous = visible[0]?.sourceEntry;
-  const prior = previous?.type === "compaction" ? previous.summary : undefined;
-  const start = prior === undefined ? 0 : 1;
-  const { firstKeptEntryIndex: cut } = findCutPoint(
-    visible.map(e => e.sourceEntry), start, visible.length, DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
-  );
-  if (cut <= start || !visible[cut]) return;
-  const { text, usage } = await generateSummaryWithUsage(
-    visible.slice(start, cut).flatMap(e => e.messages), ctx.model, RESERVE, undefined, undefined,
-    ctx.signal, CHECKPOINT, prior, ctx.thinkingLevel, ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry),
-  );
-  if (ctx.signal?.aborted || !text.trim()) return;
-  return { type: "compaction" as const, summary: text, usage, firstKeptEntryId: visible[cut].sourceEntry.id };
-}
-
-// Pi may reach its own threshold or recover from overflow before the next gate check.
-export async function nativeCheckpoint(event: SessionBeforeCompactEvent, ctx: ExtensionContext) {
-  if (!ctx.model || event.customInstructions?.includes(CHECKPOINT)) return;
-  const instructions = [CHECKPOINT, event.customInstructions].filter(Boolean).join("\n");
-  const result = await compact(event.preparation, ctx.model, undefined, undefined, instructions,
-    event.signal, ctx.thinkingLevel, ctx.modelRegistry.streamSimple.bind(ctx.modelRegistry));
-  return { compaction: result };
+// Git is only a signal to reset context. No commit history enters the review verdict.
+export function featureBoundary() {
+  let start: { addon: string; head: string } | undefined;
+  return {
+    reset() { start = undefined; },
+    begin(addon: string) {
+      if (start) return;
+      const head = git(addon, ["rev-parse", "--verify", "HEAD"])?.trim();
+      if (head) start = { addon, head };
+    },
+    finish(addon?: string) {
+      const before = start;
+      start = undefined;
+      if (!before || !addon || before.addon !== addon) return false;
+      const head = git(addon, ["rev-parse", "--verify", "HEAD"])?.trim();
+      if (!head || head === before.head) return false;
+      const action = git(addon, ["reflog", "-1", "--format=%gs", "HEAD"]);
+      return action ? /^commit(?: \(.*?\))?:/.test(action) :
+        git(addon, ["merge-base", "--is-ancestor", before.head, head]) !== undefined;
+    },
+  };
 }

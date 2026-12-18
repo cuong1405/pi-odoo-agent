@@ -1,20 +1,14 @@
-/**
- * Pin the injected task's contract. Follow its remaining commits until review,
- * then freeze the plan and check the agent's fresh review against Git and the
- * contract. Resume from that same file after compaction or session reload.
- */
+/** Require a fresh odoo-review verdict for every business requirement. */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
-const MIN_FIXED_RATIO = 0.9;
-const MIN_MET_RATIO = 0.9;
 const MAX_IDLE_RUNS = 3;
-import { CHECKPOINT, RESUME, nativeCheckpoint, shouldCheckpoint, turnCheckpoint } from "./odoo_tools/compaction.ts";
+import { RESUME, featureBoundary } from "./odoo_tools/compaction.ts";
 
 const STATE_ENTRY = "review-gate-state";
 const LOG_DIR = path.resolve(
@@ -80,7 +74,6 @@ interface Finding {
   file: string;
   location: string;
   status: "open" | "fixed" | "flagged";
-  fixCommit: string | null;
 }
 
 interface Review {
@@ -96,8 +89,6 @@ interface Task {
   base: { branch: string; commit: string };
   outOfScope: string[];
   scope: { area: string; guidelines: string[] }[];
-  commitPlan: string[];
-  changes: string[];
   requirements: Requirement[];
   review: Review | null;
 }
@@ -201,8 +192,9 @@ function fileRevision(file: string) {
 }
 
 function contractDigest(task: Task) {
-  const { review, ...contract } = task;
-  return jsonDigest(contract);
+  // Scheduling and progress notes belong to the agent, outside the review criteria.
+  const { task: title, addons, base, scope, requirements, outOfScope } = task;
+  return jsonDigest({ task: title, addons, base, scope, requirements, outOfScope });
 }
 
 // A reference to a dependency in prose does not authorize another target.
@@ -235,9 +227,6 @@ function checkPlanUpdate(previous: Task, next: Task): void {
   const guidelines = new Set(next.scope.flatMap(row => row.guidelines));
   if (previous.scope.some(row => row.guidelines.some(ref => !guidelines.has(ref)))) {
     throw new Error("Keep existing contract guideline references when updating scope.");
-  }
-  if (previous.changes.some((change, i) => next.changes[i] !== change)) {
-    throw new Error("Only append to contract changes.");
   }
   checkScope(next, previous);
 }
@@ -280,14 +269,6 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 
 // ------------------------------------------------------------------ git
 
-/** A `fixed` finding must name a real commit that is reachable from HEAD. */
-function hasRealCommit(sha: string | null, roots: Set<string>): boolean {
-  return sha !== null && [...roots].some((root) =>
-    git(root, ["cat-file", "-e", `${sha}^{commit}`]) !== undefined &&
-    git(root, ["merge-base", "--is-ancestor", sha, "HEAD"]) !== undefined
-  );
-}
-
 function missingReviewedFiles(review: Review, roots: Set<string>, base: string): string[] {
   const reviewed = new Set(review.reviewedFiles);
   return changedSince(roots, base).map(({ file }) => file).filter((file) => !reviewed.has(file));
@@ -299,7 +280,7 @@ function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
 Review the whole diff from base.commit against ${requirementsFile}, including untracked work.
 Read each guideline afresh. Fix and commit findings, recheck affected outcomes and inspect returned screenshots.
-Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Include evidence for every ID and exact repository-relative paths.`;
+Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence. Include exact repository-relative paths.`;
 }
 
 interface ReviewFreshness {
@@ -313,7 +294,6 @@ interface ReviewContext {
   roots: Set<string>;
   requirementsFile: string;
   freshness: ReviewFreshness;
-  originalIds?: string[];
 }
 
 interface Problem {
@@ -328,11 +308,6 @@ function list(items: string[], cap = 25): string {
   return items.slice(0, cap).join("; ") + (items.length > cap ? `; ... (+${items.length - cap} more)` : "");
 }
 
-/**
- * What is wrong with the review, most urgent first: work on the task itself (unmet MUSTs, open
- * findings, the 90% bar), then the files the review misses, then problems of its format. With
- * no fresh review, resume it before final verification and save it last.
- */
 function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; review?: Review; mayNeedFix?: boolean } {
   const problems: Problem[] = [];
   const add = (priority: number, text: string) => problems.push({ priority, text });
@@ -376,56 +351,29 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
   if (unmetMust.length) {
     add(1, `Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
   }
-  const met = task.requirements.length - notMet.length;
-  let belowTarget = met / task.requirements.length < MIN_MET_RATIO;
-  if (belowTarget) {
-    add(3, `Only ${met}/${task.requirements.length} requirements pass with evidence ` +
-      `(need ${MIN_MET_RATIO * 100}%). Unmet: ${list(notMet.map(label))}.`);
-  } else if (c.originalIds) {
-    // Adding passing rows must never dilute the original review threshold.
-    const missing = c.originalIds.filter(id => !isMet(results.get(id)));
-    belowTarget = (c.originalIds.length - missing.length) / c.originalIds.length < MIN_MET_RATIO;
-    if (belowTarget) add(3, `Meet ${MIN_MET_RATIO * 100}% of the original requirements. Unmet: ${list(missing)}.`);
+  const unmetShould = notMet.filter(({ priority }) => priority === "should");
+  if (unmetShould.length) {
+    add(1, `Every requirement must pass with evidence. Recheck: ${list(unmetShould.map(label))}.`);
   }
-
-  const base = task.base.commit;
-  if (c.roots.size && ![...c.roots].some((root) =>
-    git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) !== undefined
-  )) {
-    add(4, `base.commit ${base} is not an ancestor of HEAD in any edited repository.`);
-  } else {
-    try {
-      const unmapped = missingReviewedFiles(review, c.roots, base);
-      if (unmapped.length) {
-        add(4, `review.reviewedFiles is missing ${unmapped.length} changed file(s): ${list(unmapped)}.`);
-      }
-    } catch (error) {
-      add(4, errorMessage(error));
+  try {
+    const unmapped = missingReviewedFiles(review, c.roots, task.base.commit);
+    if (unmapped.length) {
+      add(4, `review.reviewedFiles is missing ${unmapped.length} changed file(s): ${list(unmapped)}.`);
     }
+  } catch (error) {
+    add(4, errorMessage(error));
   }
 
   if (new Set(review.findings.map(({ id }) => id)).size !== review.findings.length) {
     add(0, "review.findings has duplicate finding IDs.");
   }
-  for (const [index, finding] of review.findings.entries()) {
-    if (finding.status === "fixed" && finding.fixCommit === null) {
-      add(0, `/review/findings/${index}/fixCommit: provide the commit hash for a fixed finding.`);
-    } else if (finding.status !== "fixed" && finding.fixCommit !== null) {
-      add(0, `/review/findings/${index}/fixCommit: set this to null for a ${finding.status} finding.`);
-    }
-  }
-  const open = review.findings.filter((f) => f.status !== "fixed" || !hasRealCommit(f.fixCommit, c.roots));
-  const fixed = review.findings.length - open.length;
-  const needsFix = review.findings.length > 0 && fixed / review.findings.length < MIN_FIXED_RATIO;
-  if (needsFix) {
-    const details = open.map((f) => `#${f.id} ${f.file}:${f.location} ` +
-      `(${f.status === "fixed" ? "unreachable or missing fixCommit" : f.status})`);
-    add(2, `Only ${fixed}/${review.findings.length} findings are fixed with a reachable commit ` +
-      `(need ${MIN_FIXED_RATIO * 100}%). Open: ${list(details)}.`);
+  const open = review.findings.filter(f => f.status === "open");
+  if (open.length) {
+    add(2, `Resolve open review findings: ${list(open.map(f => `#${f.id} ${f.file}:${f.location}`))}.`);
   }
   return {
     problems: problems.sort((x, y) => x.priority - y.priority), task, review,
-    mayNeedFix: unmetMust.length > 0 || belowTarget || needsFix,
+    mayNeedFix: !!(notMet.length || open.length),
   };
 }
 
@@ -455,7 +403,7 @@ interface GateState {
   requirementsTouched?: boolean;
   editedDirs?: string[];
   task?: TaskLifecycle;
-  plan?: { file: string; digest: string; base?: string; addons: string[]; originalIds?: string[] };
+  plan?: { file: string; digest: string; base?: string; addons: string[] };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -469,8 +417,7 @@ export default function (pi: ExtensionAPI) {
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
-  let outbox: { content: string; requestFile?: string } | undefined; // sent after a compaction
-  let gateCompacting = false; // the compaction in progress was started by the gate
+  let outbox: { content: string; requestFile?: string } | undefined; // delivered when the agent settles
   const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
@@ -501,11 +448,10 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
-  // Compare Git state around shell batches, including scripts and aliases.
-  let beforeShell: { addon: string; head: string } | undefined;
+  const feature = featureBoundary();
   let reviewGeneration = 0;
   const resetReview = () => {
-    beforeShell = undefined;
+    feature.reset();
     reviewGeneration++;
     requestSeq = requestTime = skillSeq = 0;
     reviewAtRequest = undefined;
@@ -517,7 +463,6 @@ export default function (pi: ExtensionAPI) {
     problemRetries.clear();
     stalledReported = false;
     outbox = undefined;
-    gateCompacting = false;
   };
 
   const clearSkillInvocation = () => {
@@ -544,11 +489,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   const pinPlan = (file: string, current: Task) => {
-    // Resuming the same task must not reset its original pass threshold.
-    const prior = plan?.file === file ? plan.originalIds ?? acceptedPlan?.requirements.map(row => row.id) : undefined;
-    const ids = new Set(current.requirements.map(row => row.id));
-    const originalIds = prior && prior.length < ids.size && prior.every(id => ids.has(id)) ? prior : undefined;
-    plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons, originalIds };
+    plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
     if (task.status === "reopened") task = { ...task, file };
@@ -630,11 +571,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!inTask()) return;
-    if (event.toolName === "bash" && plan && !beforeShell && task.status !== "complete") {
-      const addon = plan.addons[0];
-      const head = git(addon, ["rev-parse", "--verify", "HEAD"])?.trim();
-      if (head) beforeShell = { addon, head };
-    }
+    if (event.toolName === "bash" && plan && task.status !== "complete") feature.begin(plan.addons[0]);
     if (event.toolName === "bash" && plan && trackRequirementsWrites) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
@@ -690,7 +627,8 @@ export default function (pi: ExtensionAPI) {
         lastPlanRevision = revision;
         return;
       }
-      syncPlan(tracked && started !== revision);
+      const problem = syncPlan(tracked && started !== revision);
+      if (problem) ctx.ui?.notify?.(problem, "warning");
       return;
     }
     const write = plannedWrites.get(event.toolCallId);
@@ -798,7 +736,6 @@ export default function (pi: ExtensionAPI) {
     const reads = new Set<string>();
     for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
     const { problems, task: current, review, mayNeedFix } = checkReview({
-      originalIds: plan?.originalIds,
       freshness: {
         requestTime,
         skillReadAfterRequest: skillSeq > requestSeq,
@@ -825,11 +762,6 @@ export default function (pi: ExtensionAPI) {
           files.some(({ abs }) => !current.addons.some(dir => abs.startsWith(dir + path.sep)))) {
         blocker(`Keep changes within ${current.addons.join(", ")}. Check the diff from base.commit and preserve unrelated work.`);
         return { problems, steps, review };
-      }
-      for (const root of new Set(addons.values())) {
-        if (git(root, ["status", "--porcelain"]) !== "") {
-          blocker("Commit intended changes and check git status in " + root);
-        }
       }
       // Review outcomes decide completion. Tool calls can supply additional
       // evidence, but the absence of a particular command is not a blocker.
@@ -887,14 +819,10 @@ export default function (pi: ExtensionAPI) {
 
     const roots = reposEdited(ctx.cwd);
     if (!requestSeq) syncPlan();
-    const next = !requestSeq && acceptedPlan?.commitPlan[0];
-    const isRequest = !requestSeq && !next;
+    const isRequest = !requestSeq;
     let problems: Problem[];
     let steps: string[] = [];
-    if (next) {
-      steps = [`Reconcile commitPlan and changes in ${requirementsFile} with Git. Next planned work: ${clip(next, 300)}`];
-      problems = [{ priority: 0, text: steps[0], retryKey: "pending commits" }];
-    } else if (isRequest) {
+    if (isRequest) {
       problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
     } else {
       const checked = reviewFollowUp(roots, requirementsFile);
@@ -933,54 +861,23 @@ export default function (pi: ExtensionAPI) {
     return undefined;
   });
 
-  pi.on("agent_settled", async (event, ctx) => {
+  pi.on("agent_settled", event => {
     clearSkillInvocation();
     const msg = outbox;
     outbox = undefined;
     if (!inTask() || !msg || event.aborted) return;
-    const generation = reviewGeneration;
-    let sent = false;
-    const send = (compacted = false) => {
-      if (sent || !inTask() || generation !== reviewGeneration) return;
-      sent = true;
-      if (msg.requestFile) {
-        requestSeq = ++seq;
-        requestTime = Date.now();
-        if (task.status === "reopened") {
-          const review = readTask(msg.requestFile)?.review;
-          if (review) reviewAtRequest = jsonDigest(review);
-        }
+    if (msg.requestFile) {
+      requestSeq = ++seq;
+      requestTime = Date.now();
+      if (task.status === "reopened") {
+        const review = readTask(msg.requestFile)?.review;
+        if (review) reviewAtRequest = jsonDigest(review);
       }
-      pi.sendMessage(
-        { customType: "review-gate", content: compacted ? resumeText() + "\n\n" + msg.content : msg.content, display: true },
-        { triggerTurn: true },
-      );
-    };
-    if (!shouldCheckpoint(ctx.getContextUsage())) {
-      send();
-      return;
     }
-    gateCompacting = true;
-    try {
-      ctx.compact({
-        customInstructions: CHECKPOINT,
-        onComplete: () => send(true),
-        onError: (error: Error) => {
-          gateCompacting = false;
-          if (!/nothing to compact|already compact/i.test(error.message)) {
-            ctx.ui?.notify?.(`require-review-gate: compaction skipped (${error.message})`, "warning");
-          }
-          send();
-        },
-      });
-    } catch {
-      gateCompacting = false;
-      send();
-    }
-  });
-
-  pi.on("session_compact_failed", async () => {
-    gateCompacting = false;
+    pi.sendMessage(
+      { customType: "review-gate", content: msg.content, display: true },
+      { triggerTurn: true },
+    );
   });
 
   const resumeText = () => {
@@ -989,54 +886,28 @@ export default function (pi: ExtensionAPI) {
       "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
     if (!file) return reminder;
     if (requestSeq) return reminder + " Continue odoo-review. Edit only review.";
-    return reminder + ` Reconcile commitPlan and changes with Git and checks for ${acceptedPlan?.requirements.length ?? "all"} requirements. Continue the next planned commit.`;
+    return reminder + " Reopen odoo-task-requirements/SKILL.md. Continue one feature at a time from the saved requirements.";
   };
 
-  pi.events.on("odoo:recovery-checkpoint", data => {
-    if (!inTask()) return;
-    Object.assign(data as object, { managed: true, complete: task.status === "complete" });
+  pi.on("turn_end", (event, ctx) => {
+    if (!inTask() || task.status === "complete" || !feature.finish(plan?.addons[0])) return;
+    if (ctx.signal?.aborted || event.outcome !== "completed" || !event.toolResults.length ||
+        event.entries.some(entry => entry.type === "compaction")) return;
+    // Pi's null cut discards all preceding entries, including older summaries.
+    return { entries: [...event.entries, {
+      type: "compaction" as const, firstKeptEntryId: null,
+      summary: "Feature committed. Load only what the next unfinished requirement or active review needs.",
+    }, {
+      type: "custom_message" as const, customType: "review-gate", content: resumeText(), display: true,
+    }] };
   });
 
-  pi.on("turn_end", async (event, ctx) => {
-    if (!inTask() || task.status === "complete") return;
-    const generation = reviewGeneration;
-    try {
-      const start = beforeShell;
-      beforeShell = undefined;
-      let committed = false;
-      if (start && start.addon === plan?.addons[0]) {
-        const head = git(start.addon, ["rev-parse", "--verify", "HEAD"])?.trim();
-        if (head && head !== start.head) {
-          const action = git(start.addon, ["reflog", "-1", "--format=%gs", "HEAD"]);
-          committed = action ? /^commit(?: \(.*?\))?:/.test(action) :
-            git(start.addon, ["merge-base", "--is-ancestor", start.head, head]) !== undefined;
-        }
-      }
-      const draft = await turnCheckpoint(event, ctx, committed);
-      if (!draft || !inTask() || generation !== reviewGeneration) return;
-      return { entries: [...event.entries, draft, {
-        type: "custom_message", customType: "review-gate", content: resumeText(), display: true,
-      }] };
-    } catch (error) {
-      if (!ctx.signal?.aborted) ctx.ui?.notify?.("Checkpoint skipped: " + errorMessage(error), "warning");
-    }
-  });
-
-  pi.on("session_before_compact", async (event, ctx) => {
-    if (!inTask() || task.status === "complete") return;
-    try {
-      return await nativeCheckpoint(event, ctx);
-    } catch (error) {
-      if (!event.signal.aborted) ctx.ui?.notify?.("Using Pi fallback compaction: " + errorMessage(error), "warning");
-    }
+  pi.on("session_before_compact", event => {
+    if (inTask() && task.status !== "complete" && event.reason === "threshold") return { cancel: true };
   });
 
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
-    if (gateCompacting) {
-      gateCompacting = false;
-      return;
-    }
     if (ctx.isIdle()) return;
     const file = currentFile();
     const steps = requestSeq && file ? reviewFollowUp(reposEdited(ctx.cwd), file).steps : [];

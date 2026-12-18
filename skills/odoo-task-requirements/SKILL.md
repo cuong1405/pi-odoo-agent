@@ -1,7 +1,7 @@
 ---
 name: odoo-task-requirements
 description: >-
-  Plan an Odoo task as small verified commits and keep its requirements
+  Split an Odoo task into small features and keep its requirements
   and progress current through final review.
 ---
 
@@ -42,31 +42,34 @@ evidence. If review is active, resume the review directly.
    populated upgrade and focused checks using the verification and browser skills.
 4. Write one observable behavior per stable ID. Preserve exact names, numbers,
    versions and acceptance criteria. Mark explicit or necessary behavior MUST
-   and optional improvements SHOULD. Quote the source verbatim or use
+   and agreed lower-priority behavior SHOULD. Both must pass review. Quote the source verbatim or use
    `implied: <requirement or guideline>`. Give each check an expected outcome
    that would expose a missing change. Record assumptions in
    `changes` and explicit exclusions in `outOfScope`.
-5. Fill `commitPlan` with the remaining small commits in order, covering the
-   whole task. Each entry names requirement IDs, the outcome and its check.
-   Keep `review` null until requested.
+5. Divide the task into small, independently testable features. In
+   `commitPlan`, list them in dependency order with their requirement IDs,
+   outcome and focused check. This is your working plan. Revise it as needed.
+   Keep `review` null until the gate requests review.
 
-## Work one commit at a time
+## Implement one feature at a time
 
-- Implement and verify the first step. Update the contract as facts change.
-  Append corrections to assumptions, read and map new areas, add checks or new requirement
-  IDs and split, merge or reorder remaining commits. Append material decisions,
-  blockers and reasons to `changes`. Keep the history concise.
-- Preserve existing IDs, descriptions, sources, priorities, checks, scope
-  guideline references, exclusions, addons and base. Only a user-requested
-  revision with a new injection may change commitments. Repeat both passes for
-  affected areas and save the complete revision with stable IDs, the reason
-  and `review: null` in one write.
-- Before committing, record the verified outcome and remaining work in
-  `changes`. Make one commit per tool batch. Pi may compact immediately.
-  Confirm the commit in Git, append its hash and covered IDs to `changes`
-  and remove the completed step from `commitPlan`. Keep failed steps pending.
-- Continue until the plan is empty. Check all requirements before finishing.
-  The gate then requests review and freezes the plan.
+1. Select the next feature. Implement and verify only its requirements.
+   Update the contract as facts change. Read and map new areas and add
+   newly discovered checks or requirements. Keep `changes` short and current.
+2. Before committing, save the verified outcome, the next feature and any
+   essential blockers in the contract. Remove the verified step from the
+   remaining plan. Commit this feature alone in its own tool batch. If the
+   commit fails, finish that step before moving on.
+3. A commit clears the previous conversation from active context. Reopen
+   the instructions and contract, confirm the last change in Git and load
+   only the material needed for the next feature. Do not reconstruct prior
+   conversations or repeat finished features. Repeat until all requirements
+   are verified, then finish to request review.
+
+Preserve existing IDs, descriptions, sources, priorities, checks, guideline
+references, exclusions, addons and base. Change commitments only on a new
+user injection requesting a revision. Repeat both passes for affected areas
+and save the full revision with stable IDs, the reason and `review: null`.
 
 ## Review the complete task
 
@@ -80,14 +83,13 @@ every returned PNG with `describe_screenshot`.
 Save only `review` after the final checks. Follow the schema.
 
 - `results` covers every ID exactly once with a boolean verdict and concrete
-  evidence. Every MUST and 90% of both original and expanded sets must pass.
+  evidence. Every requirement must pass.
 - `reviewedFiles` lists exact repository-relative paths for every changed file.
 - `guidelinesRead` lists normalized skills-relative Markdown paths opened
   successfully with read after the request. Finish truncated reads. Prefer
   official checkout guidelines if copies differ. Exclude JSON and anchors.
 - `findings` records defects and fixes, including weakened tests or requirements.
-  Use an empty array if none. At least 90% must be fixed with reachable
-  `fixCommit` hashes. Explain flagged findings and use null for unresolved hashes.
+  Resolve open findings, explain flagged items and use an empty array if none.
 
 Follow gate feedback. If retries stall, report the unresolved work and failed
 review. The task remains open until the user injects this skill again.

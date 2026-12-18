@@ -36,6 +36,7 @@ const commands = url(stripTypeScriptTypes(readFileSync(commandsUrl, "utf8"))
 export const { operationInput } = await import(JSON.parse(commands));
 
 const compaction = url(stripTypeScriptTypes(readFileSync(new URL("../extensions/odoo_tools/compaction.ts", import.meta.url), "utf8"))
+    .replace('"./scope.ts"', git)
     .replace('"@earendil-works/pi-coding-agent"', JSON.stringify(agent)));
 
 export function withTaskScope(source) {
