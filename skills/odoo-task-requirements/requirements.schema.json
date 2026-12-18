@@ -19,7 +19,6 @@
     "scope": {"type": "array", "items": {"$ref": "#/$defs/area"}},
     "requirements": {"type": "array", "items": {"$ref": "#/$defs/requirement"}, "minItems": 1},
     "outOfScope": {"$ref": "#/$defs/strings"},
-    "commitPlan": {"$ref": "#/$defs/strings"},
     "changes": {"$ref": "#/$defs/strings"},
     "review": {"$ref": "#/$defs/review"}
   },

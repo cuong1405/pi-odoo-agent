@@ -28,9 +28,6 @@
     }
   ],
   "outOfScope": [],
-  "commitPlan": [
-    "1 — Protect confirmed loans and run the portal write denial test."
-  ],
   "changes": [],
   "review": null
 }

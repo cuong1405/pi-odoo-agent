@@ -307,8 +307,8 @@ Install the extension, the full requirements skill directory, and `AGENTS.md`
 together. To resume an older contract, inject the skill and rewrite the bound
 file using the current example. Preserve the base, IDs, checks, exclusions and
 history. Move any separate acceptance criteria into requirements, planning
-reads into scope and assumptions into changes. List remaining commits in
-`commitPlan` and reset `review` to null.
+reads into scope and assumptions into changes. Remove `commitPlan`, order requirements by
+dependency and reset `review` to null.
 
 The skill, schema and review gate share one review contract. `review.guidelinesRead`
 contains normalized skills-relative Markdown paths, including the skill directory
@@ -325,17 +325,15 @@ did not pass. Inject `odoo-task-requirements` again to resume review.
 
 ### Managed task compaction
 
-Pi groups requirements into small features in `commitPlan`. Implement one
-feature, verify its requirements, update the remaining plan and concise
-`changes` notes, then commit it alone. A failed commit leaves that feature
-unfinished. The gate ignores scheduling, progress notes and commit hashes
-when assessing the review. It still checks scope and changed-file coverage
-against the task base.
+The ordered requirements are the implementation plan. Implement and verify
+the first unfinished requirement, record its ID and outcome in `changes`,
+then commit in a separate shell batch. Group requirements only when they
+must change together. The gate checks the review against the requirements
+and changed files independently of progress notes and commit hashes.
 
-After a feature commit, Pi retains **zero preceding conversation entries**
-in active context. A short instruction directs it to the workspace rules,
-bound contract and next feature or active review. No recent tool output or
-earlier summary carries over. Keep each commit in a separate shell batch.
+After a commit, Pi retains **zero preceding conversation entries** in active
+context. A short instruction directs it to the workspace rules, bound contract
+and next unfinished requirement or active review.
 
 A commit is the only routine automatic compaction trigger for a managed
 task. Token counts, review continuations and provider retries never trigger

@@ -55,7 +55,6 @@ async function harness(t, {
     execFileSync("git", ["-C", repo, "-c", "user.name=Review Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Base"]);
     const task = structuredClone(example);
     task.addons = [repo];
-    task.commitPlan = []; // Default fixture has no remaining implementation work.
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     configureTask?.(task);
@@ -776,7 +775,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /one feature at a time/);
+    assert.match(h.messages.at(-1).content, /first unfinished requirement/);
     await h.reload();
     for (const remove of [
         plan => plan.requirements.pop(),
@@ -1630,9 +1629,7 @@ test("reloading a compacted task does not block contract writes", async t => {
 
 test("a task commit triggers one checkpoint below the token threshold", async t => {
     const h = await harness(t, { planning: true });
-    h.task.commitPlan = [...example.commitPlan];
-    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    h.task.changes = ["Feature verified, hash pending"];
+    h.task.changes = ["1 verified, hash pending"];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const turn = toolBoundary(h);
     const shell = () => h.emit("tool_call", { toolName: "bash", toolCallId: "shell", input: { command: "script" } });
@@ -1664,7 +1661,7 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     const second = await h.emit("turn_end", turn);
     assert.equal(second.entries.filter(e => e.type === "compaction").length, 1);
     assert.equal(await h.emit("turn_end", turn), undefined);
-    h.task.changes[0] = "Feature verified and committed";
+    h.task.changes[0] = "1 verified and committed";
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await shell();
     git("checkout", "-q", "--detach", "HEAD~1");
@@ -1675,27 +1672,26 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     await h.read(guideline);
     await h.saveReview(h.review());
     await h.finish();
-    assert.equal(h.state().status, "complete", "A stale feature plan cannot veto a passing review");
+    assert.equal(h.state().status, "complete", "Review passes from the requirements alone");
 });
 
 test("the gate rejects superseded fields and does not require a commit plan", async t => {
     const h = await harness(t, { planning: true });
-    for (const key of ["schemaVersion", "acceptance", "planningReads", "assumptions"]) {
+    for (const key of ["schemaVersion", "acceptance", "planningReads", "assumptions", "commitPlan"]) {
         assert.match(await h.write(h.file, JSON.stringify({ ...h.task, [key]: [] })), /unknown field/);
     }
     const oldScope = [{ ...h.task.scope[0], examples: [] }];
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, scope: oldScope })), /unknown field/);
-    const { commitPlan, ...missing } = h.task;
-    assert.equal(await h.write(h.file, JSON.stringify(missing)), undefined);
+    const row = { ...h.task.requirements[0], feature: "Extra grouping" };
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [row] })), /unknown field/);
 });
 
 test("script corrections to progress cannot strand the gate on an earlier feature", async t => {
     const h = await harness(t, { planning: true });
-    h.task.commitPlan = ["Feature 5"];
     h.task.changes = ["Verified, pending hash"];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const digest = h.entries.at(-1).data.plan.digest;
-    const updated = { ...h.task, changes: ["Verified, hash 32bb48a"], commitPlan: [] };
+    const updated = { ...h.task, changes: ["Verified, hash 32bb48a"] };
     await h.scriptPlan(updated);
     await h.scriptPlan({ ...updated, review: h.review() });
     await h.reload();

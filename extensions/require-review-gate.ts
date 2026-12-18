@@ -886,7 +886,7 @@ export default function (pi: ExtensionAPI) {
       "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
     if (!file) return reminder;
     if (requestSeq) return reminder + " Continue odoo-review. Edit only review.";
-    return reminder + " Reopen odoo-task-requirements/SKILL.md. Continue one feature at a time from the saved requirements.";
+    return reminder + " Reopen odoo-task-requirements/SKILL.md. Use changes to find the first unfinished requirement in order.";
   };
 
   pi.on("turn_end", (event, ctx) => {
@@ -896,7 +896,7 @@ export default function (pi: ExtensionAPI) {
     // Pi's null cut discards all preceding entries, including older summaries.
     return { entries: [...event.entries, {
       type: "compaction" as const, firstKeptEntryId: null,
-      summary: "Feature committed. Load only what the next unfinished requirement or active review needs.",
+      summary: "Changes committed. Load only what the next unfinished requirement or active review needs.",
     }, {
       type: "custom_message" as const, customType: "review-gate", content: resumeText(), display: true,
     }] };

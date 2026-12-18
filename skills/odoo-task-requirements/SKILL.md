@@ -1,8 +1,7 @@
 ---
 name: odoo-task-requirements
 description: >-
-  Split an Odoo task into small features and keep its requirements
-  and progress current through final review.
+  Implement an Odoo task one requirement at a time and track progress through final review.
 ---
 
 # Odoo task requirements
@@ -46,25 +45,22 @@ evidence. If review is active, resume the review directly.
    `implied: <requirement or guideline>`. Give each check an expected outcome
    that would expose a missing change. Record assumptions in
    `changes` and explicit exclusions in `outOfScope`.
-5. Divide the task into small, independently testable features. In
-   `commitPlan`, list them in dependency order with their requirement IDs,
-   outcome and focused check. This is your working plan. Revise it as needed.
+5. Order `requirements` by dependency. This list is the implementation plan.
    Keep `review` null until the gate requests review.
 
-## Implement one feature at a time
+## Implement one requirement at a time
 
-1. Select the next feature. Implement and verify only its requirements.
-   Update the contract as facts change. Read and map new areas and add
-   newly discovered checks or requirements. Keep `changes` short and current.
-2. Before committing, save the verified outcome, the next feature and any
-   essential blockers in the contract. Remove the verified step from the
-   remaining plan. Commit this feature alone in its own tool batch. If the
+1. Pick the first unfinished requirement. Implement it and run its checks.
+   Group IDs only when they must change together. Adapt the order as needed,
+   keeping IDs stable. Map new areas and record newly discovered checks or
+   requirements as you go.
+2. Before committing, record the verified IDs, outcomes and essential blockers
+   in `changes`. Keep notes concise. Commit in a separate tool batch. If the
    commit fails, finish that step before moving on.
-3. A commit clears the previous conversation from active context. Reopen
-   the instructions and contract, confirm the last change in Git and load
-   only the material needed for the next feature. Do not reconstruct prior
-   conversations or repeat finished features. Repeat until all requirements
-   are verified, then finish to request review.
+3. After compaction, reopen the instructions and contract. Confirm progress
+   against Git and verification logs. Use `changes` to locate the next
+   unfinished requirement and load only the relevant material. When all
+   requirements are verified, finish to request review.
 
 Preserve existing IDs, descriptions, sources, priorities, checks, guideline
 references, exclusions, addons and base. Change commitments only on a new
