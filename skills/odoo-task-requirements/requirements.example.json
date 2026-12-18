@@ -1,14 +1,12 @@
 {
-  "schemaVersion": 1,
   "task": "Protect confirmed loans",
-  "addons": ["/home/ubuntu/custom/addons/library"],
+  "addons": [
+    "/home/ubuntu/custom/addons/library"
+  ],
   "base": {
     "branch": "main",
     "commit": "0123456789abcdef0123456789abcdef01234567"
   },
-  "acceptance": [
-    "Portal users cannot edit a confirmed loan."
-  ],
   "scope": [
     {
       "area": "models/library_loan.py",
@@ -17,10 +15,6 @@
         "odoo-guidelines/guidelines/orm.md#methods-and-extension-points"
       ]
     }
-  ],
-  "planningReads": [
-    "odoo-guidelines/guidelines/python.md",
-    "odoo-guidelines/guidelines/orm.md"
   ],
   "requirements": [
     {
@@ -34,7 +28,9 @@
     }
   ],
   "outOfScope": [],
-  "assumptions": [],
+  "commitPlan": [
+    "1 — Protect confirmed loans and run the portal write denial test."
+  ],
   "changes": [],
   "review": null
 }

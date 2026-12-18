@@ -1,80 +1,10 @@
 /**
- * Only a user prompt with the expanded odoo-task-requirements skill starts this gate.
- * The agent may not stop working until it has reviewed its own work with
- * the odoo-review skill against the task requirements and the review bar is met. While the
- * task is open, compaction is followed by its current state and next steps.
- *
- * Why: in a long autonomous session nobody reviews between rounds, and an agent working from
- * a bloated context gives up ("scope too large", "missing infrastructure") or says "done".
- * Prose in AGENTS.md cannot stop that, and neither can the model's own summary of a long
- * session. Two things work: holding the turn open where the agent tries to stop, and
- * rebuilding the state of the task from the FILE and git (not from memory) whenever the
- * context was compacted, so the agent resumes from the highest-priority open item.
- *
- * One file is the single source of truth: `<log dir>/<task>_requirements.json`, which the agent
- * writes with the odoo-task-requirements skill. Pin the path and planning digest when that
- * write succeeds. Before review the agent can refine assumptions and scope mappings and
- * add requirements and checks. Each accepted revision protects those additions. A new
- * skill injection permits a change to the underlying commitments. An allowed script
- * can revise the bound file under the same rules as Pi's edit and write tools.
- *
- *  0. If no requirements file exists when the agent tries to finish, the gate does not run:
- *     the agent is sent back once, only to tell the human in its final message that the file
- *     was missing and the work was not reviewed.
- *  1. Work in flight: the agent edited code, or wrote a requirements file, in this session
- *     (remembered across /reload and resume through a session entry). When it tries to
- *     finish it is sent to review its own work: load the odoo-review skill NOW (a fresh read
- *     of its SKILL.md after this request), follow ALL of that skill's instructions strictly
- *     (nothing of the skill is restated here), and record the review in the requirements file.
- *  2. Each later attempt to finish is checked against facts the extension can verify,
- *     because the agent writes the review itself and cannot be trusted to grade itself:
- *     - the review was submitted after the request, final addon checks and image inspections;
- *     - the skill was read after the request, and every guideline file named in the
- *       `guidelinesRead` array is a normalized skills-relative Markdown path successfully
- *       opened with the read tool after the request (installed or official checkout skills);
- *     - the file has a `base.commit`, and every file changed since it (committed,
- *       uncommitted, untracked, in the repos the agent edited) appears in `review.reviewedFiles`,
- *       so the review covers the whole task;
- *     - every MUST requirement has `passes: true` and non-empty evidence, and at least
- *       90% of both original and expanded requirements pass;
- *     - at least 90% of the findings are `fixed` AND name a commit hash that exists in the
- *       repo and is reachable from HEAD.
- *     Otherwise the agent goes back to work on the open items.
- *  3. A passing review completes the task across prompts, edits, compaction, reload and resume.
- *     Inject odoo-task-requirements into a user prompt to reopen it for a fresh review. The
- *     review follows the rewritten contract when the agent successfully updates requirements.
- *     An existing version-1 review can complete a task on upgrade if its recorded evidence
- *     passes the checks that can be verified without the original review run.
- *
- * Every message that sends the agent back has two parts, both computed from the file and git:
- *  - Task state: requirements (MUST/SHOULD counts), the review if it was written (met count,
- *    each unmet MUST with its text and Check, open findings), and per repo the commits since
- *    `base.commit` and the uncommitted files.
- *  - Next steps: review corrections, final addon runs, any returned screenshots, then
- *    the evidence save. Conditional instructions do not count as unresolved problems.
- *
- * Use one compaction budget at completed tool boundaries and before queued
- * continuations. Remind Pi to reread the workspace instructions and contract.
- * Never interrupt a running agent with manual compaction.
- * Never queue an idle reminder that could leak into an unrelated user prompt.
- *
- * A review with no findings has an empty `review.findings` array.
- *
- * The gate stops automatic retries when the same blockers recur three times
- * without successful code edits, including when the agent cycles through
- * different sets of blockers.
- * Metadata-only rewrites and failed edits do not count as progress. A new skill invocation
- * starts review again. Work and lifecycle state are stored with `pi.appendEntry` and
- * restored on `session_start` and `session_tree`.
- *
- * Install: copy this file, odoo-tools.ts and odoo_tools/ to /home/ubuntu/.pi/agent/extensions/ and run /reload.
- * Env: ODOO_LOG_DIR overrides the log directory (default /home/ubuntu/src/odoo/log);
- *      PI_SKILLS_DIR overrides the skills directory (default /home/ubuntu/.pi/agent/skills).
- *      ODOO_SKILLS_DIR overrides official checkout skills (default /home/ubuntu/src/odoo/community/skills).
+ * Pin the injected task's contract. Follow its remaining commits until review,
+ * then freeze the plan and check the agent's fresh review against Git and the
+ * contract. Resume from that same file after compaction or session reload.
  */
-
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
@@ -161,15 +91,12 @@ interface Review {
 }
 
 interface Task {
-  schemaVersion: number;
   task: string;
   addons: string[];
   base: { branch: string; commit: string };
-  acceptance: string[];
   outOfScope: string[];
-  scope: { area: string; guidelines: string[]; examples?: string[] }[];
-  assumptions: string[];
-  planningReads: string[];
+  scope: { area: string; guidelines: string[] }[];
+  commitPlan: string[];
   changes: string[];
   requirements: Requirement[];
   review: Review | null;
@@ -179,7 +106,6 @@ interface JsonSchema {
   $defs?: Record<string, JsonSchema>;
   $ref?: string;
   type?: string | string[];
-  const?: unknown;
   enum?: unknown[];
   properties?: Record<string, JsonSchema>;
   required?: string[];
@@ -203,7 +129,6 @@ function validate(value: unknown, schema: JsonSchema, root: JsonSchema, at = "")
   if (schema.type && ![schema.type].flat().includes(kind)) {
     fail(`must be ${[schema.type].flat().join(" or ")}`);
   }
-  if ("const" in schema && value !== schema.const) fail(`must equal ${schema.const}`);
   if (schema.enum && !schema.enum.includes(value)) fail(`must be one of ${schema.enum.join(", ")}`);
   if (typeof value === "string" && schema.pattern && !new RegExp(schema.pattern).test(value)) {
     fail(schema.description ?? `must match pattern ${schema.pattern}`);
@@ -294,9 +219,9 @@ function checkScope(task: Task, previous?: Task): void {
 }
 
 function checkPlanUpdate(previous: Task, next: Task): void {
-  for (const field of ["schemaVersion", "task", "base", "addons", "acceptance", "outOfScope"] as const) {
+  for (const field of ["task", "base", "addons", "outOfScope"] as const) {
     if (jsonDigest({ value: previous[field] }) !== jsonDigest({ value: next[field] })) {
-      throw new Error(`Keep contract field ${field} unchanged. Record discoveries in assumptions.`);
+      throw new Error(`Keep contract field ${field} unchanged. Record discoveries in changes.`);
     }
   }
   const rows = new Map(next.requirements.map(row => [row.id, row]));
@@ -307,8 +232,9 @@ function checkPlanUpdate(previous: Task, next: Task): void {
       throw new Error(`Keep contract requirement ${original.id} and its checks intact. Add new checks or a new ID.`);
     }
   }
-  if (previous.planningReads.some(file => !next.planningReads.includes(file))) {
-    throw new Error("Keep existing contract planningReads. Add newly read files.");
+  const guidelines = new Set(next.scope.flatMap(row => row.guidelines));
+  if (previous.scope.some(row => row.guidelines.some(ref => !guidelines.has(ref)))) {
+    throw new Error("Keep existing contract guideline references when updating scope.");
   }
   if (previous.changes.some((change, i) => next.changes[i] !== change)) {
     throw new Error("Only append to contract changes.");
@@ -352,18 +278,6 @@ function isMet(result: Review["results"][number] | undefined): boolean {
   return result?.passes === true && result.evidence.trim().length > 0;
 }
 
-function newestRequirementsFile(): string | undefined {
-  try {
-    const files = readdirSync(LOG_DIR, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && entry.name.endsWith(REQUIREMENTS_SUFFIX))
-      .map((entry) => path.join(LOG_DIR, entry.name));
-    files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-    return files[0];
-  } catch {
-    return undefined;
-  }
-}
-
 // ------------------------------------------------------------------ git
 
 /** A `fixed` finding must name a real commit that is reachable from HEAD. */
@@ -382,33 +296,10 @@ function missingReviewedFiles(review: Review, roots: Set<string>, base: string):
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
-  return (
-    `You are about to finish, so review your own work first (this is the last step):\n` +
-    `   a. Load the review skill now: open ${REVIEW_SKILL_MD} with the read tool (even if you ` +
-    `read it earlier) and follow ALL of its instructions strictly, every section and not ` +
-    `only its numbered process. Work from the skill itself, not from memory or from this ` +
-    `message. Reread relevant sections for judgment calls.\n` +
-    `   b. Review the whole diff from base.commit in ${requirementsFile}, including uncommitted ` +
-    `and untracked work. List exact repository-relative paths in review.reviewedFiles. To see ` +
-    `Unicode paths, use git -c core.quotePath=false diff --name-only <base.commit> and ` +
-    `git -c core.quotePath=false ls-files --others --exclude-standard.\n` +
-    `   c. Fix review findings and run requirement checks first. Verify the final edits against the contract. For a combined run, odoo_verify covers all contract addons on their shared test database. ` +
-    `Inspect each returned image with describe_screenshot. In review.results, record one object per ID: ` +
-    `{"id":"1","passes":true,"evidence":"command and observed result"}. Every MUST and at ` +
-    `least ${MIN_MET_RATIO * 100}% of both the original and complete requirement sets must pass with evidence.\n` +
-    `   d. After fixes, recheck affected business outcomes and repeat final verification before recording results. ` +
-    `Replace only the review field in the same JSON file, following ${REQUIREMENTS_SCHEMA}. ` +
-    `List only guideline and skill instruction Markdown files in review.guidelinesRead, ` +
-    `using normalized skills-relative paths such as odoo-guidelines/guidelines/python.md. ` +
-    `Exclude JSON schemas, JSON examples and task files; no absolute paths or section anchors. ` +
-    `After this request, successfully open every listed file with the read tool; shell commands ` +
-    `do not count as read evidence. Installed skills or official checkout skills at ${ODOO_SKILLS_DIR} ` +
-    `use the same relative paths. Use review.findings: [] when there are no findings. ` +
-    `Treat weakened tests, relaxed thresholds, and requirement shortfalls as findings.\n` +
-    `   e. Fix findings and commit. Set status to "fixed" with the reachable hash in fixCommit. ` +
-    `Record the reason in fix for "flagged" findings. At least ${MIN_FIXED_RATIO * 100}% of ` +
-    `findings must be fixed with a reachable commit.`
-  );
+  return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
+Review the whole diff from base.commit against ${requirementsFile}, including untracked work.
+Read each guideline afresh. Fix and commit findings, recheck affected outcomes and inspect returned screenshots.
+Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Include evidence for every ID and exact repository-relative paths.`;
 }
 
 interface ReviewFreshness {
@@ -421,7 +312,7 @@ interface ReviewFreshness {
 interface ReviewContext {
   roots: Set<string>;
   requirementsFile: string;
-  freshness?: ReviewFreshness;
+  freshness: ReviewFreshness;
   originalIds?: string[];
 }
 
@@ -456,8 +347,8 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
   const { task, mtime } = parsed;
   const { review } = task;
   const fresh = c.freshness;
-  const stale = fresh && review && isStaleReview(review, mtime, fresh.requestTime, fresh.staleReviews);
-  if (fresh && !fresh.skillReadAfterRequest) {
+  const stale = review && isStaleReview(review, mtime, fresh.requestTime, fresh.staleReviews);
+  if (!fresh.skillReadAfterRequest) {
     add(0, `Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
   }
   if (!review || stale) {
@@ -465,12 +356,10 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
     return { problems, task, mayNeedFix: true };
   }
 
-  if (fresh) {
-    const unread = [...new Set(review.guidelinesRead)].filter((f) => !fresh.guidelineReadsAfterRequest.has(f));
-    if (unread.length) {
-      add(5, `Open these review.guidelinesRead Markdown files with the read tool after the review request: ` +
-        `${list(unread)}. Use ${SKILLS_DIR} or ${ODOO_SKILLS_DIR} as the root; failed reads and shell commands do not count.`);
-    }
+  const unread = review.guidelinesRead.filter(f => !fresh.guidelineReadsAfterRequest.has(f));
+  if (unread.length) {
+    add(5, `Open these review.guidelinesRead Markdown files with the read tool after the review request: ` +
+      `${list(unread)}. Use ${SKILLS_DIR} or ${ODOO_SKILLS_DIR} as the root; failed reads and shell commands do not count.`);
   }
 
   const ids = new Set(task.requirements.map(({ id }) => id));
@@ -482,7 +371,7 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
   if (missing.length) add(0, `review.results is missing requirement IDs: ${list(missing)}.`);
 
   const notMet = task.requirements.filter(({ id }) => !isMet(results.get(id)));
-  const label = (requirement: Requirement) => `#${requirement.id} ${requirement.priority.toUpperCase()}`;
+  const label = (row: Requirement) => `#${row.id} ${row.priority.toUpperCase()} ${clip(row.description, 140)}`;
   const unmetMust = notMet.filter(({ priority }) => priority === "must");
   if (unmetMust.length) {
     add(1, `Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
@@ -542,92 +431,10 @@ function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; revi
 
 // ------------------------------------------------------- task state
 
-interface Snapshot {
-  text: string; // facts, read from the file and git
-  steps: string[]; // implementation reminders before the gate requests review
-}
-
-/**
- * Where the task stands, rebuilt from the requirements file (which holds the review once it
- * was written, if the file was written since `reviewSince`) and git, never from the
- * conversation: it must hold after a compaction, a /reload or a resume.
- */
-function snapshot(c: { requirementsFile: string; roots: Set<string>; reviewSince: number; staleReviews: string[]; reviewing?: boolean }): Snapshot {
-  let parsed: ReturnType<typeof parseTask>;
-  try {
-    parsed = parseTask(c.requirementsFile);
-  } catch (error) {
-    return {
-      text: `Requirements file could not be read: ${errorMessage(error)}`,
-      steps: [`Repair ${c.requirementsFile} using ${REQUIREMENTS_SCHEMA}.`],
-    };
-  }
-  const { task, mtime } = parsed;
-  const must = task.requirements.filter(({ priority }) => priority === "must");
-  const lines = [
-    "Task state (read from the requirements file and git):",
-    `- ${c.requirementsFile}: ${task.requirements.length} requirements (${must.length} MUST, ` +
-      `${task.requirements.length - must.length} SHOULD), base ${task.base.commit}.`,
-  ];
-  const steps: string[] = [];
-  const reqLine = (requirement: Requirement) =>
-    `#${requirement.id} ${requirement.priority.toUpperCase()}: ${clip(requirement.description, 140)} ` +
-    `(Checks: ${clip(requirement.checks.join("; "), 100)})`;
-
-  const { review } = task;
-  if (!review || isStaleReview(review, mtime, c.reviewSince, c.staleReviews)) {
-    lines.push("- Review: pending fresh verification.");
-    if (must.length) lines.push(`- MUST requirements: ${list(must.map(reqLine), 12)}.`);
-    if (!c.reviewing) {
-      steps.push("Deliver all MUST requirements and commit as you go.");
-      steps.push("At completion the gate requests a fresh review.");
-    }
-  } else {
-    const results = resultIndex(review);
-    const unmet = task.requirements.filter(({ id }) => !isMet(results.get(id)));
-    const unmetMust = unmet.filter(({ priority }) => priority === "must");
-    const open = review.findings.filter((f) => f.status !== "fixed" || !hasRealCommit(f.fixCommit, c.roots));
-    lines.push(
-      `- Review: ${task.requirements.length - unmet.length}/${task.requirements.length} requirements passed, ` +
-        `${review.findings.length - open.length}/${review.findings.length} findings fixed with a commit.`,
-    );
-    if (unmetMust.length) {
-      lines.push(`- Unmet MUST requirements: ${list(unmetMust.map(reqLine), 8)}.`);
-    }
-    if (open.length) {
-      lines.push(`- Findings still open: ${list(open.map((f) => `#${f.id} ${f.file}:${f.location} (${f.status})`), 8)}.`);
-    }
-    if (!c.reviewing) {
-      if (unmetMust.length) steps.push("Resolve the unmet MUST requirements and re-run their checks.");
-      if (open.length) steps.push("Fix and commit open findings and record their fixCommit hashes.");
-      if (!unmetMust.length && (task.requirements.length - unmet.length) / task.requirements.length < MIN_MET_RATIO) {
-        steps.push(`Meet enough SHOULD requirements to reach ${MIN_MET_RATIO * 100}% overall.`);
-      }
-      try {
-        const unmapped = missingReviewedFiles(review, c.roots, task.base.commit);
-        if (unmapped.length) steps.push(`Add the changed files missing from review.reviewedFiles: ${list(unmapped, 6)}.`);
-      } catch (error) {
-        steps.push(errorMessage(error));
-      }
-    }
-  }
-
-  for (const root of c.roots) {
-    const base = task.base.commit;
-    if (git(root, ["cat-file", "-e", `${base}^{commit}`]) === undefined) continue;
-    const commits = (git(root, ["rev-list", "--count", `${base}..HEAD`]) ?? "?").trim();
-    const dirty = (git(root, ["status", "--porcelain"]) ?? "").split("\n").filter(Boolean);
-    lines.push(
-      `- Repo ${root}: ${commits} commit(s) since ${base}; ${dirty.length} uncommitted or untracked file(s)` +
-        (dirty.length ? `: ${list(dirty.map((d) => d.slice(3)), 8)}` : "") +
-        `.`,
-    );
-    if (dirty.length) steps.push(`Check the uncommitted files in ${root} and commit intended changes.`);
-  }
-  return { text: lines.join("\n"), steps };
-}
-
 const numbered = (items: string[]) => items.map((p, i) => `${i + 1}. ${p}`).join("\n");
+
+const nextSteps = (steps: string[]) =>
+  `Next steps, highest priority first:\n${numbered(steps)}`;
 
 const MISSING_REQUIREMENTS =
   `The review gate cannot run: no task requirements file exists (${LOG_DIR}/<task>_requirements.json, ` +
@@ -655,11 +462,9 @@ export default function (pi: ExtensionAPI) {
   let seq = 0;
   let lastEdit = 0; // 0 = no code edited
   let requirementsTouched = false; // the agent wrote a requirements file
-  let promptTime = 0; // when the last user prompt started
   let requestSeq = 0; // 0 = the review has not been requested yet
   let requestTime = 0;
   let skillSeq = 0; // last time odoo-review/SKILL.md was opened
-  let nudges = 0; // only numbers the messages
   let missingReported = false;
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
@@ -696,10 +501,13 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
+  // Compare Git state around shell batches, including scripts and aliases.
+  let beforeShell: { addon: string; head: string } | undefined;
   let reviewGeneration = 0;
   const resetReview = () => {
+    beforeShell = undefined;
     reviewGeneration++;
-    requestSeq = requestTime = skillSeq = nudges = 0;
+    requestSeq = requestTime = skillSeq = 0;
     reviewAtRequest = undefined;
     requirementsRevisionAtEvidence = undefined;
     verified = failedCheck = undefined;
@@ -768,11 +576,9 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
-  let legacyTask: GateState | undefined;
   const restore = (ctx: ExtensionContext) => {
     seq = lastEdit = 0;
     requirementsTouched = false;
-    promptTime = 0;
     skillReads.clear();
     editedDirs.clear();
     resetReview();
@@ -796,31 +602,14 @@ export default function (pi: ExtensionAPI) {
     const restored = plan && readPlan(plan.file);
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
-    legacyTask = plan ? undefined : saved;
   };
 
   const { active: inTask } = trackTask(pi, {
     reset: restore,
-    user(active, ctx) {
+    user(active) {
       clearSkillInvocation();
       resetReview();
       if (!active) return;
-      promptTime = Date.now();
-      // Only an opted-in legacy session may look up an unbound requirements file.
-      if (legacyTask) {
-        const previous = legacyTask;
-        legacyTask = undefined;
-        const file = task.status === "open" ? newestRequirementsFile() : task.file;
-        if (file) {
-          const current = readPlan(file);
-          if (current) pinPlan(file, current);
-          if (!previous.task) {
-            const checked = checkReview({ requirementsFile: file, roots: reposEdited(ctx.cwd) });
-            if (checked.review && !checked.problems.length) markComplete(file, checked.review);
-          }
-          if (plan && task.status === "open") persist();
-        }
-      }
       if (task.status === "complete") {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
         persist();
@@ -841,6 +630,11 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!inTask()) return;
+    if (event.toolName === "bash" && plan && !beforeShell && task.status !== "complete") {
+      const addon = plan.addons[0];
+      const head = git(addon, ["rev-parse", "--verify", "HEAD"])?.trim();
+      if (head) beforeShell = { addon, head };
+    }
     if (event.toolName === "bash" && plan && trackRequirementsWrites) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
@@ -1092,11 +886,15 @@ export default function (pi: ExtensionAPI) {
     }
 
     const roots = reposEdited(ctx.cwd);
-    const isRequest = requestSeq === 0;
+    if (!requestSeq) syncPlan();
+    const next = !requestSeq && acceptedPlan?.commitPlan[0];
+    const isRequest = !requestSeq && !next;
     let problems: Problem[];
     let steps: string[] = [];
-    if (isRequest) {
-      syncPlan();
+    if (next) {
+      steps = [`Reconcile commitPlan and changes in ${requirementsFile} with Git. Next planned work: ${clip(next, 300)}`];
+      problems = [{ priority: 0, text: steps[0], retryKey: "pending commits" }];
+    } else if (isRequest) {
       problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
     } else {
       const checked = reviewFollowUp(roots, requirementsFile);
@@ -1130,22 +928,7 @@ export default function (pi: ExtensionAPI) {
         continue: true,
       };
     }
-    nudges++;
-
-    // Before the request, whatever review the file holds is from an earlier prompt: show none.
-    const state = snapshot({
-      requirementsFile,
-      roots,
-      reviewing: true,
-      reviewSince: isRequest ? Number.POSITIVE_INFINITY : requestTime,
-      staleReviews: staleReviews(),
-    });
-    const content = isRequest
-      ? `Review gate: you are about to finish.\n\n${state.text}\n\n${problems[0].text}`
-      : `Review gate: you are not done yet (check #${nudges}).\n\n${state.text}\n\n` +
-        `Next steps, highest priority first:\n${numbered(steps)}\n\n` +
-        `Complete all applicable steps before reporting back. If something blocks you, ` +
-        `record it in review, try another approach, and keep working on the rest.`;
+    const content = isRequest ? problems[0].text : nextSteps(steps);
     outbox = { content, requestFile: isRequest ? requirementsFile : undefined };
     return undefined;
   });
@@ -1202,8 +985,11 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const file = currentFile();
-    return "The context was compacted. " + RESUME +
+    const reminder = "The context was compacted. " + RESUME +
       "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
+    if (!file) return reminder;
+    if (requestSeq) return reminder + " Continue odoo-review. Edit only review.";
+    return reminder + ` Reconcile commitPlan and changes with Git and checks for ${acceptedPlan?.requirements.length ?? "all"} requirements. Continue the next planned commit.`;
   };
 
   pi.events.on("odoo:recovery-checkpoint", data => {
@@ -1215,7 +1001,18 @@ export default function (pi: ExtensionAPI) {
     if (!inTask() || task.status === "complete") return;
     const generation = reviewGeneration;
     try {
-      const draft = await turnCheckpoint(event, ctx);
+      const start = beforeShell;
+      beforeShell = undefined;
+      let committed = false;
+      if (start && start.addon === plan?.addons[0]) {
+        const head = git(start.addon, ["rev-parse", "--verify", "HEAD"])?.trim();
+        if (head && head !== start.head) {
+          const action = git(start.addon, ["reflog", "-1", "--format=%gs", "HEAD"]);
+          committed = action ? /^commit(?: \(.*?\))?:/.test(action) :
+            git(start.addon, ["merge-base", "--is-ancestor", start.head, head]) !== undefined;
+        }
+      }
+      const draft = await turnCheckpoint(event, ctx, committed);
       if (!draft || !inTask() || generation !== reviewGeneration) return;
       return { entries: [...event.entries, draft, {
         type: "custom_message", customType: "review-gate", content: resumeText(), display: true,
@@ -1241,34 +1038,9 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     if (ctx.isIdle()) return;
-    const requirementsFile = currentFile();
-    if (!requirementsFile) {
-      pi.sendMessage({ customType: "review-gate", content: resumeText(), display: true }, { deliverAs: "steer" });
-      return;
-    }
-    try {
-      const roots = reposEdited(ctx.cwd);
-      const state = snapshot({
-        requirementsFile,
-        roots,
-        reviewing: requestSeq > 0,
-        reviewSince: requestTime || (task.status === "reopened" ? Number.POSITIVE_INFINITY : promptTime),
-        staleReviews: staleReviews(),
-      });
-      if (requestSeq) state.steps = reviewFollowUp(roots, requirementsFile).steps;
-      if (!state.steps.length) state.steps.push("Try to finish so the gate can check the recorded review.");
-      pi.sendMessage(
-        {
-          customType: "review-gate",
-          content:
-            `${resumeText()}\n\n` +
-            `${state.text}\n\nNext steps, highest priority first:\n${numbered(state.steps)}`,
-          display: true,
-        },
-        { deliverAs: "steer" },
-      );
-    } catch {
-      // the reminder is a courtesy; a broken requirements file must not break compaction
-    }
+    const file = currentFile();
+    const steps = requestSeq && file ? reviewFollowUp(reposEdited(ctx.cwd), file).steps : [];
+    const content = resumeText() + (steps.length ? "\n\n" + nextSteps(steps) : "");
+    pi.sendMessage({ customType: "review-gate", content, display: true }, { deliverAs: "steer" });
   });
 }

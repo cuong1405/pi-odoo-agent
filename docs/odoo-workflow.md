@@ -282,7 +282,7 @@ ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
 
 For each task, `odoo-task-requirements` records acceptance checks and maps each
 area of work to Odoo guideline sections in `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
-When Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
+When `commitPlan` is empty and Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
 and checks the results in the same file using the skill's JSON schema.
 
 Set `addons` to the ordered list of canonical absolute module directories.
@@ -292,8 +292,9 @@ Addon and Git checkout restrictions still apply there. Dependencies outside
 the list remain read-only. Start a fresh contract when
 changing the addon list. The former singular field is no longer accepted.
 
-During implementation Pi can revise assumptions and the scope map, add
-requirements, checks and planning reads, and append change history. Each
+Record each acceptance criterion once in `requirements`. Map guideline sections
+in `scope`. Append assumptions, corrections and progress to `changes`.
+Pi can revise the scope map while retaining existing guideline references. Each
 accepted update protects the added requirements and checks through reload.
 The original set and the expanded set must each reach 90%, with every MUST
 passing. Changing an existing commitment requires a user-injected revision.
@@ -304,9 +305,11 @@ file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.
 
 Install the extension, the full requirements skill directory, and `AGENTS.md`
-together. For an in-progress Markdown task, copy the contract into the JSON
-example, preserve the base commit and requirement IDs, and start with
-`"review": null`.
+together. To resume an older contract, inject the skill and rewrite the bound
+file using the current example. Preserve the base, IDs, checks, exclusions and
+history. Move any separate acceptance criteria into requirements, planning
+reads into scope and assumptions into changes. List remaining commits in
+`commitPlan` and reset `review` to null.
 
 The skill, schema and review gate share one review contract. `review.guidelinesRead`
 contains normalized skills-relative Markdown paths, including the skill directory
@@ -315,16 +318,22 @@ review use successful `read` tool calls; shell commands are not freshness eviden
 Reads from installed skills or the official checkout's `skills/` directory count
 under the same relative path. `ODOO_SKILLS_DIR` can override that checkout directory.
 
-If an existing review lists `requirements.schema.json` or another JSON file in
-`guidelinesRead`, remove that misplaced entry from `review` only and retain the real
-guideline entries. The gate reports invalid metadata separately from missing reads;
-requirements, checks and the base commit stay unchanged. Repeated identical problems
+Repeated identical problems
 without successful code edits stop automatic retries after three recurrences, even
 if the agent alternates between blockers or rewrites review metadata.
 The task stays open and the agent reports that review
 did not pass. Inject `odoo-task-requirements` again to resume review.
 
 ### Managed task compaction
+
+Plan small commits up front in `commitPlan`. Keep remaining steps current and
+append progress, check outcomes and commit hashes to `changes`. Save progress
+before committing and reconcile it with Git on resume. During review record
+fixes only in `review`.
+
+The gate attempts compaction after a shell batch commits in the task repository,
+including review fixes. Use one commit per batch. Short contexts with no safe
+cut retain their history. The token threshold still applies between commits.
 
 The gate checks context after a completed tool batch and before a queued
 review continuation. It compacts above **245,760 tokens** during both

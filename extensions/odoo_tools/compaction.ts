@@ -19,9 +19,10 @@ export const CHECKPOINT = RESUME + "\nWrite a fresh summary of at most 200 words
 
 // ctx.compact() aborts a running agent. At a tool boundary, append a compaction
 // draft instead, retaining the recent assistant/tool pairs and any prior drafts.
-export async function turnCheckpoint(event: TurnEndEvent, ctx: ExtensionContext) {
+export async function turnCheckpoint(event: TurnEndEvent, ctx: ExtensionContext, committed = false) {
   if (!ctx.model || ctx.signal?.aborted || event.outcome !== "completed" ||
-      !event.toolResults.length || event.entries.some(e => e.type === "compaction") || !shouldCheckpoint(ctx.getContextUsage())) return;
+      !event.toolResults.length || event.entries.some(e => e.type === "compaction") ||
+      (!committed && !shouldCheckpoint(ctx.getContextUsage()))) return;
   const visible = event.context.contextEntries.filter(e => e.messages.length);
   const previous = visible[0]?.sourceEntry;
   const prior = previous?.type === "compaction" ? previous.summary : undefined;

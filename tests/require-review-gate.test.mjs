@@ -55,6 +55,7 @@ async function harness(t, {
     execFileSync("git", ["-C", repo, "-c", "user.name=Review Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Base"]);
     const task = structuredClone(example);
     task.addons = [repo];
+    task.commitPlan = []; // Default fixture has no remaining implementation work.
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     configureTask?.(task);
@@ -719,7 +720,7 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
 test("an injected script can update the baseline before upgrade and verification", async t => {
     const h = await harness(t, { planning: true });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    const updated = { ...h.task, assumptions: ["Installed baseline"], changes: ["Verified CRM registry"] };
+    const updated = { ...h.task, changes: ["Installed baseline", "Verified CRM registry"] };
     await h.scriptPlan(updated);
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     const calls = [];
@@ -747,7 +748,7 @@ test("an injected script can revise commitments once and cannot switch the targe
     await h.scriptPlan({ ...h.task, addons: [path.join(h.repo, "other")] });
     assert.equal(digest(), before);
     const revised = structuredClone(h.task);
-    revised.acceptance.push("Show the refusal to the portal user.");
+    revised.requirements[0].description = "Show the refusal to the portal user.";
     revised.requirements[0].checks = ["Check the refusal in the portal."];
     revised.changes.push("User requested a portal check.");
     await h.scriptPlan(revised);
@@ -755,10 +756,10 @@ test("an injected script can revise commitments once and cannot switch the targe
     assert.notEqual(accepted, before);
     await h.scriptPlan(h.task);
     assert.equal(digest(), accepted);
-    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract field acceptance/);
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract requirement 1/);
     await h.scriptPlan(revised);
     await h.finish();
-    await h.scriptPlan({ ...revised, assumptions: ["Attempt during review"] });
+    await h.scriptPlan({ ...revised, changes: [...revised.changes, "Attempt during review"] });
     assert.equal(digest(), accepted);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
@@ -766,7 +767,7 @@ test("an injected script can revise commitments once and cannot switch the targe
 
 test("a stale or failed script requires a successful save under the injection", async t => {
     const h = await harness(t, { planning: true });
-    const revised = { ...h.task, acceptance: ["New user request"] };
+    const revised = { ...h.task, task: "New user request" };
     const before = h.entries.at(-1).data.plan.digest;
     await h.scriptPlan(revised);
     await h.reload(false);
@@ -790,7 +791,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
     const extra = { ...h.task.requirements[0], id: "2", description: "Batch send skips leads without a user ID." };
     h.task.requirements.push(extra);
     h.task.requirements[0].checks.push("Verify the original values are preserved.");
-    h.task.planningReads.push("odoo-guidelines/guidelines/tests.md");
+    h.task.scope[0].guidelines.push("odoo-guidelines/guidelines/tests.md");
     h.task.scope = [{ ...h.task.scope[0], area: "addons/repo/tests/test_batch.py" }];
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
@@ -800,14 +801,14 @@ test("new checks and requirements survive revision, compaction and reload and ne
     for (const remove of [
         plan => plan.requirements.pop(),
         plan => plan.requirements[0].checks.pop(),
-        plan => plan.planningReads.pop(),
+        plan => plan.scope[0].guidelines.pop(),
         plan => plan.changes[0] = "Replaced history",
     ]) {
         const changed = structuredClone(h.task);
         remove(changed);
         assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
     }
-    h.task.assumptions = ["Confirmed on the installed registry."];
+    h.task.changes.push("Confirmed on the installed registry.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.write(path.join(h.repo, "models/loan.py"), "# Fixture\n");
     await h.finish();
@@ -830,17 +831,17 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         plan => plan.base.branch = "other",
         plan => plan.base.commit = "abcdef0",
         plan => plan.addons = [path.join(h.repo, "other")],
-        plan => plan.acceptance = [],
+        plan => plan.requirements[0].checks = ["A weaker check"],
         plan => plan.outOfScope.push("Portal checks"),
         plan => plan.requirements[0].id = "replaced",
         plan => plan.requirements[0].description = "A portal user can write.",
         plan => plan.requirements[0].priority = "should",
         plan => plan.requirements[0].source = "Other requirement",
         plan => plan.scope[0].area = "addons/other/models/lead.py",
-        plan => plan.planningReads = [],
+        plan => plan.scope[0].guidelines = [],
     ]) {
         const changed = structuredClone(h.task);
-        changed.assumptions.push("New information");
+        changed.changes.push("New information");
         change(changed);
         assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
     }
@@ -849,7 +850,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [...h.task.requirements, ...h.task.requirements] })), /Duplicate requirement/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
     await h.finish();
-    assert.match(await h.editPlan('"assumptions":[]', '"assumptions":["new"]'), /frozen for review/);
+    assert.match(await h.editPlan('"changes":[]', '"changes":["new"]'), /frozen for review/);
 });
 
 test("overlapping plan edits cannot overwrite a newly accepted check", async t => {
@@ -896,7 +897,7 @@ test("passing additions cannot dilute the original 90 percent threshold", async 
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.reload();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    h.task.assumptions.push("The user resumed the task.");
+    h.task.changes.push("The user resumed the task.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.finish();
     await h.read(reviewSkill);
@@ -1035,7 +1036,7 @@ test("an in-scope discovery proceeds through verification and review without an 
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     h.task.review = null;
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    h.task.assumptions.push("Confirmed the populated database has a pending loan.");
+    h.task.changes.push("Confirmed the populated database has a pending loan.");
     h.task.requirements[0].checks.push("Check the loan after upgrade.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
@@ -1421,13 +1422,11 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
         configureTask(task) {
             if (multi) task.addons = ["repo", "storage"].map(name => path.join(task.addons[0], name));
             task.task = requirement;
-            task.acceptance = [requirement];
             task.requirements[0] = {
                 id: "1", priority: "must", description: requirement, source: requirement,
                 checks: ["TestUpgrade.test_partner_survives finds the committed QA partner."],
             };
             task.scope = [{ area: "tests/test_upgrade.py", guidelines: [guideline] }];
-            task.planningReads = [guideline];
         },
     });
     const env = { ...process.env, PGHOST: socket };
@@ -1700,4 +1699,44 @@ test("reloading a compacted task does not block contract writes", async t => {
     h.entries.push({ type: "compaction", summary: "Earlier checkpoints" });
     await h.reload();
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+});
+
+test("a task commit triggers one checkpoint below the token threshold", async t => {
+    const h = await harness(t, { planning: true });
+    h.task.commitPlan = [...example.commitPlan];
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /Next planned work.*Protect confirmed loans/);
+    const turn = toolBoundary(h);
+    const shell = () => h.emit("tool_call", { toolName: "bash", toolCallId: "shell", input: { command: "script" } });
+    const git = (...args) => execFileSync("git", ["-C", h.repo, "-c", "user.name=Test",
+        "-c", "user.email=test@example.invalid", ...args]);
+    await shell();
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    await shell();
+    git("commit", "--allow-empty", "-qm", "First increment");
+    const result = await h.emit("turn_end", turn);
+    assert.equal(result?.entries[0].type, "compaction", h.notices.join("; "));
+    assert.match(result.entries[1].content, /commitPlan/);
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    h.task.commitPlan = [];
+    h.task.changes.push("Verified requirement 1");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await shell();
+    git("checkout", "-q", "--detach", "HEAD~1");
+    assert.equal(await h.emit("turn_end", turn), undefined);
+    await h.finish();
+    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, commitPlan: ["New work"] })), /frozen/);
+});
+
+test("the commit plan contract rejects superseded fields and requires remaining steps", async t => {
+    const h = await harness(t, { planning: true });
+    for (const key of ["schemaVersion", "acceptance", "planningReads", "assumptions"]) {
+        assert.match(await h.write(h.file, JSON.stringify({ ...h.task, [key]: [] })), /unknown field/);
+    }
+    const oldScope = [{ ...h.task.scope[0], examples: [] }];
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, scope: oldScope })), /unknown field/);
+    const { commitPlan, ...missing } = h.task;
+    assert.match(await h.write(h.file, JSON.stringify(missing)), /missing required field "commitPlan"/);
 });
