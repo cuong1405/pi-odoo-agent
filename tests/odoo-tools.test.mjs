@@ -261,8 +261,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     }
     const section = h.start();
     assert.match(section, /verify the affected behavior.*focused unit or integration tests/);
-    assert.match(section, /gate requests odoo-review.*odoo_verify.*browser tests/);
-    assert.match(section, /odoo-review.*odoo_verify/);
+    assert.doesNotMatch(section, /odoo-review|odoo_verify/);
     assert.doesNotMatch(section, /check-diff|action=|mode=|selector=/);
     for (const tool of h.tools.values()) {
         assert.doesNotMatch(tool.promptGuidelines.join(" "), /check-diff|action=|mode=|selector=/);
@@ -381,7 +380,7 @@ test("ordinary prompts, disabled tools and unrelated continuations stay quiet", 
 test("steering, reload and tree changes follow the latest user prompt", () => {
     const h = fixture();
     h.start("Explain this");
-    assert.match(h.steer([{ type: "text", text: injection }]).odoo_workflow, /odoo_verify/);
+    assert.match(h.steer([{ type: "text", text: injection }]).odoo_workflow, /Per requirement/);
     assert.equal(h.bash("odoo-bin shell").block, true);
     h.start();
     assert.deepEqual(h.steer("Explain this"), { odoo_workflow: null });
@@ -393,6 +392,6 @@ test("steering, reload and tree changes follow the latest user prompt", () => {
     h.ctx.sessionManager.getBranch = () => [user(injection)];
     h.emit("session_tree");
     assert.equal(h.bash("odoo-bin shell"), undefined);
-    assert.match(h.start("", undefined, "auto-recover"), /odoo_verify/);
+    assert.match(h.start("", undefined, "auto-recover"), /Per requirement/);
     assert.equal(h.bash("odoo-bin shell").block, true);
 });

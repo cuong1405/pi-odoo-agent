@@ -258,7 +258,8 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 
 function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
-Save only review.results in ${requirementsFile} using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence.`;
+Review the full diff from the contract base, fix findings and run odoo_verify with applicable browser tests.
+In ${requirementsFile}, update only review.results using ${REQUIREMENTS_SCHEMA}. Record each ID's passes verdict and concrete evidence, including findings and unresolved blockers. Every MUST and SHOULD must pass.`;
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);

@@ -236,6 +236,10 @@ test("managed tools can run on a clean checkout before a contract exists", async
 
 test("a results-only review needs no guideline or file inventory", async t => {
     const h = await harness(t);
+    const request = h.messages.at(-1).content;
+    assert.match(request, /odoo-review\/SKILL\.md/);
+    assert.match(request, /odoo_verify.*browser tests/);
+    assert.match(request, /review\.results.*passes.*evidence/);
     await h.saveReview({ results: h.review().results });
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -1041,7 +1045,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
 
 test("normal prompts and recovery cannot resume an open task or record new work", async t => {
     const h = await harness(t);
-    assert.match(h.rules.odoo_workflow, /odoo_verify/);
+    assert.match(h.rules.odoo_workflow, /Per requirement/);
     const entries = h.entries.length;
     const messages = h.messages.length;
     await h.reload(false);

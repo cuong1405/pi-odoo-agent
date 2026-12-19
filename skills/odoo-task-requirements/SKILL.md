@@ -1,6 +1,6 @@
 ---
 name: odoo-task-requirements
-description: Plan a managed Odoo task, commit one requirement at a time and record final review results.
+description: Plan a managed Odoo task and commit one requirement at a time.
 ---
 
 # Plan the task
@@ -36,12 +36,4 @@ Add discoveries as work progresses. Preserve existing commitments, checks,
 guideline references and exclusions. Revise commitments only on explicit user
 injection. Keep IDs stable, record the reason and reset `review` to null.
 
-# Final review
-
-Once all requirements are implemented, finish the turn to trigger the gate.
-On each request, use `read` to reopen `odoo-review/SKILL.md` and follow it.
-Review the full diff from the base, fix findings and complete final verification.
-
-In the contract, update only `review`. Save `review.results` last with one
-`passes` verdict and concrete `evidence` per ID. Every MUST and SHOULD needs
-a passing result. Report blockers honestly if review stalls.
+Once all requirements are implemented, end the turn with `review` still null.
