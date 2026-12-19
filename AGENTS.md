@@ -2,7 +2,8 @@
 
 - **Never base any decision on memory.** Check the relevant sources first.
   Use summaries only to locate evidence. Recheck decisions against current sources.
-- The working directory is `/home/ubuntu/src/odoo/`. Resolve workspace-relative paths from here.
+- Use `rg`, never `grep`. Use `fd`, never `find`.
+- The pwd is `/home/ubuntu/src/odoo/`. Resolve workspace-relative paths from here.
 - The Odoo 20.0 Community checkout at `/home/ubuntu/src/odoo/community/` is read-only.
 - Use only task-owned `test_<module>` databases for QA.
   Stop only processes started by this session. Choose another port if necessary.
