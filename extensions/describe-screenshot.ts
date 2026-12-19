@@ -23,6 +23,7 @@
 
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -157,6 +158,8 @@ export default function (pi: ExtensionAPI) {
 
         try {
           // Fresh context on every call: no history, exactly one image.
+          const adjustable = model.reasoning && ["openai-responses", "openai-completions"].includes(model.api);
+          const level = adjustable ? getSupportedThinkingLevels(model)[0] ?? "off" : "off";
           const result = await ctx.modelRegistry.complete(
             model,
             {
@@ -172,7 +175,12 @@ export default function (pi: ExtensionAPI) {
                 },
               ],
             },
-            { signal: requestSignal, maxTokens: MAX_OUTPUT_TOKENS },
+            {
+              signal: requestSignal,
+              maxTokens: MAX_OUTPUT_TOKENS,
+              // Pi serializes off as "none" for Responses.
+              ...(level === "off" ? {} : { reasoningEffort: level }),
+            },
           );
 
           if (signal?.aborted) throw new Error("Aborted by the user.");
