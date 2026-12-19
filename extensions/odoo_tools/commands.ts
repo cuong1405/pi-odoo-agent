@@ -343,7 +343,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     promptSnippet: "Verify final addon changes",
     promptGuidelines: ["Run odoo_verify at the end of the task, after review and any fixes."],
     exposure: "direct",
-    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. For UI changes exercise user actions and assert the results in browser tests. Screenshot inspection is optional.",
+    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. Follow odoo-browser-tests to select UI coverage.",
     executionMode: "sequential",
     constrainedSampling: sampling,
     parameters: Type.Object({

@@ -279,7 +279,7 @@ function missingReviewedFiles(review: Review, roots: Set<string>, base: string):
 function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
 Review the whole diff from base.commit against ${requirementsFile}, including untracked work.
-Read each guideline afresh. Fix and commit findings, recheck affected outcomes and verify UI actions and expected results in the browser. Screenshot inspection is optional.
+Read each guideline afresh. Fix and commit findings and recheck affected outcomes. Follow odoo-browser-tests for UI coverage.
 Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence. Include exact repository-relative paths.`;
 }
 

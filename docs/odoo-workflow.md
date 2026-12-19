@@ -10,7 +10,7 @@ Run host commands from the pi-setup repository. See the [quick start](../README.
 | Python | Creates `/home/ubuntu/src/odoo/.venv` with Python 3.12 if absent. Accepts an existing Python 3.12–3.14 virtualenv. Uses `uv pip install --python` with both checkout requirements files, including the populate addon's Faker pins, plus Ruff, websocket-client and watchdog. Checks installed dependencies with `uv pip check`. |
 | Verifier | Checks Pylint 4, Pygments and Community's npm packages, including ESLint, Prettier and lint-staged. Rebuilds a missing or incompatible private installation and refreshes changed configuration. Hooks and dependencies stay outside the source trees. |
 | PostgreSQL | Checks the maintenance connection, server version, role, available pg_trgm and optional unaccent when enabled, plus pg_dump and psql via PGPATH or PATH. Queries are read-only. Ubuntu setup installs missing clients. Use your existing PostgreSQL server. |
-| Browser | Uses Odoo's native browser discovery, with the Ubuntu snap executable as a fallback. The sandbox must expose the selected binary. See the [browser skill](../skills/odoo-browser-tests/SKILL.md#setup). |
+| Browser | Uses Odoo's native browser discovery, with the Ubuntu snap executable as a fallback. The sandbox must expose the selected binary. See [verification prerequisites](../skills/odoo-verification/SKILL.md#check-prerequisites). |
 
 Keep `/home/ubuntu/.local/bin` on PATH for user-local tools. Restart Pi after setup.
 The installer leaves existing Odoo code, config, database roles, credentials
@@ -248,17 +248,15 @@ Run `odoo_verify` at the end of the task. Outside managed tasks it checks workin
 changes against HEAD. For managed review, reread `odoo-review` when prompted,
 review the diff and fix findings. Then pass all contract
 addons in order and the shared database (for example, `"database":"test_loan"`).
-The verifier repeats all three stages and records the result. For UI work test the actual
-user interaction and assert the expected browser result. Screenshots and
-`describe_screenshot` are optional. If vision is unavailable, keep the
-browser evidence and avoid repeating verification just to inspect images.
+The verifier repeats all three stages and records the result. Use the
+[browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
+that need end-to-end verification. Screenshot inspection is optional.
 
 Tests and live QA try Odoo's default port (8069) and fall back to
 a free port if occupied. An explicit `port` must be free. The verifier drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
 The checker verifies installation and test execution. The `odoo-verification`
 skill covers business scenarios, populated upgrades and failure diagnosis.
-The `odoo-browser-tests` skill covers visual expectations for UI requirements.
 
 Native lint cases are discovered with Odoo's test loader. Package checks apply
 to each target addon and file checks to changed files. For installation checks,

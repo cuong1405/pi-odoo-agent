@@ -36,7 +36,8 @@ For missing dependencies, report the exact error and the host command
 `bash tools/setup_odoo.sh` from the Pi setup repository. It installs missing
 packages and refreshes stale checks. Use `--check` for diagnosis only.
 Setup runs outside Pi. Continue checks that can run independently.
-For browser checks follow the browser skill's prerequisites.
+Browser checks need `websocket-client` and an executable Chrome or Chromium
+visible inside the sandbox. Check `ODOO_BROWSER_BIN`, PATH and the snap mount.
 
 Pass `addons` as an array of absolute module directories, even for one addon.
 The first contract path selects the shared `test_<module>` database. Focused
@@ -82,10 +83,8 @@ building on the change. Avoid reformatting unrelated lines.
   and check remaining integrations.
 - For managed tasks, follow `odoo-review` when prompted, fix findings and rerun
   affected checks. For a combined final check, `odoo_verify` takes all contract `addons` in order
-  and the populated `database`. Verify UI actions and outcomes in the browser.
-  Screenshot inspection is optional. Compare upgraded records with expected
-  outcomes and save review results last. Assert post-upgrade
-  outcomes in addon tests. Any shell call or upgrade requires fresh verification.
+  and the populated `database`. Assert post-upgrade outcomes in addon
+  tests and save review results last. Any shell call or upgrade requires fresh verification.
 
 ## Use failures to guide the next fix
 

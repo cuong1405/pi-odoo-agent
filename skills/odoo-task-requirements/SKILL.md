@@ -73,9 +73,8 @@ On each gate request, reopen `odoo-review/SKILL.md` with the read tool and
 follow it fully. Review the whole diff from the base including committed,
 uncommitted and untracked files. Fix findings, commit fixes and recheck
 affected behavior. For combined verification use `odoo_verify` with all addons
-in order and the shared database. For UI work reproduce the user actions in a
-browser and assert the expected results. Record those observations as evidence.
-Screenshot inspection is optional, including when planning acceptance checks.
+in order and the shared database. For UI work follow `odoo-browser-tests`
+to select coverage and record the observed outcomes.
 
 Save only `review` after the final checks. Follow the schema.
 
