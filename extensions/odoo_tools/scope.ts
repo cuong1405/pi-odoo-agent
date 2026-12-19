@@ -11,7 +11,7 @@ export type ReviewContext = {
   base: string | undefined;
   roots: Set<string>;
   invalidate: () => void;
-  record: (digest: string, outcome: { screenshots: string[] } | { reason: string }) => void;
+  record: (digest: string, failure?: string) => void;
 };
 export type ReviewRequest = {
   resolve?: (addons: string[], cwd: string) => ReviewContext;

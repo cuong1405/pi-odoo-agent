@@ -281,7 +281,7 @@ def main():
     parser.add_argument('--log-level')
     parser.add_argument('--screenshots', type=Path)
     parser.add_argument('--screencasts', type=Path)
-    parser.add_argument('--visual', action='store_true', help='Require a visual class and screenshots')
+    parser.add_argument('--visual', action='store_true', help='Require a Test...Visual browser class to run')
     args = parser.parse_args()
     addons = [path.resolve(strict=True) for path in args.addons]
     if not re.fullmatch(r'[0-9a-f]{7,40}', args.base):

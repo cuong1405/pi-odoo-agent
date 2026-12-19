@@ -98,10 +98,9 @@ export default function (pi: ExtensionAPI) {
     promptSnippet:
       "Inspect a screenshot with a vision model and get a text report (one image per call)",
     promptGuidelines: [
-      "Use describe_screenshot for every screenshot you must check; never rely on a passing test alone to claim the UI is correct.",
-      "When calling describe_screenshot, put the exact requirement in `question` (expected view, columns, values, absence of errors) so the answer is checkable.",
-      "After describe_screenshot, copy its Observations and Answer summary into the task requirements file as evidence; if Problems seen lists anything, treat the requirement as failed until fixed and re-captured.",
-      "If describe_screenshot fails for all models, report it as a blocker; do not claim the UI was verified.",
+      "Screenshot inspection is optional. Verify UI behavior with browser interactions and assertions.",
+      "Ask about a specific visible result. Investigate any discrepancy with the browser test.",
+      "If vision is unavailable, continue with the browser evidence. Do not retry the suite for screenshot inspection alone.",
     ],
     parameters: Type.Object({
       path: Type.String({
@@ -230,9 +229,9 @@ export default function (pi: ExtensionAPI) {
       }
 
       throw new Error(
-        `describe_screenshot failed for every vision model, so the UI is NOT verified.\n` +
+        `Optional screenshot inspection unavailable.\n` +
           failures.map((line) => `- ${line}`).join("\n") +
-          `\nReport this as a blocker; do not mark UI requirements verified.`,
+          `\nUse browser actions and assertions as evidence. Do not claim to have inspected this image.`,
       );
     },
   });

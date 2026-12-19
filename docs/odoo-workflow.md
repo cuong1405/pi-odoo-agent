@@ -242,14 +242,16 @@ During implementation choose the relevant checks for the selected `addons`.
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
 | `odoo_test` | `{"mode":"registry"}` | Disposable install with registry lint and applicable view, Hoot registration, asset, demo and translation checks |
-| `odoo_test` | `{"mode":"suite"}` | Upgrade the populated database and run addon tests, Hoot and visual tests. Add `"visual":true` to require screenshots. |
+| `odoo_test` | `{"mode":"suite"}` | Upgrade the populated database and run addon tests, Hoot and visual tests. Add `"visual":true` to require a `Test...Visual` class. |
 
 Run `odoo_verify` at the end of the task. Outside managed tasks it checks working
 changes against HEAD. For managed review, reread `odoo-review` when prompted,
 review the diff and fix findings. Then pass all contract
 addons in order and the shared database (for example, `"database":"test_loan"`).
-The verifier repeats all three stages and records the result. For UI work add
-`"visual":true` and inspect every screenshot with `describe_screenshot`.
+The verifier repeats all three stages and records the result. For UI work test the actual
+user interaction and assert the expected browser result. Screenshots and
+`describe_screenshot` are optional. If vision is unavailable, keep the
+browser evidence and avoid repeating verification just to inspect images.
 
 Tests and live QA try Odoo's default port (8069) and fall back to
 a free port if occupied. An explicit `port` must be free. The verifier drops only the random scratch
@@ -268,7 +270,7 @@ linter self-tests. Hoot test files trigger a separate browser selection with
 actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
 Use `odoo_verify` for a combined final check. When run during review, failures
-must be resolved and returned screenshots inspected before saving the verdict.
+must be resolved before saving the verdict.
 
 Run the native checker integration tests after setup without a database.
 
@@ -298,8 +300,7 @@ Pi can revise the scope map while retaining existing guideline references. Each
 accepted update protects the added requirements and checks through reload.
 Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
 
-The gate freezes the business requirements for review. Save the review after the final checks
-and required screenshot inspections. The gate checks the saved
+The gate freezes the business requirements for review. Save the review after the final checks. The gate checks the saved
 file, including reviews saved by allowed scripts. Code fixes need fresh checks
 and a new submission, with no extra JSON fields.
 

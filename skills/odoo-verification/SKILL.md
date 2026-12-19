@@ -81,10 +81,10 @@ building on the change. Avoid reformatting unrelated lines.
   dependency for `fake.*` data. Preview neutralization SQL before applying it
   and check remaining integrations.
 - For managed tasks, follow `odoo-review` when prompted, fix findings and rerun
-  affected checks. For a combined final check, `odoo_verify` takes all contract `addons` in order,
-  the populated `database` and `visual: true`
-  for UI requirements. Compare the upgraded records with expected outcomes,
-  inspect required images and save review results last. Assert post-upgrade
+  affected checks. For a combined final check, `odoo_verify` takes all contract `addons` in order
+  and the populated `database`. Verify UI actions and outcomes in the browser.
+  Screenshot inspection is optional. Compare upgraded records with expected
+  outcomes and save review results last. Assert post-upgrade
   outcomes in addon tests. Any shell call or upgrade requires fresh verification.
 
 ## Use failures to guide the next fix

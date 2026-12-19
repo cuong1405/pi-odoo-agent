@@ -27,7 +27,7 @@ from operations import (
     validate,
 )
 from previews import javascript, source, upgrade_scripts
-from run_odoo import check_log, hoot_result, qa_http_port, runner
+from run_odoo import check_log, hoot_result, qa_http_port, runner, suite_checks
 from scoped_lint import AddonRegistry, scoped_method
 
 from odoo import models, tools
@@ -407,6 +407,31 @@ class OperationTest(unittest.TestCase):
                                     tags='/probe:TestLoan.test_send,/storage:TestLoan.test_send')
         with self.assertRaisesRegex(ValueError, 'bad data'):
             check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
+
+    @patch('run_odoo.installed')
+    def test_browser_execution_required_but_screenshot_optional(self, _installed):
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory)
+            (addon / 'tests').mkdir()
+            (addon / 'tests/test_ui.py').write_text('class TestLoanVisual: pass')
+            prefix = ' INFO test_probe odoo.addons.probe.tests.test_ui: '
+            suite = prefix + 'Starting TestLoan.test_send ...'
+            visual = prefix + 'Starting TestLoanVisual.test_submit ...'
+
+            def check(output):
+                report = {'checks': [], 'logs': ['probe.log'], 'screenshots': []}
+                suite_checks(Mock(side_effect=[suite, output]), {'probe': addon}, 'test_probe',
+                             report, [], visual_required=True)
+                return report['screenshots']
+
+            self.assertEqual(check(visual), [])
+            image = addon / 'form.png'
+            image.write_bytes(b'fixture')
+            capture = f'\nScreenshot in: {image}'
+            self.assertEqual(check(visual + capture), [str(image)])
+            for output in ('', suite, visual + '\n' + prefix + 'skipped TestLoanVisual.test_submit : disabled'):
+                with self.assertRaisesRegex(ValueError, 'skipped or no browser tests'):
+                    check(output + capture)
 
     def test_hoot_requires_assertions_and_summarizes_both_browsers(self):
         with self.assertRaises(ValueError):

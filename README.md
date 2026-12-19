@@ -55,8 +55,9 @@ Pi tracks the requirements, runs checks on a disposable database and
 reviews the changes. A plain message pauses that workflow and keeps
 the saved task. You can still use the Odoo tools for one-off questions.
 
-After installation, check that Pi can run a unit test, run a browser
-test and inspect a screenshot with `describe_screenshot`.
+After installation, check that Pi can run a unit test and a browser test
+that exercises a user action and asserts its outcome. Screenshot inspection
+with `describe_screenshot` is optional.
 
 ## Reference
 

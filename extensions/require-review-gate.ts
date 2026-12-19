@@ -279,7 +279,7 @@ function missingReviewedFiles(review: Review, roots: Set<string>, base: string):
 function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
 Review the whole diff from base.commit against ${requirementsFile}, including untracked work.
-Read each guideline afresh. Fix and commit findings, recheck affected outcomes and inspect returned screenshots.
+Read each guideline afresh. Fix and commit findings, recheck affected outcomes and verify UI actions and expected results in the browser. Screenshot inspection is optional.
 Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence. Include exact repository-relative paths.`;
 }
 
@@ -427,9 +427,7 @@ export default function (pi: ExtensionAPI) {
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
   let requirementsRevisionAtEvidence: string | undefined;
-  let verified: { digest: string; screenshots: string[] } | undefined;
   let failedCheck: { digest: string; reason: string } | undefined;
-  const inspected = new Set<string>();
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
   const scriptStarts = new Map<string, string | undefined>();
@@ -456,8 +454,7 @@ export default function (pi: ExtensionAPI) {
     requestSeq = requestTime = skillSeq = 0;
     reviewAtRequest = undefined;
     requirementsRevisionAtEvidence = undefined;
-    verified = failedCheck = undefined;
-    inspected.clear();
+    failedCheck = undefined;
     missingReported = false;
     editSnapshot = -1;
     problemRetries.clear();
@@ -638,12 +635,6 @@ export default function (pi: ExtensionAPI) {
     if (raw) {
       const abs = expand(raw, ctx.cwd);
       if (event.toolName === "read") noteSkillRead(abs);
-      if (event.toolName === "describe_screenshot" && requestSeq && !inspected.has(abs)) {
-        inspected.add(abs);
-        if (plan && verified?.screenshots.includes(abs)) {
-          requirementsRevisionAtEvidence = fileRevision(plan.file);
-        }
-      }
       if (event.toolName === "edit" || event.toolName === "write") {
         let changed = false;
         if (isRequirementsFile(abs)) {
@@ -709,18 +700,13 @@ export default function (pi: ExtensionAPI) {
         invalidate() {
           if (since && since === requestSeq && generation === reviewGeneration) {
             requirementsRevisionAtEvidence = fileRevision(file);
-            verified = failedCheck = undefined;
+            failedCheck = undefined;
           }
         },
-        record(digest, outcome) {
+        record(digest, failure) {
           if (!since || since !== requestSeq || generation !== reviewGeneration || !inTask()) return;
           requirementsRevisionAtEvidence = fileRevision(file);
-          if ("reason" in outcome) {
-            failedCheck = { digest, reason: clip(outcome.reason.split("\n")[0], 500) };
-            return;
-          }
-          verified = { digest, screenshots: outcome.screenshots };
-          for (const image of outcome.screenshots) inspected.delete(image);
+          failedCheck = failure === undefined ? undefined : { digest, reason: clip(failure.split("\n")[0], 500) };
         },
       };
     };
@@ -765,7 +751,6 @@ export default function (pi: ExtensionAPI) {
       }
       // Review outcomes decide completion. Tool calls can supply additional
       // evidence, but the absence of a particular command is not a blocker.
-      const images = verified?.digest === digest ? verified.screenshots.filter(image => !inspected.has(image)) : [];
       const needsRun = failedCheck?.digest === digest;
       if (needsRun) {
         blocker(`odoo_verify failed: ${failedCheck.reason}. Diagnose the failure and recheck the affected outcomes.`,
@@ -775,16 +760,10 @@ export default function (pi: ExtensionAPI) {
       if (conditionalRun) {
         steps.push("If fixes change code or fixtures, recheck the final changes.");
       }
-      if (images.length) {
-        const extra = needsRun || conditionalRun ? " any newly returned images and these pending screenshots" : "";
-        blocker("Inspect with describe_screenshot" + extra + ": " + list(images));
-      } else if (needsRun || conditionalRun) {
-        steps.push("Inspect any returned screenshots with describe_screenshot.");
-      }
       if (!review) {
         steps.push(`Save a fresh review with review.results after all checks in ${requirementsFile}, using ${REQUIREMENTS_SCHEMA}.`);
-      } else if (needsRun || conditionalRun || images.length) {
-        steps.push("After verification passes and all returned images are inspected, recheck affected outcomes and save review.results last.");
+      } else if (needsRun || conditionalRun) {
+        steps.push("After verification passes, recheck affected outcomes and save review.results last.");
       } else if (addons.size && fileRevision(requirementsFile) === requirementsRevisionAtEvidence) {
         blocker("The saved review predates the latest changes or checks. Save review.results with fresh evidence after the last check.");
       }

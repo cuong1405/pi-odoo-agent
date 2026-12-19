@@ -273,10 +273,11 @@ def suite_checks(run, paths, database, report, test_options, *, visual_required=
 
     for module, cls in visuals:
         visual = run('visual', database, '-u', module, *test_options, tags=f'/{module}:{cls}')
+        ran, skipped = executed(visual, module)
+        if skipped or not any(test.startswith(f'{cls}.') for test in ran):
+            raise ValueError(f'{cls}: skipped or no browser tests executed. {report["logs"][-1]}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
-        if not images or ': skipped ' in visual or not all(Path(p).is_file() and Path(p).stat().st_size for p in images):
-            raise ValueError(f'{cls}: skipped or missing PNG. {report["logs"][-1]}')
-        report['screenshots'].extend(images)
+        report['screenshots'].extend(image for image in images if Path(image).is_file())
 
 
 def verify(args, targets, registry, report, build):

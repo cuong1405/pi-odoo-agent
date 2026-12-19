@@ -1,101 +1,57 @@
 ---
 name: odoo-browser-tests
 description: >-
-  Browser tests and screenshot verification for Odoo UI requirements: capture a screenshot
-  with ChromeBrowser, inspect it with describe_screenshot, and record the evidence. Use when
-  a task has any UI requirement (a view, list, form, kanban, dialog, report layout).
+  Use for every Odoo UI requirement. Reproduce the user's workflow in a
+  browser and assert the expected result. Screenshot inspection is optional.
 ---
 
-# Browser tests: always capture, always inspect
+# Verify browser behavior
 
-A green browser test only says the page loaded. The screenshot is the verification, so a UI
-requirement is verified only when `describe_screenshot` has inspected the image and *you*
-have judged its report against the requirement.
+For each UI requirement, exercise the workflow as the intended user and
+assert the observable outcome. Record the test name, action, expected result
+and observed result in the review evidence.
 
-## Setup
+1. Prepare representative records, permissions and company context. Mock
+   external services where applicable.
+2. Use an Odoo browser tour or browser test to navigate, enter values, click
+   controls and submit as the user would. Wait for specific rendered states
+   with bounded timeouts. Avoid fixed sleeps.
+3. Check the actual result, such as the selected record, field value, dialog,
+   notification or visible controls. For saved changes, reopen the record
+   and verify persistence. For denied actions, confirm the expected refusal
+   and unchanged data. For layout requirements, assert the relevant rendered
+   properties, such as element visibility, order or overlap.
+4. Confirm the relevant checks executed on the final revision. A skipped
+   test, a page load or a captured image alone cannot establish behavior.
+   If existing coverage only opens the screen, add the missing interaction
+   and assertion.
 
-Browser checks need `websocket-client` and an executable Chrome or Chromium
-visible inside the sandbox. Odoo honors `ODOO_BROWSER_BIN` and searches PATH.
-The runner uses `/snap/chromium/current/usr/lib/chromium-browser/chrome` as
-a fallback when native discovery finds no browser. For missing dependencies report
-`bash tools/setup_odoo.sh` from the Pi setup repository on the host. Check
-the sandbox mounts separately. A skipped browser test supplies no evidence.
+For example, select two leads, submit a batch with mocked success and
+timeout responses and assert the notification reports one accepted and
+one unknown outcome. Reopen each lead and check that only the accepted
+message appears as sent.
 
-Choose browser checks that exercise the affected UI and capture screenshots
-of the required states. For failures, narrow the test scope and collect
-recordings or HTTP logs as needed. Stop any session-owned `odoo_server`
-before tests and final verification.
+## Running checks
 
-For a combined UI check with `odoo_verify`, pass
-`visual: true` with all contract `addons` in order
-and the shared populated database. Name the class `Test<Module>Visual` so the runner selects
-it separately from the normal suite. Keep the `HttpCase` class `post_install`.
+Use the mounted tools and confirm the test APIs in the checkout. Stop any
+session-owned `odoo_server` before testing. Run focused checks while working.
+For combined verification use all contract addons in order and their shared
+populated database. The suite runs ordinary browser tests and selects
+`Test...Visual` classes separately. Use `visual: true` to require such a class.
+Keep browser `HttpCase` tests tagged `post_install` and `-at_install`.
 
-## Capture
+Browser checks need `websocket-client` and Chrome or Chromium visible in
+the sandbox. Check `ODOO_BROWSER_BIN`, PATH and the Chromium snap mount.
+For missing dependencies report `bash tools/setup_odoo.sh` from the Pi setup
+repository on the host. Check sandbox mounts separately.
 
-Odoo only saves screenshots on failure; to capture on pass, build the `ChromeBrowser`
-yourself instead of `start_tour` / `browser_js`:
+## Optional screenshots
 
-```python
-from odoo.tests.common import HttpCase, ChromeBrowser
-from odoo.tests import tagged
+Use screenshots when they help explain a failure or check a visual detail.
+Ask `describe_screenshot` a specific question about a relevant image and
+investigate any discrepancy with browser assertions. Never claim to have
+inspected an unavailable image.
 
-@tagged('post_install', '-at_install')
-class Test<Module>Visual(HttpCase):
-    browser_size = "1440,2400"   # set before the browser is built
-
-    def test_<page>_screenshot(self):
-        browser = ChromeBrowser(self, headless=True)
-        self.addCleanup(browser.stop)          # a bare browser.cleanup leaks the process
-        with self.allow_requests(browser=browser):
-            self.authenticate("admin", "admin", browser=browser)
-            url = f"{self.base_url()}/web?db={self.env.cr.dbname}#action=<module>.<action_xmlid>"
-            browser.navigate_to(url, wait_stop=True)
-
-            # Wait for rendered content, never a fixed sleep or readyState.
-            browser._websocket_request("Runtime.evaluate", params={
-                "expression": """
-                    new Promise(resolve => {
-                        const check = () => {
-                            if (document.querySelector('.o_list_view, .o_kanban_view, .o_form_view')
-                                && !document.querySelector('.o_loading_indicator')) {
-                                resolve(true);
-                            } else {
-                                requestAnimationFrame(check);
-                            }
-                        };
-                        requestAnimationFrame(check);
-                    });
-                """,
-                "awaitPromise": True,
-            }, timeout=30)
-
-            browser.take_screenshot("<page>_")   # prefix must match \w*_
-```
-
-Never hardcode host, port or DB in the URL. The `/web?db=...#action=` form is the one that
-honours the hash. Capture the states that matter (populated, empty, an error or warning
-state, the relevant form, list or kanban). Use the PNG paths returned by
-`odoo_test` or `odoo_verify`. Odoo's default is `/tmp/odoo_tests/<db>/screenshots/`.
-Keep the original paths and inspect the fresh verification images during review.
-
-## Inspect
-
-Inspect **every** generated PNG with the `describe_screenshot` tool, one call per image
-(never open screenshots with `read`).
-
-- `path`: the PNG. `question`: the requirement stated checkably, for example "Is this the
-  Sales Orders list with columns Number, Customer, Total, 3 rows, Total = 120.00 each, and no
-  error banner?". A vague question gives a vague answer.
-- Read the whole report: **Observations**, **Problems seen**, **Answer** (YES/NO/UNCLEAR).
-  `NO`, `UNCLEAR`, or any entry under Problems seen means the requirement is not verified:
-  fix and re-capture, re-ask with a sharper question, or capture the missing state.
-- The report is a model's reading and can be wrong. If it contradicts the test or the code,
-  re-ask with a narrower question rather than trusting either blindly. Never edit a report.
-- Confirm the expected view rendered: not blank, not a "Bad Request" or error page, correct
-  view and data. A file existing proves nothing.
-- The tool saves each report as `<png>.vision.md` next to the image. Put that path and the
-  one-sentence Answer in the matching `review.results` entry's `evidence`. If the tool fails for every model it
-  says so: report a blocker, and do not describe a screenshot from imagination or from the
-  test output.
-- If the image contradicts the requirement, fix the code and re-capture.
+If vision is unavailable, continue with the browser evidence. Do not rerun
+verification solely to produce or inspect images. If an expected outcome
+still lacks evidence, add a focused browser assertion for that outcome.

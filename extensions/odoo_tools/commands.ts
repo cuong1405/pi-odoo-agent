@@ -343,7 +343,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     promptSnippet: "Verify final addon changes",
     promptGuidelines: ["Run odoo_verify at the end of the task, after review and any fixes."],
     exposure: "direct",
-    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. For UI changes set visual=true and inspect every screenshot with describe_screenshot.",
+    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. For UI changes exercise user actions and assert the results in browser tests. Screenshot inspection is optional.",
     executionMode: "sequential",
     constrainedSampling: sampling,
     parameters: Type.Object({
@@ -355,7 +355,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       log_handler: logHandler,
       log_level: logLevel,
       limit_time_real: limitTimeReal,
-      visual: flag("Require UI screenshots in a full run."),
+      visual: flag("Require a Test...Visual browser class to run."),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, onUpdate, ctx) {
       operationInput("odoo_verify", params);
@@ -385,17 +385,17 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           module: string; checks: string[]; screenshots: string[]; log?: string;
         };
         if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
-            !report.log || (params.visual && !report.screenshots.length)) {
+            !report.log) {
           throw new Error("Incomplete verification result for " + module);
         }
         if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        review?.record(before.digest, { screenshots: report.screenshots });
+        review?.record(before.digest);
         const summary = report.checks.join(", ");
         return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
       } catch (error) {
         signal?.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        review?.record(before.digest, { reason });
+        review?.record(before.digest, reason);
         throw new Error("Verification failed for " + module + "\n" + reason);
       }
     },
@@ -528,7 +528,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
       description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
     })),
-    visual: flag("With mode=suite require visual tests and screenshots."),
+    visual: flag("With mode=suite require a Test...Visual browser class to run."),
     selector: option("Class, Class.test_method, hoot, tests/path.py or tags: followed by comma-separated native test specs scoped to the selected addons. For standalone use a bare tag. Omit for registry and suite."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,

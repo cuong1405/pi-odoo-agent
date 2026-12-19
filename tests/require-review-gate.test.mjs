@@ -519,8 +519,7 @@ test("an absent review is requested before verification and saved last", async t
     const steps = nextSteps(h);
     assert.match(steps[0], /^1\. Resume the requested odoo-review/);
     assert.match(steps[1], /recheck the final changes/);
-    assert.match(steps[2], /^3\. Inspect any .*describe_screenshot/);
-    assert.match(steps[3], /^4\. Save a fresh review .*after all checks/);
+    assert.match(steps[2], /^3\. Save a fresh review .*after all checks/);
     assert.notEqual(h.state().status, "complete");
 });
 
@@ -532,8 +531,8 @@ test("a business failure after a passing suite explains when to rerun it", async
     await h.finish();
     const steps = nextSteps(h);
     assert.match(steps[0], /Every MUST must pass/);
-    assert.match(steps.at(-3), /If fixes change code or fixtures, recheck the final changes/);
-    assert.match(steps.at(-2), /describe_screenshot/);
+    assert.match(steps.at(-2), /If fixes change code or fixtures, recheck the final changes/);
+    assert.doesNotMatch(steps.join(" "), /describe_screenshot/);
     assert.match(steps.at(-1), /save review\.results last/);
 
     // Correcting a verdict without changing the code leaves the verified run valid.
@@ -599,8 +598,7 @@ test("a failed verification retains its blocker across compaction and fresh log 
         if (attempt < 4) {
             const steps = nextSteps(h);
             assert.match(steps[0], /Diagnose .*recheck/);
-            assert.match(steps[1], /describe_screenshot/);
-            assert.match(steps[2], /^3\. After verification passes .*save review\.results last/);
+            assert.match(steps[1], /^2\. After verification passes.*save review\.results last/);
         }
         assert.notEqual(h.state().status, "complete");
     }
@@ -608,29 +606,39 @@ test("a failed verification retains its blocker across compaction and fresh log 
     assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|save review\.results/i);
 });
 
-test("inspection is required only for actual screenshots from a verified run", async t => {
+for (const scenario of ["no PNG", "uninspected PNG", "vision provider unavailable"]) {
+    test(`browser evidence can pass review with ${scenario}`, async t => {
+        const h = await addonFixture(t);
+        h.report.checks = ["suite 1", "visual 1"];
+        if (scenario !== "no PNG") h.report.screenshots = ["/tmp/form.png"];
+        await h.verify({ ...h.params, visual: true });
+        if (scenario === "vision provider unavailable") {
+            await h.emit("tool_result", {
+                toolName: "describe_screenshot", input: { path: "/tmp/form.png" }, isError: true,
+                content: [{ type: "text", text: "503: vision unavailable" }],
+            });
+        }
+        h.task.review.results[0].evidence = "Portal user attempted to save a confirmed loan. Access denied and reload showed unchanged values.";
+        await h.saveReview(h.task.review);
+        await h.finish();
+        assert.equal(h.state().status, "complete");
+    });
+}
+
+test("changing screenshot names cannot reset retries for a failed UI requirement", async t => {
     const h = await addonFixture(t);
-    h.report.screenshots = ["/tmp/first.png", "/tmp/second.png"];
-    await h.verify(h.params);
-    const inspect = (file, isError) => h.emit("tool_result", { toolName: "describe_screenshot", input: { path: file }, isError });
-    await inspect("/tmp/first.png", false);
-    await inspect("/tmp/second.png", true);
-    await h.saveReview(h.task.review);
-    await h.finish();
-    const steps = nextSteps(h);
-    assert.equal(steps.length, 2);
-    assert.match(steps[0], /^1\. Inspect .*describe_screenshot.*second\.png/);
-    assert.doesNotMatch(steps[0], /first\.png/);
-    assert.match(steps[1], /^2\. .*save review\.results last/);
-    await inspect("/tmp/second.png", false);
-    await h.finish();
-    assert.notEqual(h.state().status, "complete", "The recorded verdict predates inspection of the second image");
-    await h.saveReview(h.task.review);
-    await h.finish();
-    assert.equal(h.state().status, "complete");
+    h.task.review.results[0].passes = false;
+    for (let i = 0; i < 4; i++) {
+        h.report.screenshots = [`/tmp/form_${i}.png`];
+        await h.verify({ ...h.params, visual: true });
+        await h.saveReview(h.task.review);
+        await h.finish();
+        assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|form_\d/);
+    }
+    assert.match(h.messages.at(-1).content, /Review gate stalled/);
 });
 
-test("a script can submit the review after the final screenshot", async t => {
+test("optional inspection does not invalidate a fresh scripted review", async t => {
     const h = await addonFixture(t);
     h.report.screenshots = ["/tmp/final.png"];
     const saveWithScript = () => execFileSync(process.execPath, [
@@ -640,10 +648,6 @@ test("a script can submit the review after the final screenshot", async t => {
     await h.verify(h.params);
     saveWithScript();
     await h.emit("tool_result", { toolName: "describe_screenshot", input: { path: "/tmp/final.png" }, isError: false });
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /predates.*Save review.results/);
-    assert.notEqual(h.state().status, "complete");
-    saveWithScript();
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
@@ -1106,7 +1110,7 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     await h.finish();
     assert.match(h.messages.at(-1).content, /Every MUST must pass/);
     const steps = nextSteps(h);
-    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*recheck.*describe_screenshot.*save review\.results last/s);
+    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*recheck.*save review\.results last/s);
     await h.emit("session_compact");
     assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
