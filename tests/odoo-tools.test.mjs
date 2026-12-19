@@ -260,7 +260,8 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
-    assert.match(section, /verify the affected behavior/);
+    assert.match(section, /verify the affected behavior.*focused unit or integration tests/);
+    assert.match(section, /gate requests odoo-review.*odoo_verify.*browser tests/);
     assert.match(section, /odoo-review.*odoo_verify/);
     assert.doesNotMatch(section, /check-diff|action=|mode=|selector=/);
     for (const tool of h.tools.values()) {

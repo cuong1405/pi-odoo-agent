@@ -10,8 +10,8 @@ const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh
 const workflow = [
   "Call Odoo tools with addons, an array of absolute module directory paths.",
   "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
-  "After edits, verify the affected behavior. Choose the registered Odoo tools and options that fit the change and the evidence needed.",
-  "For managed tasks, follow odoo-review when prompted. Fix findings before final checks. odoo_verify combines the checks.",
+  "Per requirement, verify the affected behavior with focused unit or integration tests. Defer browser tests unless needed for diagnosis.",
+  "When the gate requests odoo-review, review the integrated changes, fix findings and run odoo_verify with applicable browser tests.",
 ].join("\n");
 
 // Check executable positions only. Reading a script or searching for an example is fine.

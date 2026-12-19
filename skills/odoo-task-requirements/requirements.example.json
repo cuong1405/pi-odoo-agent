@@ -23,7 +23,9 @@
       "description": "Portal users cannot edit a confirmed loan.",
       "source": "Portal users cannot edit a confirmed loan.",
       "checks": [
-        "Run the portal write test and verify it raises AccessError."
+        "As a portal user, edit the due date on an editable draft loan and verify the new date is saved.",
+        "After confirmation, the same user attempts another due date change and receives AccessError.",
+        "Read the confirmed loan again and verify the previously saved due date is unchanged."
       ]
     }
   ],

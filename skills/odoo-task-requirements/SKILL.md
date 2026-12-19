@@ -1,80 +1,47 @@
 ---
 name: odoo-task-requirements
-description: >-
-  Implement an Odoo task one requirement at a time and track progress through final review.
+description: Plan a managed Odoo task, commit one requirement at a time and record final review results.
 ---
 
-# Odoo task requirements
+# Plan the task
 
-Only a user injection starts or resumes this workflow. A mention or skill read
-does not start a task. Keep one contract outside the addon repository at
-`/home/ubuntu/src/odoo/log/<task>_requirements.json` using a lowercase slug
-with underscores. Read the [schema](requirements.schema.json) and
-[example](requirements.example.json). Use the write tool for the initial JSON.
+Start or resume only on user injection or its automatic continuations.
+Read the [schema](requirements.schema.json) and [example](requirements.example.json).
+Use `write` to create one contract at
+`/home/ubuntu/src/odoo/log/<task>_requirements.json` with a lowercase underscore slug.
 
-On resume or after compaction, reopen AGENTS.md, the bound contract and
-applicable skills. Check Git status, commits, source and verification logs.
-Reconcile interrupted updates before continuing. Use summaries only to locate
-evidence. Verify and commit any remaining task-owned changes before moving on.
-Preserve unrelated work.
+- Pin the base branch and commit. List canonical absolute addon directories
+  in one repository in fixed order. The first selects the shared QA database.
+- Trace affected dependencies, overrides and callers. Map each area in
+  `scope` to the applicable skills-relative guideline paths with section anchors.
+- Order requirements by dependency. Give each observable behavior a stable ID,
+  a verbatim source or `implied: <reason>`, and checks that specify the starting
+  state, user action and observable result. Separate outcomes that can fail
+  independently.
+  Mark essential behavior MUST and agreed lower-priority behavior SHOULD.
+  Record exclusions in `outOfScope`, assumptions in `changes` and leave `review` null.
 
-## Plan the whole task
+# Implement and commit
 
-1. Read the full request. Pin the branch and base commit. List canonical
-   absolute addon directories in one repository, with unique technical names.
-   Keep their order fixed. The first selects the shared `test_<module>` database.
-   Treat other dependencies as read-only. Inspect manifests, dependencies,
-   overrides and consumers across Community, Enterprise and custom addons.
-   For new addons choose the technical name and dependencies. Confirm APIs
-   and syntax in the target checkout.
-2. **Rules pass.** Map each planned file or area in `scope` to the relevant
-   sections of `odoo-guidelines` or `odoo-web-guidelines` under static/.
-   Include Python imports and naming, tests, `odoo-security` for access and
-   trust boundaries, and `odoo-stable-policy` for released Odoo changes.
-   Read mapped sections before writing rows. Record skills-relative paths
-   with section anchors in `scope[].guidelines` only.
-   Use repository-relative areas for multiple addons. Add applicable implied
-   requirements such as permissions, translations, demo data and upgrades.
-3. **Merits pass.** Look for counterexamples including unauthorized users,
-   multiple companies, empty or batch calls, archived data, rounding, timezones,
-   concurrency, repeat operations and scale. Trace affected consumers with
-   Git searches and cover regressions. Plan a baseline, representative fixtures,
-   populated upgrade and focused checks using the verification and browser skills.
-4. Write one observable behavior per stable ID. Preserve exact names, numbers,
-   versions and acceptance criteria. Mark explicit or necessary behavior MUST
-   and agreed lower-priority behavior SHOULD. Both must pass review. Quote the source verbatim or use
-   `implied: <requirement or guideline>`. Give each check an expected outcome
-   that would expose a missing change. Record assumptions in
-   `changes` and explicit exclusions in `outOfScope`.
-5. Order `requirements` by dependency. This list is the implementation plan.
-   Keep `review` null until the gate requests review.
+1. Pick the first unimplemented requirement. Group IDs only when inseparable.
+   Implement it and run focused unit or integration checks using
+   [odoo-verification](../odoo-verification/SKILL.md).
+2. Update `changes` with the ID, observed results, blockers and any checks
+   deferred to final review. Commit in a separate tool batch.
+3. After compaction, reread AGENTS.md, the contract and applicable skills.
+   Reconcile progress with Git, source and logs. Finish outstanding task changes
+   before moving on. Pending final checks alone do not block the next ID.
 
-## Implement one requirement at a time
+Add discoveries as work progresses. Preserve existing commitments, checks,
+guideline references and exclusions. Revise commitments only on explicit user
+injection. Keep IDs stable, record the reason and reset `review` to null.
 
-1. Pick the first unfinished requirement. Implement it and run its checks.
-   Group IDs only when they must change together. Adapt the order as needed,
-   keeping IDs stable. Map new areas and record newly discovered checks or
-   requirements as you go.
-2. Before committing, record the verified IDs, outcomes and essential blockers
-   in `changes`. Keep notes concise. Commit in a separate tool batch. If the
-   commit fails, finish that step before moving on.
-3. After compaction, reopen the instructions and contract. Confirm progress
-   against Git and verification logs. Use `changes` to locate the next
-   unfinished requirement and load only the relevant material. When all
-   requirements are verified, finish to request review.
+# Final review
 
-Preserve existing IDs, descriptions, sources, priorities, checks, guideline
-references, exclusions, addons and base. Change commitments only on a new
-user injection requesting a revision. Repeat both passes for affected areas
-and save the full revision with stable IDs, the reason and `review: null`.
+Once all requirements are implemented, finish the turn to trigger the gate.
+On each request, use `read` to reopen `odoo-review/SKILL.md` and follow it.
+Review the full diff from the base, fix findings and complete final verification.
 
-## Review the complete task
-
-On each gate request, reopen `odoo-review/SKILL.md` with the read tool and
-follow it fully. Commit verified fixes. In the requirements file, update only
-`review` after the final checks. Save one entry
-in `review.results` per requirement ID with `passes` and concrete `evidence`.
-Every MUST and SHOULD must pass.
-
-Follow gate feedback. If retries stall, report the unresolved work and failed
-review. The task remains open until the user injects this skill again.
+In the contract, update only `review`. Save `review.results` last with one
+`passes` verdict and concrete `evidence` per ID. Every MUST and SHOULD needs
+a passing result. Report blockers honestly if review stalls.

@@ -246,11 +246,13 @@ During implementation choose the relevant checks for the selected `addons`.
 | `odoo_test` | `{"mode":"registry"}` | Disposable install with registry lint and applicable view, Hoot registration, asset, demo and translation checks |
 | `odoo_test` | `{"mode":"suite"}` | Upgrade the populated database and run addon tests, Hoot and visual tests. Add `"visual":true` to require a `Test...Visual` class. |
 
-Run `odoo_verify` at the end of the task. Outside managed tasks it checks working
-changes against HEAD. For managed review, reread `odoo-review` when prompted,
-review the diff and fix findings. Then pass all contract
+During implementation, run focused unit or integration checks per requirement.
+Defer browser tests to final review unless needed to diagnose a UI defect.
+When the gate requests `odoo-review`, review the diff and address findings.
+Run `odoo_verify` on the integrated task with all contract
 addons in order and the shared database (for example, `"database":"test_loan"`).
-The verifier repeats all three stages and records the result. Use the
+The verifier runs all three stages. Outside managed tasks it checks working
+changes against HEAD. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Screenshot inspection is optional.
 
@@ -269,8 +271,7 @@ repository-wide scans, upstream license defaults, external website tests and
 linter self-tests. Hoot test files trigger a separate browser selection with
 actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
-Use `odoo_verify` for a combined final check. When run during review, failures
-must be resolved before saving the verdict.
+Reuse valid results and rerun affected checks after fixes.
 
 Run the native checker integration tests after setup without a database.
 
@@ -324,9 +325,9 @@ did not pass. Inject `odoo-task-requirements` again to resume review.
 
 ### Managed task compaction
 
-The ordered requirements are the implementation plan. Implement and verify
-the first unfinished requirement, record its ID and outcome in `changes`,
-then commit in a separate shell batch. Group requirements only when they
+The ordered requirements are the implementation plan. Implement the first
+unfinished requirement and run focused checks. Record its ID, observed outcomes
+and deferred checks in `changes`, then commit in a separate shell batch. Group requirements only when they
 must change together. The gate checks the results against the requirements
 independently of progress notes and commit hashes.
 
