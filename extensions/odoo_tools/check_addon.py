@@ -1,12 +1,10 @@
 """Run repository-local checks using the Odoo 20 checkout on PYTHONPATH."""
 
-import argparse
 import fnmatch
 import json
 import os
 import py_compile
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -16,7 +14,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lxml import etree
-from run_odoo import verify
 
 from odoo import tools
 from odoo.modules import Manifest
@@ -267,46 +264,3 @@ def check_targets(addons, base, *, static):
         check_assets(addon, base, files, manifest)
         native_checks(manifest, changes)
     return targets
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('addons', type=Path, nargs='+')
-    parser.add_argument('--base', required=True)
-    parser.add_argument('--database', help='Run full verification with an upgrade on this installed test database')
-    parser.add_argument('--logs', type=Path, default=CHECKOUT.parent / 'log')
-    parser.add_argument('--port', type=int)
-    parser.add_argument('--limit-time-real', type=int)
-    parser.add_argument('--log-handler', action='append', default=[])
-    parser.add_argument('--log-level')
-    parser.add_argument('--screenshots', type=Path)
-    parser.add_argument('--screencasts', type=Path)
-    parser.add_argument('--visual', action='store_true', help='Require a Test...Visual browser class to run')
-    args = parser.parse_args()
-    addons = [path.resolve(strict=True) for path in args.addons]
-    if not re.fullmatch(r'[0-9a-f]{7,40}', args.base):
-        parser.error('expected the task base commit hash')
-    if args.database is not None:
-        if args.database != f'test_{addons[0].name}' or not re.fullmatch(r'test_[a-zA-Z0-9_]{1,58}', args.database):
-            parser.error('expected a test database named test_<module>')
-        if any(not re.fullmatch(r'[a-zA-Z_]\w*', addon.name) for addon in addons) or (args.port is not None and not 0 < args.port <= 65535):
-            parser.error('invalid addon name or port')
-        tools.config.parse_config(['-d', args.database], setup_logging=False)
-        if tools.config['db_name'] != [args.database]:
-            parser.error('unexpected database selection')
-    else:
-        static_addon_paths()
-    targets = check_targets(addons, args.base, static=True)
-    report = {'module': ','.join(targets), 'checks': ['static checks passed'], 'screenshots': []}
-    if args.database:
-        verify(args, targets, registry_cases(), report, BUILD)
-    sys.stdout.write(json.dumps(report) + '\n')
-
-
-if __name__ == '__main__':
-    # Let subprocess.run close the child and unwind the disposable DB's finally on Pi cancellation.
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
-    try:
-        main()
-    except (AssertionError, ValueError, SyntaxError, OSError, etree.DocumentInvalid, py_compile.PyCompileError) as error:
-        sys.exit(str(error) or type(error).__name__)

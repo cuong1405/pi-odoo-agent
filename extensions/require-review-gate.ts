@@ -258,7 +258,8 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 
 function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
-Review the full diff from the contract base, fix findings and run odoo_verify with applicable browser tests.
+Review the full diff from the contract base and commit verified fixes. Run odoo_verify with all contract addons in order, the shared database and applicable browser tests.
+Confirm fresh installation, populated upgrade, baseline records, suite and applicable HOOT and browser results. Reuse valid results for unchanged work. Report skipped checks and cite logs.
 In ${requirementsFile}, update only review.results using ${REQUIREMENTS_SCHEMA}. Record each ID's passes verdict and concrete evidence, including findings and unresolved blockers. Every MUST and SHOULD must pass.`;
 }
 

@@ -2,7 +2,6 @@
 
 import ast
 import errno
-import json
 import os
 import re
 import shlex
@@ -259,23 +258,3 @@ def suite_checks(run, paths, database, report, test_options, *, visual_required=
             raise ValueError(f'{cls}: skipped or no browser tests executed. {report["logs"][-1]}')
         images = re.findall(r'Screenshot in: (.+\.png)$', visual, re.MULTILINE)
         report['screenshots'].extend(image for image in images if Path(image).is_file())
-
-
-def verify(args, targets, registry, report, build):
-    modules = ','.join(targets)
-    paths = {name: Path(manifest.path) for name, (manifest, _) in targets.items()}
-    if not db.exist(args.database):
-        raise ValueError(f'Create and populate {args.database} with odoo_module install and odoo_shell first')
-    prerequisites(args.database)
-    installed(args.database, modules)
-    run = runner(args, modules, report, build)
-    test_options = server_options({key: value for key, value in vars(args).items() if value is not None})
-    test_options += capture_options(vars(args))
-    registry_checks(run, targets, registry, report, test_options)
-    suite_checks(run, paths, args.database, report, test_options, visual_required=args.visual)
-    # Keep the command list and stage paths off the model's context.
-    log = args.logs / f'{next(iter(targets))}_verify_{uuid.uuid4().hex}.json'
-    log.write_text(json.dumps(report, indent=2))
-    report.pop('commands')
-    report.pop('logs')
-    report['log'] = str(log)

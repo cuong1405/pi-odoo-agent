@@ -38,6 +38,7 @@ del ACTIONS['odoo_server']['stop']
 JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith(('lint-', 'format-')))
 ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
 ACTIONS['odoo_source'].update(dict.fromkeys(('python-lint-diff', 'check-diff'), 'base'))
+ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -212,6 +213,10 @@ def validate(tool, params):
     if action == 'resume' and 'session' in params and (type(params['session']) is not int or params['session'] < 1):
         msg_0 = 'Expected a positive session ID'
         raise ValueError(msg_0)
+    if action in ('verify', 'test'):
+        for key in ('screenshots', 'screencasts'):
+            if key in params and not Path(params[key]).is_absolute():
+                raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
         if params.get('mode') == 'standalone':
             if params.keys() - {'mode', 'tag'} or not params.get('tag', 'all').strip():
@@ -227,9 +232,6 @@ def validate(tool, params):
         if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
             msg_0 = 'Use a Python file under tests/'
             raise ValueError(msg_0)
-        for key in ('screenshots', 'screencasts'):
-            if key in params and not Path(params[key]).is_absolute():
-                raise ValueError(f'Expected an absolute {key} directory.')
         if 'tag' in params and (params.get('selector') == 'hoot' or not re.fullmatch(r'\*|\w+', params['tag'])):
             msg_0 = 'Expected a Python test tag or *'
             raise ValueError(msg_0)
@@ -525,6 +527,8 @@ def main(tool, selection, logs, payload):
         if not re.fullmatch(r'[a-z_][a-z0-9_]{0,57}', addon.name) or addon.name in ('base', 'all') or addon.is_relative_to(CHECKOUT):
             message = 'Expected a custom addon'
             raise ValueError(message)
+    if tool == 'odoo_verify' and database != f'test_{addons[0].name}':
+        raise ValueError('Verification requires the first addon QA database')
     args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port'), addon=addons[0])
     args.logs.mkdir(parents=True, exist_ok=True)
     if action in ('check-diff', 'python-lint-diff', 'python-lint-all'):
@@ -553,20 +557,33 @@ def main(tool, selection, logs, payload):
     report = {'checks': [], 'logs': [], 'screenshots': []}
     run = runner(args, module, report, BUILD)
     try:
-        if tool == 'odoo_test' and p.get('mode') in ('registry', 'suite'):
+        verify = tool == 'odoo_verify'
+        registry = verify or (tool == 'odoo_test' and p.get('mode') == 'registry')
+        suite = verify or (tool == 'odoo_test' and p.get('mode') == 'suite')
+        if registry or suite:
             options = debug_options(p) + server_options(p) + capture_options(p)
-            if p['mode'] == 'registry':
+            if registry:
                 from check_addon import check_targets, registry_cases  # noqa: PLC0415
 
-                targets = check_targets(addons, p['base'], static=False)
-                registry_checks(run, targets, registry_cases(), report, options)
-            else:
+                targets = check_targets(addons, p['base'], static=verify)
+                if verify:
+                    report['checks'].append('static checks passed')
+            if suite:
                 if not db.exist(database):
                     raise ValueError(f'{database} missing. Use odoo_module install first.')
                 prerequisites(database)
                 installed(database, module)
+            if registry:
+                registry_checks(run, targets, registry_cases(), report, options)
+            if suite:
                 paths = {addon.name: addon for addon in addons}
                 suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
+            if verify:
+                log = args.logs / f'{addons[0].name}_verify_{uuid.uuid4().hex}.json'
+                report['module'] = module
+                log.write_text(json.dumps(report, indent=2))
+                return json.dumps({'module': module, 'checks': report['checks'],
+                                   'screenshots': report['screenshots'], 'log': str(log)})
             return '\n'.join([*report['checks'], *report['screenshots'], *report['logs']])
         summary = operate(tool, action, p, args, module, run)
     except ValueError as exc:

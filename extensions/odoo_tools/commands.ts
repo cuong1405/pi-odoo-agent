@@ -339,67 +339,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     return result.stdout.trim();
   }
 
-  pi.registerTool({
-    name: "odoo_verify",
-    label: "Verify Odoo addon",
-    promptSnippet: "Verify final addon changes",
-    promptGuidelines: ["Run odoo_verify at the end of the task, after review and any fixes."],
-    exposure: "direct",
-    description: "Verify the final changes on a fresh install and populated upgrade. Pass the installed QA database and selected addons. For managed tasks include all contract addons in order. Follow odoo-browser-tests to select UI coverage.",
-    executionMode: "sequential",
-    constrainedSampling: sampling,
-    parameters: Type.Object({
-      addons,
-      database: Type.String({ description: "Installed test_<module> database." }),
-      port,
-      screenshots,
-      screencasts: option("Recording directory for full verification. Omit to inherit."),
-      log_handler: logHandler,
-      log_level: logLevel,
-      limit_time_real: limitTimeReal,
-      visual: flag("Require a Test...Visual browser class to run."),
-    }, { additionalProperties: false }),
-    async execute(_id, params, signal, onUpdate, ctx) {
-      operationInput("odoo_verify", params);
-      const { module, database, root, base, review } = target(params.addons, ctx.cwd);
-      if (review && JSON.stringify(params.addons) !== JSON.stringify(review.addons)) {
-        throw new Error("Full verification requires all contract addons in order.");
-      }
-      if (params.database !== database) throw new Error("Expected test_* database " + database);
-      const roots = review?.roots ?? new Set<string>();
-      roots.add(root);
-      const before = verificationScope(roots, base);
-      const argv = [...launch(), helper("check_addon.py"), ...params.addons, "--base", base];
-      if (servers.has(database)) throw new Error("Stop odoo_server before verification.");
-      argv.push("--database", database, "--logs", logs);
-      if (params.port) argv.push("--port", String(params.port));
-      if (params.visual) argv.push("--visual");
-      if (params.limit_time_real !== undefined) argv.push(`--limit-time-real=${params.limit_time_real}`);
-      for (const field of ["screenshots", "screencasts"] as const) {
-        if (params[field]) argv.push(`--${field}=${resolveDirectory(params[field], ctx.cwd)}`);
-      }
-      for (const handler of params.log_handler ?? []) argv.push(`--log-handler=${handler}`);
-      if (params.log_level) argv.push(`--log-level=${params.log_level}`);
-      onUpdate?.(text("Checking " + module));
-      try {
-        const report = JSON.parse(await run(argv, signal, true)) as {
-          module: string; checks: string[]; screenshots: string[]; log?: string;
-        };
-        if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
-            !report.log) {
-          throw new Error("Incomplete verification result for " + module);
-        }
-        if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        const summary = report.checks.join(", ");
-        return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
-      } catch (error) {
-        signal?.throwIfAborted();
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error("Verification failed for " + module + "\n" + reason);
-      }
-    },
-  });
-
   const servers = new Map<string, ChildProcess>();
   const stop = async (child: ChildProcess) => {
     if (!child.pid || child.killed || child.exitCode !== null || child.signalCode !== null) return;
@@ -454,7 +393,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       description, exposure: "direct", executionMode: "sequential",
       constrainedSampling: sampling,
       parameters: parameters(name, options),
-      async execute(_id, params, signal, _update, ctx) {
+      async execute(_id, params, signal, onUpdate, ctx) {
         const { addons: value, action: selectedAction, args: actionArgs } = params as { addons: string[]; action?: string; args?: string[] };
         const payload = actions[name]
           ? { addons: value, action: selectedAction, ...parseActionArgs(actionArgs ?? [], options) }
@@ -462,13 +401,22 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         const input = operationInput(name, payload);
         const action = String(input.action);
         const source = name === "odoo_source";
-        const { database, base } = target(value, ctx.cwd, source && action === "scaffold");
+        const { database, base, module, root, review } = target(value, ctx.cwd, source && action === "scaffold");
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
         const selection = JSON.stringify({ addons: value, database });
         if ((source && baseActions.has(action)) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
-        if (name === "odoo_test") {
+        const verify = name === "odoo_verify";
+        if (verify) {
+          if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
+            throw new Error("Full verification requires all contract addons in order.");
+          }
+          if (input.database !== database) throw new Error("Expected test_* database " + database);
+          delete input.database;
+          input.base = base;
+        }
+        if (verify || name === "odoo_test") {
           for (const field of ["screenshots", "screencasts"]) {
             const value = input[field];
             if (typeof value === "string") input[field] = resolveDirectory(value, ctx.cwd);
@@ -488,10 +436,40 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
         const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-        return text(await run(args, signal, name === "odoo_test"));
+        if (!verify) return text(await run(args, signal, name === "odoo_test"));
+
+        const roots = new Set(review?.roots);
+        roots.add(root);
+        const before = verificationScope(roots, base);
+        onUpdate?.(text("Checking " + module));
+        try {
+          const report = JSON.parse(await run(args, signal, true)) as {
+            module: string; checks: string[]; screenshots: string[]; log?: string;
+          };
+          if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
+              !report.log) {
+            throw new Error("Incomplete verification result for " + module);
+          }
+          if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
+          const summary = report.checks.join(", ");
+          return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
+        } catch (error) {
+          signal?.throwIfAborted();
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error("Verification failed for " + module + "\n" + reason);
+        }
       },
     });
   }
+
+  operation("odoo_verify", "Verify final addon changes",
+    "For managed tasks, use odoo_verify only when the review gate requests it.",
+    "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
+    database: Type.String({ description: "Installed test_<module> database." }),
+    visual: flag("Require a Test...Visual browser class to run."),
+    screencasts: option("Directory for browser recordings. Omit to inherit."),
+    screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
+  });
 
   operation("odoo_module", "Inspect, install or update addons",
     "Use odoo_module for lifecycle changes without tests.",

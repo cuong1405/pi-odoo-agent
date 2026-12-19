@@ -208,8 +208,8 @@ test("managed tools can run on a clean checkout before a contract exists", async
     const addons = [h.repo];
     const database = "test_repo";
     h.exec = (_cmd, args) => {
-        if (args.includes("--database")) {
-            assert.equal(args[args.indexOf("--base") + 1], head);
+        if (args.at(-4) === "odoo_verify") {
+            assert.equal(JSON.parse(args.at(-1)).base, head);
             return { code: 0, stdout: JSON.stringify({ module: "repo", checks: ["suite"], log: "qa", screenshots: [] }) };
         }
         assert.deepEqual(JSON.parse(args.at(-3)), { addons, database });
@@ -445,8 +445,10 @@ async function addonFixture(t) {
             assert.equal(JSON.parse(args.at(-1)).action, "check-diff");
             return { code: 0, stdout: "Static checks passed" };
         }
-        assert.ok(args.includes(h.task.base.commit));
-        assert.ok(args.some(arg => arg.endsWith("/odoo_tools/check_addon.py")));
+        assert.equal(args.at(-4), "odoo_verify");
+        assert.equal(JSON.parse(args.at(-1)).base, h.task.base.commit);
+        assert.deepEqual(JSON.parse(args.at(-3)), h.params);
+        assert.ok(args.some(arg => arg.endsWith("/odoo_tools/operations.py")));
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
     return h;
@@ -856,11 +858,11 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
         await assert.rejects(h.verify({ addons: partial, database }), /all contract addons/);
     }
     h.exec = (_cmd, args) => {
-        if (args.some(arg => arg.endsWith("operations.py"))) {
+        if (args.at(-4) !== "odoo_verify") {
             assert.deepEqual(JSON.parse(args.at(-3)), { addons: [addons[1]], database });
             return { code: 0, stdout: "OK" };
         }
-        assert.deepEqual(args.slice(args.indexOf("--base") - 2, args.indexOf("--base")), addons);
+        assert.deepEqual(JSON.parse(args.at(-3)), { addons, database });
         return { code: 0, stdout: JSON.stringify({ module: "fs_attachment,fs_storage", checks: ["suite"], log: "qa", screenshots: [] }) };
     };
     await h.verify({ addons, database });
@@ -1090,7 +1092,7 @@ test("unmanaged verification uses only working changes and never submits task ev
     assert.notEqual(head, h.task.base.commit);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     h.exec = (_cmd, args) => {
-        assert.equal(args[args.indexOf("--base") + 1], head);
+        assert.equal(JSON.parse(args.at(-1)).base, head);
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
     const count = h.messages.length;
@@ -1471,9 +1473,9 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     await h.read(guideline);
     const result = await h.verify({ ...params, limit_time_real: 180, screenshots: "qa shots" });
     assert.match(result.content[0].text, multi ? /suite 2, repo: 1 executed, storage: 1 executed/ : /suite 1/);
-    const verifyCall = nativeCalls.at(-1);
-    assert.ok(verifyCall.includes("--limit-time-real=180"));
-    assert.ok(verifyCall.includes("--screenshots=" + path.join(h.repo, "qa shots")));
+    const verifyCall = JSON.parse(nativeCalls.at(-1).at(-1));
+    assert.equal(verifyCall.limit_time_real, 180);
+    assert.equal(verifyCall.screenshots, path.join(h.repo, "qa shots"));
     const reportPath = result.content[0].text.split("\n")[1];
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
     const testCommands = report.commands.filter(command => command.includes("--test-tags"));

@@ -1,6 +1,6 @@
 ---
 name: odoo-verification
-description: Choose Odoo checks for each requirement, investigate failures and verify the integrated task at review.
+description: Choose focused Odoo checks for each requirement and diagnose failures.
 ---
 
 # Write tests that explain failures
@@ -47,16 +47,3 @@ last passing step. If the cause is unclear, narrow the case or improve the
 diagnostic before retrying. Fix the cause and rerun the focused scenario.
 Correct obsolete expectations only with business evidence. Never weaken
 an assertion to get a pass.
-
-# At the review gate
-
-After reviewing the integrated changes and committing verified fixes, run
-`odoo_verify` with all contract addons in order and the shared database.
-Check fresh installation, populated upgrade, the full suite and applicable
-HOOT and [browser journeys](../odoo-browser-tests/SKILL.md). Confirm the
-expected tests ran and verify the saved baseline records after upgrade.
-
-Reuse that run for unchanged work. After a fix, rerun affected checks.
-Repeat full verification only when changes invalidate the broader results.
-Record observed outcomes and log references per requirement. Report unresolved
-failures, skipped checks and final commits.

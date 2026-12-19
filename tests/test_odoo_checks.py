@@ -560,11 +560,16 @@ class CheckAddonTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', '-C', self.root, *args], text=True)
 
-    def run_checks(self, *extra):
-        script = Path(__file__).resolve().parents[1] / 'extensions/odoo_tools/check_addon.py'
+    def run_checks(self, database=None):
+        script = Path(__file__).resolve().parents[1] / 'extensions/odoo_tools/operations.py'
+        selection = {'addons': [str(self.addon)], 'database': database or 'test_check_fixture'}
+        tool = 'odoo_verify' if database else 'odoo_source'
+        payload = {'base': self.base}
+        if not database:
+            payload['action'] = 'check-diff'
         env = {**os.environ, 'ODOO_ADDONS_PATH': str(self.root)}
         return subprocess.run(
-            [sys.executable, '-B', script, self.addon, '--base', self.base, *extra],
+            [sys.executable, '-B', script, tool, json.dumps(selection), self.root, json.dumps(payload)],
             capture_output=True, text=True, check=False, env=env,
         )
 
@@ -596,7 +601,7 @@ class CheckAddonTest(unittest.TestCase):
         self.git('add', 'check_fixture')
         fixed = self.run_checks()
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
-        self.assertIn('static checks passed', fixed.stdout)
+        self.assertIn('Static checks passed', fixed.stdout)
 
     def test_web_format_and_syntax(self):
         (self.addon / 'tests/__init__.py').write_text('from . import test_example\n')
@@ -645,9 +650,9 @@ class CheckAddonTest(unittest.TestCase):
 
     def test_invalid_database_rejected_before_connecting(self):
         for invalid in ['non_task_db', 'test_fixture,non_task_db', 'test_fixture -d other']:
-            failed = self.run_checks('--database', invalid)
+            failed = self.run_checks(database=invalid)
             self.assertNotEqual(failed.returncode, 0)
-            self.assertIn('a test database', failed.stderr)
+            self.assertIn('task QA database', failed.stderr)
 
     def test_discovery_and_exact_results(self):
         methods = {case.id().split('.')[-2]: stage for stage, case in lint_cases()}

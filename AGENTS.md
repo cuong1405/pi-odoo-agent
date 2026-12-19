@@ -35,7 +35,7 @@ or model memory.
 | `odoo-security` | Before designing or reviewing access rights, controllers, public methods, privileged operations, raw SQL, or untrusted inputs. |
 | `odoo-verification` | When defining checks, implementing changes, investigating failures, or reviewing results. |
 | `odoo-browser-tests` | For every UI requirement. |
-| `odoo-review` | Before reviewing a diff, commit, PR, or addon. Reread on each review-gate request. |
+| `odoo-review` | Before reviewing a diff, commit, PR, or addon. |
 
 ## Managed Odoo tasks
 
@@ -43,7 +43,7 @@ For prompts that inject `odoo-task-requirements` and their automatic
 continuations, keep repository changes within the declared addon directories
 in one Git repository. You may write and edit scratch files under `/tmp`
 outside addons and Git checkouts.
-Use the first addon for the shared QA database name. Follow the skill and review gate.
+Use the first addon for the shared QA database name.
 
 - Verify Odoo APIs in the checkout. Before changing existing behavior, trace
   its definition, overrides, and consumers across available Community,
