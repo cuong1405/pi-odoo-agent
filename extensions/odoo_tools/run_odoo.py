@@ -18,30 +18,7 @@ from odoo import sql_db, tools
 from odoo.modules import db
 from odoo.tests.common import _find_executable
 
-
-def check_log(text, database, module, *, tests=True):
-    modules = module.split(',')
-    pattern = r'\b(?:' + '|'.join(map(re.escape, modules)) + r')\b'
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        source = re.search(r' (?:WARNING|ERROR) \S+ odoo\.addons\.(\w+)[.:]', line)
-        if source and source[1] not in {*modules, 'test_lint'} and not re.search(r': (?:FAIL|ERROR): |' + pattern, line):
-            continue
-        if re.search(r' (ERROR|CRITICAL) |^Traceback \(most recent call last\)', line):
-            raise ValueError('\n'.join(lines[i:i + 24])[:1800])
-        if ' WARNING ' in line and re.search(pattern, line) and not any(
-            noise in line for noise in ('collation version mismatch', 'markdown2 is not installed')
-        ):
-            raise ValueError(line)
-    if not tests:
-        return ''
-    results = [line for line in lines if ' odoo.tests.result:' in line]
-    if len(results) != 1 or not re.search(
-        rf" INFO {re.escape(database)} odoo\.tests\.result: 0 failed, 0 error\(s\) of [1-9]\d* tests when loading database '{re.escape(database)}'$",
-        results[0],
-    ):
-        raise ValueError(f'Expected one successful nonempty odoo.tests.result for {database}, got {results[:2]}')
-    return results[0]
+from diagnostics import check_log, diagnostic
 
 
 def installed(database, name):
@@ -173,11 +150,15 @@ def runner(args, module, report, build):
                 output.write(result.stdout)
         text = native_log if native_log is not None else log.read_text(errors='replace')
         try:
-            summary = check_log(text, database, module, tests=testing)
+            # A process crash can precede Odoo's test summary. Report its
+            # exception or stderr instead of a missing-result diagnostic.
+            summary = check_log(text, database, module, tests=testing and not result.returncode)
         except ValueError as exc:
             raise ValueError(f'{stage} failed ({log})\n{exc}') from exc
         if result.returncode:
-            raise ValueError(f'{stage} exit {result.returncode} ({log}): {(result.stdout or text)[-1200:]}')
+            output = (result.stdout or text).strip()
+            reason = diagnostic(output.splitlines()) if output and stage == 'standalone' else output[-1200:]
+            raise ValueError(f'{stage} exit {result.returncode} ({log}): {reason}')
         count = re.search(r'of (\d+) tests', summary)
         report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))

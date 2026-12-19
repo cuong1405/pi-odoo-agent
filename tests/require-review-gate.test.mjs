@@ -1272,14 +1272,20 @@ test("JavaScript previews use the pinned base and shell calls leave verdicts to 
     assert.equal(h.state().status, "complete");
 });
 
-test("tool errors preserve a short diagnosis and log location", async t => {
+test("focused tests and final verification preserve every extracted failure", async t => {
     const h = await addonFixture(t);
-    h.exec = () => ({ code: 1, stderr: "suite failed (/logs/qa.log)\n" + "frame\n".repeat(2000) + "AccessError" });
-    await assert.rejects(h.verify(h.params), error => {
-        assert.match(error.message, /qa.log/);
-        assert.match(error.message, /AccessError$/);
-        return error.message.length < 1300;
-    });
+    const message = [
+        "suite failed (/logs/qa.log)",
+        "FAIL: TestDelivery.test_timeout",
+        "AssertionError: expected unknown, got rejected",
+        "x".repeat(1500),
+        "ERROR: TestDelivery.test_portal",
+        "AccessError: write denied",
+    ].join("\n");
+    h.exec = () => ({ code: 1, stderr: message });
+    await assert.rejects(h.verify(h.params), error => error.message.endsWith(message));
+    await assert.rejects(h.tools.odoo_test({ addons: [h.repo], selector: "TestDelivery" }),
+        error => error.message === message);
 });
 
 test("focused replay errors are returned directly to the reviewer", async t => {

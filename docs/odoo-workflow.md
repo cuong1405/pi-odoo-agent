@@ -123,6 +123,9 @@ and workflow limits.
   Pass `screenshots` or `screencasts` to change the capture directory for one
   test or full verification run. Shell, tests, and full verification also
   accept native `log_handler` rules.
+- **Failures.** `odoo_test` and `odoo_verify` report the failing test, source
+  location and final exception or assertion diff when available. Follow the
+  log path for the full traceback, omitted text or surrounding events.
 - **Module-changing tests.** Define a function taking `env` in an imported
   `tests/test_*.py` file and decorate it with `@standalone('my_tag')` from
   `odoo.tests`. Import helpers such as `install` and `uninstall` from

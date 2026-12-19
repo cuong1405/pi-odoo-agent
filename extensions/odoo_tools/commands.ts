@@ -327,12 +327,14 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     return { module, database, root, base, review };
   }
 
-  async function run(args: string[], signal?: AbortSignal) {
+  async function run(args: string[], signal?: AbortSignal, testOutput = false) {
     signal?.throwIfAborted();
     const result = await pi.exec("env", args, { cwd: checkout, signal, maxBuffer: 1024 * 1024 });
     signal?.throwIfAborted();
     if (result.code || result.killed || result.truncated || !result.stdout.trim()) {
-      throw new Error(failure(result.stderr || result.stdout || "Odoo operation ended without output."));
+      const message = result.stderr || result.stdout || "Odoo operation ended without output.";
+      // The runner already extracts test diagnostics from the full log.
+      throw new Error(testOutput ? message.trim() : failure(message));
     }
     return result.stdout.trim();
   }
@@ -380,7 +382,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       if (params.log_level) argv.push(`--log-level=${params.log_level}`);
       onUpdate?.(text("Checking " + module));
       try {
-        const report = JSON.parse(await run(argv, signal)) as {
+        const report = JSON.parse(await run(argv, signal, true)) as {
           module: string; checks: string[]; screenshots: string[]; log?: string;
         };
         if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
@@ -486,7 +488,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
         const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-        return text(await run(args, signal));
+        return text(await run(args, signal, name === "odoo_test"));
       },
     });
   }
