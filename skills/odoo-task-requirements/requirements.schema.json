@@ -26,11 +26,6 @@
   "additionalProperties": false,
   "title": "Pi Odoo task requirements and review",
   "$defs": {
-    "skillMarkdownPath": {
-      "type": "string",
-      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[a-z0-9][a-z0-9-]*(?:/[^/\\\\\\s#]+)+\\.md$",
-      "description": "Use a normalized skills-relative Markdown path including its skill directory, such as odoo-guidelines/guidelines/orm.md. Remove JSON files and task files from review.guidelinesRead. Keep guideline and skill instruction paths without absolute paths, dot segments, backslashes or section anchors."
-    },
     "nonblank": {"type": "string", "pattern": "\\S"},
     "commitHash": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
     "strings": {"type": "array", "items": {"$ref": "#/$defs/nonblank"}},
@@ -62,31 +57,12 @@
       "required": ["id", "passes", "evidence"],
       "additionalProperties": false
     },
-    "finding": {
-      "type": "object",
-      "properties": {
-        "id": {"$ref": "#/$defs/nonblank"},
-        "file": {"$ref": "#/$defs/nonblank"},
-        "location": {"$ref": "#/$defs/nonblank"},
-        "defect": {"$ref": "#/$defs/nonblank"},
-        "scenario": {"$ref": "#/$defs/nonblank"},
-        "fix": {"$ref": "#/$defs/nonblank"},
-        "guideline": {"$ref": "#/$defs/nonblank"},
-        "status": {"enum": ["open", "fixed", "flagged"]}
-      },
-      "required": ["id", "file", "location", "defect", "scenario", "fix", "guideline", "status"],
-      "additionalProperties": false
-    },
     "review": {
       "type": ["object", "null"],
       "properties": {
-        "results": {"type": "array", "items": {"$ref": "#/$defs/result"}},
-        "reviewedFiles": {"$ref": "#/$defs/strings"},
-        "guidelinesRead": {"type": "array", "items": {"$ref": "#/$defs/skillMarkdownPath"}, "minItems": 1},
-        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+        "results": {"type": "array", "items": {"$ref": "#/$defs/result"}}
       },
-      "required": ["results", "reviewedFiles", "guidelinesRead", "findings"],
-      "additionalProperties": false
+      "required": ["results"]
     }
   }
 }

@@ -70,22 +70,9 @@ and save the full revision with stable IDs, the reason and `review: null`.
 ## Review the complete task
 
 On each gate request, reopen `odoo-review/SKILL.md` with the read tool and
-follow it fully. Review the whole diff from the base including committed,
-uncommitted and untracked files. Fix findings, commit fixes and recheck
-affected behavior. For combined verification use `odoo_verify` with all addons
-in order and the shared database. For UI work follow `odoo-browser-tests`
-to select coverage and record the observed outcomes.
-
-Save only `review` after the final checks. Follow the schema.
-
-- `results` covers every ID exactly once with a boolean verdict and concrete
-  evidence. Every requirement must pass.
-- `reviewedFiles` lists exact repository-relative paths for every changed file.
-- `guidelinesRead` lists normalized skills-relative Markdown paths opened
-  successfully with read after the request. Finish truncated reads. Prefer
-  official checkout guidelines if copies differ. Exclude JSON and anchors.
-- `findings` records defects and fixes, including weakened tests or requirements.
-  Resolve open findings, explain flagged items and use an empty array if none.
+follow it fully. Update only `review` after the final checks. Save one entry
+in `review.results` per requirement ID with `passes` and concrete `evidence`.
+Every MUST and SHOULD must pass.
 
 Follow gate feedback. If retries stall, report the unresolved work and failed
 review. The task remains open until the user injects this skill again.

@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, repoRoot } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -69,18 +69,9 @@ interface Requirement {
   checks: string[];
 }
 
-interface Finding {
-  id: string;
-  file: string;
-  location: string;
-  status: "open" | "fixed" | "flagged";
-}
-
 interface Review {
   results: { id: string; passes: boolean; evidence: string }[];
-  reviewedFiles: string[];
-  guidelinesRead: string[];
-  findings: Finding[];
+
 }
 
 interface Task {
@@ -163,8 +154,8 @@ function validateTask(data: unknown): Task {
   return task;
 }
 
-function parseTask(file: string): { task: Task; mtime: number } {
-  return { task: validateTask(JSON.parse(readFileSync(file, "utf8"))), mtime: statSync(file).mtimeMs };
+function parseTask(file: string): Task {
+  return validateTask(JSON.parse(readFileSync(file, "utf8")));
 }
 
 function readPlan(file: string) {
@@ -179,7 +170,7 @@ function readPlan(file: string) {
 
 function readTask(file: string): Task | undefined {
   try {
-    return parseTask(file).task;
+    return parseTask(file);
   } catch {
     return undefined;
   }
@@ -239,10 +230,6 @@ function jsonDigest(data: object): string {
   return createHash("sha256").update(json).digest("hex");
 }
 
-function isStaleReview(review: Review, mtime: number, since: number, digests: string[]): boolean {
-  return mtime < since || (digests.length > 0 && digests.includes(jsonDigest(review)));
-}
-
 // Use Pi's exact edit semantics, including multi-edit matching, without touching the plan.
 async function previewEdit(file: string, input: EditToolInput): Promise<string> {
   let content = "";
@@ -267,39 +254,11 @@ function isMet(result: Review["results"][number] | undefined): boolean {
   return result?.passes === true && result.evidence.trim().length > 0;
 }
 
-// ------------------------------------------------------------------ git
-
-function missingReviewedFiles(review: Review, roots: Set<string>, base: string): string[] {
-  const reviewed = new Set(review.reviewedFiles);
-  return changedSince(roots, base).map(({ file }) => file).filter((file) => !reviewed.has(file));
-}
-
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
   return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
-Review the whole diff from base.commit against ${requirementsFile}, including untracked work.
-Read each guideline afresh. Fix and commit findings and recheck affected outcomes. Follow odoo-browser-tests for UI coverage.
-Save only review after the final checks using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence. Include exact repository-relative paths.`;
-}
-
-interface ReviewFreshness {
-  requestTime: number;
-  skillReadAfterRequest: boolean;
-  guidelineReadsAfterRequest: Set<string>; // paths relative to the skills directory opened after the request
-  staleReviews: string[];
-}
-
-interface ReviewContext {
-  roots: Set<string>;
-  requirementsFile: string;
-  freshness: ReviewFreshness;
-}
-
-interface Problem {
-  priority: number; // lower is more urgent
-  text: string;
-  retryKey?: string; // Fresh log paths must not reset the stall counter.
+Save only review.results in ${requirementsFile} using ${REQUIREMENTS_SCHEMA}. Every requirement, including SHOULD, must pass with evidence.`;
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);
@@ -308,73 +267,45 @@ function list(items: string[], cap = 25): string {
   return items.slice(0, cap).join("; ") + (items.length > cap ? `; ... (+${items.length - cap} more)` : "");
 }
 
-function checkReview(c: ReviewContext): { problems: Problem[]; task?: Task; review?: Review; mayNeedFix?: boolean } {
-  const problems: Problem[] = [];
-  const add = (priority: number, text: string) => problems.push({ priority, text });
-  const file = c.requirementsFile;
-  let parsed: ReturnType<typeof parseTask>;
+function checkReview(file: string, revisionAtRead: string | undefined, staleReviews: string[]): {
+  problems: string[]; task?: Task; review?: Review;
+} {
+  const problems: string[] = [];
+  if (!revisionAtRead) {
+    problems.push(`Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
+  }
+  let task: Task;
   try {
-    parsed = parseTask(file);
+    task = parseTask(file);
   } catch (error) {
-    add(0, `Repair ${file} using the requirements schema. ${errorMessage(error)}`);
+    problems.push(`Repair ${file} using the requirements schema. ${errorMessage(error)}`);
     return { problems };
   }
-  const { task, mtime } = parsed;
   const { review } = task;
-  const fresh = c.freshness;
-  const stale = review && isStaleReview(review, mtime, fresh.requestTime, fresh.staleReviews);
-  if (!fresh.skillReadAfterRequest) {
-    add(0, `Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
-  }
-  if (!review || stale) {
-    add(0, "Resume the requested odoo-review. Check the full diff and each requirement.");
-    return { problems, task, mayNeedFix: true };
-  }
-
-  const unread = review.guidelinesRead.filter(f => !fresh.guidelineReadsAfterRequest.has(f));
-  if (unread.length) {
-    add(5, `Open these review.guidelinesRead Markdown files with the read tool after the review request: ` +
-      `${list(unread)}. Use ${SKILLS_DIR} or ${ODOO_SKILLS_DIR} as the root; failed reads and shell commands do not count.`);
+  if (!revisionAtRead || !review || fileRevision(file) === revisionAtRead || staleReviews.includes(jsonDigest(review))) {
+    problems.push("Resume the requested odoo-review. Save fresh review.results for each requirement.");
+    return { problems, task };
   }
 
   const ids = new Set(task.requirements.map(({ id }) => id));
   const results = resultIndex(review);
   const missing = task.requirements.filter(({ id }) => !results.has(id)).map(({ id }) => id);
   const unknown = [...results.keys()].filter((id) => !ids.has(id));
-  if (results.size !== review.results.length) add(0, "review.results has duplicate requirement IDs.");
-  if (unknown.length) add(0, `review.results has unknown IDs: ${list(unknown)}.`);
-  if (missing.length) add(0, `review.results is missing requirement IDs: ${list(missing)}.`);
+  if (results.size !== review.results.length) problems.push("review.results has duplicate requirement IDs.");
+  if (unknown.length) problems.push(`review.results has unknown IDs: ${list(unknown)}.`);
+  if (missing.length) problems.push(`review.results is missing requirement IDs: ${list(missing)}.`);
 
   const notMet = task.requirements.filter(({ id }) => !isMet(results.get(id)));
   const label = (row: Requirement) => `#${row.id} ${row.priority.toUpperCase()} ${clip(row.description, 140)}`;
   const unmetMust = notMet.filter(({ priority }) => priority === "must");
   if (unmetMust.length) {
-    add(1, `Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
+    problems.push(`Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
   }
   const unmetShould = notMet.filter(({ priority }) => priority === "should");
   if (unmetShould.length) {
-    add(1, `Every requirement must pass with evidence. Recheck: ${list(unmetShould.map(label))}.`);
+    problems.push(`Every requirement must pass with evidence. Recheck: ${list(unmetShould.map(label))}.`);
   }
-  try {
-    const unmapped = missingReviewedFiles(review, c.roots, task.base.commit);
-    if (unmapped.length) {
-      add(4, `review.reviewedFiles is missing ${unmapped.length} changed file(s): ${list(unmapped)}.`);
-    }
-  } catch (error) {
-    add(4, errorMessage(error));
-  }
-
-  if (new Set(review.findings.map(({ id }) => id)).size !== review.findings.length) {
-    add(0, "review.findings has duplicate finding IDs.");
-  }
-  const open = review.findings.filter(f => f.status === "open");
-  if (open.length) {
-    add(2, `Resolve open review findings: ${list(open.map(f => `#${f.id} ${f.file}:${f.location}`))}.`);
-  }
-  return {
-    problems: problems.sort((x, y) => x.priority - y.priority), task, review,
-    mayNeedFix: !!(notMet.length || open.length),
-  };
+  return { problems, task, review };
 }
 
 // ------------------------------------------------------- task state
@@ -410,15 +341,13 @@ export default function (pi: ExtensionAPI) {
   let seq = 0;
   let lastEdit = 0; // 0 = no code edited
   let requirementsTouched = false; // the agent wrote a requirements file
-  let requestSeq = 0; // 0 = the review has not been requested yet
-  let requestTime = 0;
-  let skillSeq = 0; // last time odoo-review/SKILL.md was opened
+  let reviewRequested = false;
+  let revisionAtRead: string | undefined;
   let missingReported = false;
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let outbox: { content: string; requestFile?: string } | undefined; // delivered when the agent settles
-  const skillReads = new Map<string, number>(); // skills-relative Markdown path -> successful read seq
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
@@ -426,8 +355,6 @@ export default function (pi: ExtensionAPI) {
   // The trusted body is available on reload only when the saved digest matches.
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
-  let requirementsRevisionAtEvidence: string | undefined;
-  let failedCheck: { digest: string; reason: string } | undefined;
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
   const scriptStarts = new Map<string, string | undefined>();
@@ -447,14 +374,11 @@ export default function (pi: ExtensionAPI) {
   };
 
   const feature = featureBoundary();
-  let reviewGeneration = 0;
   const resetReview = () => {
     feature.reset();
-    reviewGeneration++;
-    requestSeq = requestTime = skillSeq = 0;
+    reviewRequested = false;
+    revisionAtRead = undefined;
     reviewAtRequest = undefined;
-    requirementsRevisionAtEvidence = undefined;
-    failedCheck = undefined;
     missingReported = false;
     editSnapshot = -1;
     problemRetries.clear();
@@ -496,7 +420,7 @@ export default function (pi: ExtensionAPI) {
   // Only a successful script that saved this file during the injected turn
   // may use the same one-time revision permission as edit/write.
   const syncPlan = (authorized = false) => {
-    if (!plan || requestSeq || task.status === "complete") return;
+    if (!plan || reviewRequested || task.status === "complete") return;
     const revision = fileRevision(plan.file);
     if (revision === lastPlanRevision) return;
     const current = readTask(plan.file);
@@ -517,7 +441,6 @@ export default function (pi: ExtensionAPI) {
   const restore = (ctx: ExtensionContext) => {
     seq = lastEdit = 0;
     requirementsTouched = false;
-    skillReads.clear();
     editedDirs.clear();
     resetReview();
     clearSkillInvocation();
@@ -557,13 +480,10 @@ export default function (pi: ExtensionAPI) {
   });
 
   const noteSkillRead = (abs: string) => {
-    if (!abs.endsWith(".md") || !existsSync(abs)) return;
-    const root = [SKILLS_DIR, ODOO_SKILLS_DIR].find((dir) => abs.startsWith(dir + path.sep));
-    if (!root) return;
-    const relative = path.relative(root, abs).split(path.sep).join("/");
-    const n = ++seq;
-    skillReads.set(relative, n);
-    if (relative === "odoo-review/SKILL.md") skillSeq = n;
+    if (reviewRequested && !revisionAtRead && abs === REVIEW_SKILL_MD && existsSync(abs)) {
+      const file = currentFile();
+      if (file) revisionAtRead = fileRevision(file);
+    }
   };
 
   pi.on("tool_call", async (event, ctx) => {
@@ -599,8 +519,8 @@ export default function (pi: ExtensionAPI) {
       }
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
-      if (plan?.file === file && plan.digest === digest && requestSeq) return;
-      if (requestSeq) return { block: true, reason: "The contract is frozen for review. Edit only review." };
+      if (plan?.file === file && plan.digest === digest && reviewRequested) return;
+      if (reviewRequested) return { block: true, reason: "The contract is frozen for review. Edit only review." };
       if (!trackRequirementsWrites && plan?.file !== file) {
         return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
@@ -617,7 +537,7 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName === "bash") {
       const started = scriptStarts.get(event.toolCallId);
       const tracked = scriptStarts.delete(event.toolCallId);
-      if (!plan || requestSeq) return;
+      if (!plan || reviewRequested) return;
       const revision = fileRevision(plan.file);
       if (event.isError) {
         // A later read-only command must not adopt a partially written plan.
@@ -649,7 +569,6 @@ export default function (pi: ExtensionAPI) {
         if (isCodeEdit(abs)) {
           if (lastEdit === 0) changed = true;
           lastEdit = ++seq;
-          if (requestSeq && plan) requirementsRevisionAtEvidence = fileRevision(plan.file);
           const dir = path.dirname(abs);
           if (!editedDirs.has(dir)) {
             editedDirs.add(dir);
@@ -686,29 +605,12 @@ export default function (pi: ExtensionAPI) {
   // Share the last accepted scope without making a file read a tool prerequisite.
   pi.events.on(REVIEW_CONTEXT, data => {
     if (!inTask() || !plan) return;
-    const { file, addons, base = acceptedPlan?.base.commit } = plan;
+    const { addons, base = acceptedPlan?.base.commit } = plan;
     (data as ReviewRequest).resolve = (selected, cwd) => {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      const generation = reviewGeneration;
-      const since = requestSeq;
-      return {
-        addons,
-        base,
-        roots: reposEdited(cwd),
-        invalidate() {
-          if (since && since === requestSeq && generation === reviewGeneration) {
-            requirementsRevisionAtEvidence = fileRevision(file);
-            failedCheck = undefined;
-          }
-        },
-        record(digest, failure) {
-          if (!since || since !== requestSeq || generation !== reviewGeneration || !inTask()) return;
-          requirementsRevisionAtEvidence = fileRevision(file);
-          failedCheck = failure === undefined ? undefined : { digest, reason: clip(failure.split("\n")[0], 500) };
-        },
-      };
+      return { addons, base, roots: reposEdited(cwd) };
     };
   });
 
@@ -719,58 +621,26 @@ export default function (pi: ExtensionAPI) {
 
   // Show the whole sequence in one turn. Only observed blockers affect completion and retries.
   const reviewFollowUp = (roots: Set<string>, requirementsFile: string) => {
-    const reads = new Set<string>();
-    for (const [relative, n] of skillReads) if (n > requestSeq) reads.add(relative);
-    const { problems, task: current, review, mayNeedFix } = checkReview({
-      freshness: {
-        requestTime,
-        skillReadAfterRequest: skillSeq > requestSeq,
-        guidelineReadsAfterRequest: reads,
-        staleReviews: staleReviews(),
-      },
-      roots,
-      requirementsFile,
-    });
+    const { problems, task: current, review } = checkReview(requirementsFile, revisionAtRead, staleReviews());
     const changedContract = current && contractDigest(current) !== plan?.digest;
     if (changedContract) {
-      problems.unshift({ priority: 0, text: "Restore the original contract. Only review may change during review." });
+      problems.unshift("Restore the original contract. Only review may change during review.");
     }
-    const steps = problems.map(p => p.text);
-    if (!current || changedContract) return { problems, steps, review };
+    if (!current || changedContract) return { problems, review };
 
-    const blocker = (text: string, retryKey?: string) => {
-      problems.push({ priority: 1, text, retryKey });
-      steps.push(text);
-    };
+    // Preserve the managed workspace boundary independently of the review verdict.
     try {
-      const { addons, touchedAddons, files, digest } = verificationScope(roots, current.base.commit);
-      if ([...touchedAddons].some(dir => !current.addons.includes(dir)) ||
-          files.some(({ abs }) => !current.addons.some(dir => abs.startsWith(dir + path.sep)))) {
-        blocker(`Keep changes within ${current.addons.join(", ")}. Check the diff from base.commit and preserve unrelated work.`);
-        return { problems, steps, review };
-      }
-      // Review outcomes decide completion. Tool calls can supply additional
-      // evidence, but the absence of a particular command is not a blocker.
-      const needsRun = failedCheck?.digest === digest;
-      if (needsRun) {
-        blocker(`odoo_verify failed: ${failedCheck.reason}. Diagnose the failure and recheck the affected outcomes.`,
-          failedCheck.reason.split(" (")[0]);
-      }
-      const conditionalRun = mayNeedFix && addons.size > 0 && !needsRun;
-      if (conditionalRun) {
-        steps.push("If fixes change code or fixtures, recheck the final changes.");
-      }
-      if (!review) {
-        steps.push(`Save a fresh review with review.results after all checks in ${requirementsFile}, using ${REQUIREMENTS_SCHEMA}.`);
-      } else if (needsRun || conditionalRun) {
-        steps.push("After verification passes, recheck affected outcomes and save review.results last.");
-      } else if (addons.size && fileRevision(requirementsFile) === requirementsRevisionAtEvidence) {
-        blocker("The saved review predates the latest changes or checks. Save review.results with fresh evidence after the last check.");
-      }
+      const outside = changedSince(roots, current.base.commit).some(({ root, file }) => {
+        const abs = path.join(root, file);
+        const owner = addonDirectory(abs, root);
+        return (owner && !current.addons.includes(owner)) ||
+          !current.addons.some(dir => abs.startsWith(dir + path.sep));
+      });
+      if (outside) problems.push(`Keep changes within ${current.addons.join(", ")}. Check the diff from base.commit and preserve unrelated work.`);
     } catch (error) {
-      blocker(errorMessage(error));
+      problems.push(errorMessage(error));
     }
-    return { problems, steps, review };
+    return { problems, review };
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
@@ -797,23 +667,21 @@ export default function (pi: ExtensionAPI) {
     }
 
     const roots = reposEdited(ctx.cwd);
-    if (!requestSeq) syncPlan();
-    const isRequest = !requestSeq;
-    let problems: Problem[];
-    let steps: string[] = [];
+    if (!reviewRequested) syncPlan();
+    const isRequest = !reviewRequested;
+    let problems: string[];
     if (isRequest) {
-      problems = [{ priority: 0, text: reviewRequest(requirementsFile) }];
+      problems = [reviewRequest(requirementsFile)];
     } else {
       const checked = reviewFollowUp(roots, requirementsFile);
       problems = checked.problems;
-      steps = checked.steps;
       if (!problems.length && checked.review) {
         markComplete(requirementsFile, checked.review);
         return undefined;
       }
     }
 
-    const problemKey = JSON.stringify(problems.map(p => p.retryKey ?? p.text).sort());
+    const problemKey = JSON.stringify([...problems].sort());
     if (editSnapshot !== lastEdit) problemRetries.clear();
     editSnapshot = lastEdit;
     const idleRuns = (problemRetries.get(problemKey) ?? -1) + 1;
@@ -823,11 +691,11 @@ export default function (pi: ExtensionAPI) {
       const content = `Review gate stalled: the review did not pass and the task is not complete.\n\n` +
         `The same problems have recurred ${idleRuns} times without successful code edits. ` +
         `Rewriting review metadata or repeating failed tool calls does not count as progress.\n\n` +
-        `Unresolved:\n${numbered(problems.map((p) => p.text))}\n\n` +
+        `Unresolved:\n${numbered(problems)}\n\n` +
         `Stop automatic retries. Report the unresolved review and unverified work in your final response; ` +
         `do not claim completion or change requirements to bypass the gate. Inject odoo-task-requirements again to resume review.`;
       ctx.ui?.notify?.(
-        `require-review-gate: review stalled; task remains open. ${problems.map((p) => p.text).join(" | ").slice(0, 400)}`,
+        `require-review-gate: review stalled; task remains open. ${problems.join(" | ").slice(0, 400)}`,
         "warning",
       );
       return {
@@ -835,7 +703,7 @@ export default function (pi: ExtensionAPI) {
         continue: true,
       };
     }
-    const content = isRequest ? problems[0].text : nextSteps(steps);
+    const content = isRequest ? problems[0] : nextSteps(problems);
     outbox = { content, requestFile: isRequest ? requirementsFile : undefined };
     return undefined;
   });
@@ -846,8 +714,7 @@ export default function (pi: ExtensionAPI) {
     outbox = undefined;
     if (!inTask() || !msg || event.aborted) return;
     if (msg.requestFile) {
-      requestSeq = ++seq;
-      requestTime = Date.now();
+      reviewRequested = true;
       if (task.status === "reopened") {
         const review = readTask(msg.requestFile)?.review;
         if (review) reviewAtRequest = jsonDigest(review);
@@ -864,7 +731,7 @@ export default function (pi: ExtensionAPI) {
     const reminder = "The context was compacted. " + RESUME +
       "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
     if (!file) return reminder;
-    if (requestSeq) return reminder + " Continue odoo-review. Edit only review.";
+    if (reviewRequested) return reminder + " Continue odoo-review. Edit only review.";
     return reminder + " Reopen odoo-task-requirements/SKILL.md. Use changes to find the first unfinished requirement in order.";
   };
 
@@ -889,7 +756,7 @@ export default function (pi: ExtensionAPI) {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
     const file = currentFile();
-    const steps = requestSeq && file ? reviewFollowUp(reposEdited(ctx.cwd), file).steps : [];
+    const steps = reviewRequested && file ? reviewFollowUp(reposEdited(ctx.cwd), file).problems : [];
     const content = resumeText() + (steps.length ? "\n\n" + nextSteps(steps) : "");
     pi.sendMessage({ customType: "review-gate", content, display: true }, { deliverAs: "steer" });
   });

@@ -14,7 +14,7 @@
  *  - The description is saved next to the image as `<image>.vision.md` (evidence for the
  *    task requirements file).
  *  - Models come from pi's own registry (ctx.modelRegistry), so provider auth from
- *    pi-free / auth.json is reused; this file never reads or stores credentials.
+ *    the configured providers is reused; this file never reads or stores credentials.
  *
  * Install: copy to /home/ubuntu/.pi/agent/extensions/describe-screenshot.ts and restart pi.
  * Override the chain: PI_VISION_MODELS="provider/modelId,provider/modelId"
@@ -28,11 +28,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** [provider, modelId] in priority order. Edit to taste; entries must accept image input. */
 const DEFAULT_CHAIN: Array<[string, string]> = [
-  // Free Kilo models in preference order for screenshot inspection.
   ["kilo", "nvidia/nemotron-3.5-super-vl:free"],
-  ["kilo", "meta/muse-ember-1.1:free"],
-  ["kilo", "google/gemma-4-31b-it:free"],
-  ["kilo", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"],
+  ["codex-lb", "gpt-6.2-sol"],
 ];
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;

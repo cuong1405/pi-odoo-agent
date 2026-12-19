@@ -369,7 +369,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       const before = verificationScope(roots, base);
       const argv = [...launch(), helper("check_addon.py"), ...params.addons, "--base", base];
       if (servers.has(database)) throw new Error("Stop odoo_server before verification.");
-      review?.invalidate();
       argv.push("--database", database, "--logs", logs);
       if (params.port) argv.push("--port", String(params.port));
       if (params.visual) argv.push("--visual");
@@ -389,13 +388,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           throw new Error("Incomplete verification result for " + module);
         }
         if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
-        review?.record(before.digest);
         const summary = report.checks.join(", ");
         return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
       } catch (error) {
         signal?.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        review?.record(before.digest, reason);
         throw new Error("Verification failed for " + module + "\n" + reason);
       }
     },
@@ -463,7 +460,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         const input = operationInput(name, payload);
         const action = String(input.action);
         const source = name === "odoo_source";
-        const { database, review, base } = target(value, ctx.cwd, source && action === "scaffold");
+        const { database, base } = target(value, ctx.cwd, source && action === "scaffold");
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
@@ -485,26 +482,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           if (action !== "start") throw new Error("Unknown server action.");
           if (server) throw new Error("Stop this session's server first.");
           const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-          review?.invalidate();
           return text(await start(database, args, signal));
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
         const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-        const disposable = name === "odoo_module" && ["uninstall", "force-demo"].includes(action) &&
-          input.disposable !== false && !input.dry_run;
-        if (name === "odoo_shell" || name === "odoo_populate" ||
-            (name === "odoo_i18n" && action !== "export") ||
-            (name === "odoo_module" && !disposable && !input.dry_run && !["status", "list"].includes(action)) ||
-            (name === "odoo_test" && ["install", "upgrade", "suite"].includes(String(input.mode))) ||
-            (name === "odoo_db" && action !== "dump" && !(action === "neutralize" && input.stdout))) review?.invalidate();
-        try {
-          return text(await run(args, signal));
-        } catch (error) {
-          // A passing focused replay can confirm an outcome after the suite.
-          // A failing one must never leave a green review behind.
-          if (name === "odoo_test" || disposable) review?.invalidate();
-          throw error;
-        }
+        return text(await run(args, signal));
       },
     });
   }

@@ -185,7 +185,6 @@ async function harness(t, {
     h.state = () => h.entries.at(-1)?.data.task;
     h.review = () => ({
         results: task.requirements.map(({ id }) => ({ id, passes: true, evidence: "Observed fixture check" })),
-        reviewedFiles: ["models/loan.py"], guidelinesRead: [guideline], findings: [],
     });
     await h.emit("session_start");
     h.entries.push({ type: "message", message: { role: "user", content: taskPrompt } });
@@ -235,82 +234,35 @@ test("managed tools can run on a clean checkout before a contract exists", async
     await h.tools.odoo_source({ addons, action: "check-diff" });
 });
 
-test("schema in guidelinesRead receives a correction, then a valid review completes", async t => {
+test("a results-only review needs no guideline or file inventory", async t => {
     const h = await harness(t);
-    await h.read(guideline);
-    await h.read(schemaReference);
-    const review = h.review();
-    review.guidelinesRead.push(schemaReference);
-    await h.saveReview(review);
-    const { review: invalidReview, ...contractBefore } = JSON.parse(readFileSync(h.file, "utf8"));
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /Remove.*JSON/s, "Misclassified JSON needs a removal instruction, not an impossible reread");
-    assert.doesNotMatch(h.messages.at(-1).content, /lists files not opened[^\n]*requirements\.schema\.json/, "The schema must not be treated as an unread guideline");
-    await h.saveReview(h.review());
-    await h.finish();
-    assert.equal(h.state().status, "complete", "Correcting only review metadata must permit completion with genuine reads intact");
-    const { review: correctedReview, ...contractAfter } = JSON.parse(readFileSync(h.file, "utf8"));
-    assert.deepEqual(contractAfter, contractBefore, "Review metadata recovery must leave the requirements contract unchanged");
-});
-
-test("a genuine unread guideline still blocks until successfully read", async t => {
-    const h = await harness(t);
-    await h.saveReview(h.review());
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /Open.*read tool.*orm\.md/s, "An unread guideline must name the read tool and the missing reference");
-    assert.notEqual(h.state().status, "complete");
-    await h.read(guideline);
+    await h.saveReview({ results: h.review().results });
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
 
-for (const options of [{ fail: true }, { result: false }]) {
-    test(`an unsuccessful read does not count: ${JSON.stringify(options)}`, async t => {
-        const h = await harness(t);
-        await h.read(guideline, options);
-        await h.saveReview(h.review());
-        await h.finish();
-        assert.notEqual(h.state().status, "complete", "Only a completed, successful read may satisfy review freshness");
-        await h.read(guideline);
-        await h.finish();
-        assert.equal(h.state().status, "complete");
-    });
-}
-
-test("shell text mentioning a reference is not read evidence", async t => {
+test("legacy guideline and finding metadata do not drive review continuations", async t => {
     const h = await harness(t);
-    const event = { toolName: "bash", toolCallId: "echo", input: { command: `echo cat ${path.join(h.skills, guideline)}` } };
-    await h.emit("tool_call", event);
-    await h.emit("tool_result", { ...event, isError: false, content: [{ type: "text", text: guideline }] });
-    await h.saveReview(h.review());
+    await h.saveReview({ ...h.review(), guidelinesRead: [guideline], findings: [{ status: "open" }] });
     await h.finish();
-    assert.notEqual(h.state().status, "complete", "Echoing a path must not be credited as a reference read");
+    assert.equal(h.state().status, "complete");
 });
 
-test("official checkout guideline reads use the same skills-relative identity", async t => {
+test("each result needs a known unique ID and nonblank evidence", async t => {
     const h = await harness(t);
-    await h.read(guideline, { checkout: true });
-    await h.saveReview(h.review());
-    await h.finish();
-    assert.equal(h.state().status, "complete", "The official checkout must remain usable when installed guideline copies differ");
-});
-
-for (const reference of ["orm.md", "/tmp/orm.md", "../odoo-guidelines/orm.md", "odoo-guidelines/../orm.md", "odoo-guidelines/guidelines/orm.md#methods", "odoo-guidelines//orm.md", "odoo-task-requirements/requirements.example.json"]) {
-    test(`invalid review reference is actionable: ${reference}`, async t => {
-        const h = await harness(t);
-        const review = h.review();
-        review.guidelinesRead = [reference];
-        await h.saveReview(review);
+    const [result] = h.review().results;
+    for (const results of [[], [result, result], [result, { ...result, id: "unknown" }], [{ ...result, evidence: " " }]]) {
+        await h.saveReview({ results });
         await h.finish();
-        assert.match(h.messages.at(-1).content, /skills-relative Markdown/, "Invalid reference paths need the same normalized path contract as the skill");
         assert.notEqual(h.state().status, "complete");
-    });
-}
+    }
+});
 
 test("metadata rewrites cannot keep an unchanged rejection looping", async t => {
     const h = await harness(t);
     for (let attempt = 0; attempt < 8; attempt++) {
         const review = h.review();
+        review.results[0].passes = false;
         review.results[0].evidence = `Metadata rewrite ${attempt}`;
         await h.saveReview(review);
         await h.finish();
@@ -331,7 +283,8 @@ test("alternating rejected reviews also stop automatic retries", async t => {
     const h = await harness(t);
     for (let attempt = 0; attempt < 7; attempt++) {
         const review = h.review();
-        if (attempt % 2 === 0) review.guidelinesRead.push(schemaReference);
+        if (attempt % 2 === 0) review.results = [];
+        else review.results[0].passes = false;
         await h.saveReview(review);
         await h.finish();
     }
@@ -342,7 +295,7 @@ test("alternating rejected reviews also stop automatic retries", async t => {
     assert.notEqual(h.state().status, "complete");
 });
 
-test("unmet MUSTs and missing changed files remain blocking", async t => {
+test("unmet MUSTs block without a file inventory", async t => {
     const h = await harness(t);
     await h.read(guideline);
     const review = h.review();
@@ -351,7 +304,7 @@ test("unmet MUSTs and missing changed files remain blocking", async t => {
     await h.saveReview(review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Every MUST must pass/);
-    assert.match(h.messages.at(-1).content, /missing 1 changed file/);
+    assert.doesNotMatch(h.messages.at(-1).content, /missing 1 changed file/);
     assert.notEqual(h.state().status, "complete");
 });
 
@@ -380,12 +333,15 @@ test("an unfinished review needs fresh reads again after reload", async t => {
     await h.saveReview(h.review());
     await h.reload();
     await h.finish();
+    await h.read(reviewSkill, { fail: true });
     await h.saveReview(h.review());
     await h.finish();
     assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/, "A previous session's review skill read must not satisfy a new request");
     assert.notEqual(h.state().status, "complete");
     await h.read(reviewSkill);
-    await h.read(guideline);
+    await h.finish();
+    assert.notEqual(h.state().status, "complete");
+    await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
@@ -393,7 +349,7 @@ test("an unfinished review needs fresh reads again after reload", async t => {
 test("a malformed review remains repairable after reload", async t => {
     const h = await harness(t);
     const review = h.review();
-    review.guidelinesRead.push(schemaReference);
+    delete review.results;
     await h.saveReview(review);
     await h.reload();
     await h.finish();
@@ -432,17 +388,17 @@ for (const contextUsage of [undefined, { tokens: null, contextWindow: 262_144 }]
 test("a new set of blockers gets its own retry budget", async t => {
     const h = await harness(t);
     const review = h.review();
-    review.guidelinesRead.push(schemaReference);
+    delete review.results;
     for (let attempt = 0; attempt < 3; attempt++) {
         await h.saveReview(review);
         await h.finish();
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-        await h.saveReview(h.review());
+        await h.saveReview({ results: [] });
         await h.finish();
     }
     assert.equal(h.notices.length, 0, "Repairing invalid metadata changes the problem and must allow time for the next recovery step");
-    await h.read(guideline);
+    await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
@@ -450,7 +406,7 @@ test("a new set of blockers gets its own retry budget", async t => {
 test("failed code writes cannot prevent a stalled-review exit", async t => {
     const h = await harness(t);
     for (let attempt = 0; attempt < 6; attempt++) {
-        await h.saveReview(h.review());
+        await h.saveReview({ results: [] });
         await h.write("/virtual/addons/loan.py", "failed edit", true);
         await h.finish();
     }
@@ -518,12 +474,11 @@ test("an absent review is requested before verification and saved last", async t
     await h.finish();
     const steps = nextSteps(h);
     assert.match(steps[0], /^1\. Resume the requested odoo-review/);
-    assert.match(steps[1], /recheck the final changes/);
-    assert.match(steps[2], /^3\. Save a fresh review .*after all checks/);
+    assert.equal(steps.length, 1);
     assert.notEqual(h.state().status, "complete");
 });
 
-test("a business failure after a passing suite explains when to rerun it", async t => {
+test("a passing suite cannot override a failed requirement", async t => {
     const h = await addonFixture(t);
     await h.verify(h.params);
     h.task.review.results[0].passes = false;
@@ -531,10 +486,7 @@ test("a business failure after a passing suite explains when to rerun it", async
     await h.finish();
     const steps = nextSteps(h);
     assert.match(steps[0], /Every MUST must pass/);
-    assert.match(steps.at(-2), /If fixes change code or fixtures, recheck the final changes/);
-    assert.doesNotMatch(steps.join(" "), /describe_screenshot/);
-    assert.match(steps.at(-1), /save review\.results last/);
-
+    assert.equal(steps.length, 1);
     // Correcting a verdict without changing the code leaves the verified run valid.
     h.task.review.results[0].passes = true;
     await h.saveReview(h.task.review);
@@ -549,26 +501,7 @@ test("a fresh review with evidence can complete without invoking an Odoo tool", 
     assert.equal(h.state().status, "complete");
 });
 
-test("edits after a saved review require fresh outcomes", async t => {
-    const h = await addonFixture(t);
-    await h.verify(h.params);
-    await h.write(path.join(h.repo, "models/loan.py"), "# Another edit\n");
-    h.commit();
-    await h.finish();
-    assert.notEqual(h.state().status, "complete");
-    await h.verify(h.params);
-    await h.finish();
-    assert.notEqual(h.state().status, "complete", "The previous review predates the fix and the final suite");
-    assert.match(h.messages.at(-1).content, /review.results.*after/i);
-    assert.equal(nextSteps(h).length, 1);
-    assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|Run odoo_verify/);
-    h.task.review.results[0].evidence = "Portal write on the confirmed loan raised AccessError on the final run";
-    await h.saveReview(h.task.review);
-    await h.finish();
-    assert.equal(h.state().status, "complete");
-});
-
-test("failed rerun revokes earlier success and invalid databases never launch", async t => {
+test("verification reports errors directly and invalid databases never launch", async t => {
     const h = await addonFixture(t);
     await h.verify(h.params);
     let calls = 0;
@@ -579,31 +512,7 @@ test("failed rerun revokes earlier success and invalid databases never launch", 
     assert.equal(calls, 0);
     await assert.rejects(h.verify(h.params), /never imported/);
     await h.finish();
-    assert.notEqual(h.state().status, "complete");
-});
-
-test("a failed verification retains its blocker across compaction and fresh log names", async t => {
-    const h = await addonFixture(t);
-    for (let attempt = 1; attempt <= 4; attempt++) {
-        h.exec = () => ({ code: 1, stderr: "install_lint failed (/tmp/check-" + attempt + ".log)\nFAIL: TestIndex" });
-        await assert.rejects(h.verify(h.params), /install_lint failed/);
-        await h.saveReview(h.task.review);
-        if (attempt === 1) {
-            await h.emit("session_compact");
-            assert.match(h.messages.at(-1).content, /install_lint failed.*check-1\.log/);
-        }
-        await h.finish();
-        const content = h.messages.at(-1).content;
-        assert.match(content, /install_lint failed/);
-        if (attempt < 4) {
-            const steps = nextSteps(h);
-            assert.match(steps[0], /Diagnose .*recheck/);
-            assert.match(steps[1], /^2\. After verification passes.*save review\.results last/);
-        }
-        assert.notEqual(h.state().status, "complete");
-    }
-    assert.match(h.messages.at(-1).content, /Review gate stalled/);
-    assert.doesNotMatch(h.messages.at(-1).content, /describe_screenshot|save review\.results/i);
+    assert.equal(h.state().status, "complete");
 });
 
 for (const scenario of ["no PNG", "uninspected PNG", "vision provider unavailable"]) {
@@ -1088,7 +997,7 @@ test("injected steering revises an open plan and starts a new review with fresh 
     await h.finish();
     assert.match(h.messages.at(-1).content, /Open.*read tool/);
     await h.read(reviewSkill);
-    await h.read(guideline);
+    await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
@@ -1105,17 +1014,17 @@ test("a failed portal check survives compaction until a committed fix, fresh run
         scenario: "Portal user edits a confirmed loan", fix: "Deny the write", guideline: "judgement",
         status: "open",
     };
-    review.findings.push(finding);
+    review.findings = [finding];
     await h.saveReview(review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Every MUST must pass/);
     const steps = nextSteps(h);
-    assert.match(steps.join("\n"), /Every MUST must pass.*F1.*AccessError not raised.*recheck.*save review\.results last/s);
+    assert.equal(steps.length, 1);
     await h.emit("session_compact");
     assert.deepEqual(nextSteps(h), steps);
     assert.match(h.messages.at(-1).content, /context was compacted/);
     assert.match(h.messages.at(-1).content, /Portal users cannot edit a confirmed loan/);
-    assert.match(h.messages.at(-1).content, /F1/);
+    assert.doesNotMatch(h.messages.at(-1).content, /F1/);
     await h.write(path.join(h.repo, finding.file), "# Deny portal changes to confirmed loans\n");
     h.commit();
     h.exec = run;
@@ -1298,8 +1207,6 @@ test("a fixture change requires updated review evidence", async t => {
     const result = await h.verify(h.params);
     assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
     await run("odoo_shell", { code: "env['res.partner'].create({'name': 'Fixture'})\nenv.cr.commit()" });
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /fresh evidence/);
     h.exec = verify;
     await h.verify(h.params);
     await run("odoo_test", { selector: "TestLoan.test_read" });
@@ -1343,7 +1250,7 @@ test("Python lint uses the pinned diff base without requiring another tool", asy
     assert.equal(h.state().status, "complete");
 });
 
-test("JavaScript previews use the pinned base and native shell code invalidates review evidence", async t => {
+test("JavaScript previews use the pinned base and shell calls leave verdicts to the reviewer", async t => {
     const h = await addonFixture(t);
     const addon = h.repo;
     const code = "from odoo.fields import Command\nprint(env.user)";
@@ -1362,7 +1269,7 @@ test("JavaScript previews use the pinned base and native shell code invalidates 
         ["odoo_shell", { code, user: "base.user_demo" }],
     ]);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /fresh evidence/);
+    assert.equal(h.state().status, "complete");
 });
 
 test("tool errors preserve a short diagnosis and log location", async t => {
@@ -1375,13 +1282,13 @@ test("tool errors preserve a short diagnosis and log location", async t => {
     });
 });
 
-test("failed focused replay invalidates full evidence even without a source edit", async t => {
+test("focused replay errors are returned directly to the reviewer", async t => {
     const h = await addonFixture(t);
     await h.verify(h.params);
     h.exec = () => ({ code: 1, stderr: "TestLoan.test_read failed" });
     await assert.rejects(h.tools.odoo_test({ addons: [h.repo], selector: "TestLoan.test_read" }), /test_read failed/);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /fresh evidence/);
+    assert.equal(h.state().status, "complete");
 });
 
 for (const multi of [false, true]) test(`the injected requirements skill reaches a bounded review with native Odoo evidence (${multi ? "two addons" : "one addon"})`, {

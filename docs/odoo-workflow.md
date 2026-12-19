@@ -30,7 +30,9 @@ The sandbox mounts `/home/ubuntu/.pi` and `/home/ubuntu/src/odoo`, so a symlink 
 repo would dangle inside it. The agent can edit both locations (read-write mounts), so after a
 session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGENTS.md /home/ubuntu/src/odoo/AGENTS.md`.
 
-`describe_screenshot` models can be overridden with
+`describe_screenshot` tries `kilo/nvidia/nemotron-3.5-super-vl:free` first,
+then `codex-lb/gpt-6.2-sol`. Configure the image-capable `codex-lb` model
+and credentials in Pi's model registry. Override the order with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
 
 ## Running Odoo operations
@@ -193,7 +195,7 @@ This is trusted Python with process privileges. Stay within the task database
 and avoid filesystem edits, secrets and external effects. The shell rolls back
 pending changes on exit. Explicit commits and external effects persist.
 Use `env.cr.commit()` only to keep intended QA data. Run code before final
-verification because it invalidates review evidence.
+verification so the checks reflect any changes to fixtures.
 
 Pi exposes the operation schemas directly. An injected task adds a short workflow
 section and routes recognized Bash launches of native commands, scripts and
@@ -309,12 +311,10 @@ history. Move any separate acceptance criteria into requirements, planning
 reads into scope and assumptions into changes. Remove `commitPlan`, order requirements by
 dependency and reset `review` to null.
 
-The skill, schema and review gate share one review contract. `review.guidelinesRead`
-contains normalized skills-relative Markdown paths, including the skill directory
-(for example `odoo-guidelines/guidelines/orm.md`), without section anchors. During
-review use successful `read` tool calls; shell commands are not freshness evidence.
-Reads from installed skills or the official checkout's `skills/` directory count
-under the same relative path. `ODOO_SKILLS_DIR` can override that checkout directory.
+After the gate requests review, use Pi's `read` tool to open `odoo-review/SKILL.md`
+and follow it. The skill directs the review. The gate checks for that read and
+one passing result with evidence per requirement in `review.results`.
+It does not track guideline reads, findings, file lists or tool outcomes.
 
 Repeated identical problems
 without successful code edits stop automatic retries after three recurrences, even
@@ -327,8 +327,8 @@ did not pass. Inject `odoo-task-requirements` again to resume review.
 The ordered requirements are the implementation plan. Implement and verify
 the first unfinished requirement, record its ID and outcome in `changes`,
 then commit in a separate shell batch. Group requirements only when they
-must change together. The gate checks the review against the requirements
-and changed files independently of progress notes and commit hashes.
+must change together. The gate checks the results against the requirements
+independently of progress notes and commit hashes.
 
 After a commit, Pi retains **zero preceding conversation entries** in active
 context. A short instruction directs it to the workspace rules, bound contract
