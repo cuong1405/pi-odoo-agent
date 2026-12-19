@@ -257,10 +257,11 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
-  return `Before finishing, review your own work first. Open ${REVIEW_SKILL_MD} now with the read tool and follow it fully.
-Review the full diff from the contract base and commit verified fixes. Run odoo_verify with all contract addons in order, the shared database and applicable browser tests.
-Confirm fresh installation, populated upgrade, baseline records, suite and applicable HOOT and browser results. Reuse valid results for unchanged work. Report skipped checks and cite logs.
-In ${requirementsFile}, update only review.results using ${REQUIREMENTS_SCHEMA}. Record each ID's passes verdict and concrete evidence, including findings and unresolved blockers. Every MUST and SHOULD must pass.`;
+  return `Use read to open AGENTS.md, ${requirementsFile} and ${REVIEW_SKILL_MD}.
+Follow odoo-review. Check the full diff from base.commit against every requirement.
+Run odoo_verify on all contract addons in order, including applicable browser tests.
+If either requires code changes, record them in changes, add missing checks or requirements and set review to null. Resume implementation and commit verified fixes.
+Otherwise, save each ID's passes verdict and concrete evidence in review.results per ${REQUIREMENTS_SCHEMA}.`;
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);
@@ -349,7 +350,6 @@ export default function (pi: ExtensionAPI) {
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
-  let outbox: { content: string; requestFile?: string } | undefined; // delivered when the agent settles
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
@@ -385,7 +385,6 @@ export default function (pi: ExtensionAPI) {
     editSnapshot = -1;
     problemRetries.clear();
     stalledReported = false;
-    outbox = undefined;
   };
 
   const clearSkillInvocation = () => {
@@ -422,7 +421,7 @@ export default function (pi: ExtensionAPI) {
   // Only a successful script that saved this file during the injected turn
   // may use the same one-time revision permission as edit/write.
   const syncPlan = (authorized = false) => {
-    if (!plan || reviewRequested || task.status === "complete") return;
+    if (!plan || task.status === "complete") return;
     const revision = fileRevision(plan.file);
     if (revision === lastPlanRevision) return;
     const current = readTask(plan.file);
@@ -521,8 +520,10 @@ export default function (pi: ExtensionAPI) {
       }
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
-      if (plan?.file === file && plan.digest === digest && reviewRequested) return;
-      if (reviewRequested) return { block: true, reason: "The contract is frozen for review. In the requirements file, update only the review field." };
+      if (reviewRequested && next.review !== null) {
+        if (plan?.file === file && plan.digest === digest) return;
+        return { block: true, reason: "Keep the contract intact when submitting verdicts. Set review to null before adding checks or requirements." };
+      }
       if (!trackRequirementsWrites && plan?.file !== file) {
         return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
@@ -539,7 +540,7 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName === "bash") {
       const started = scriptStarts.get(event.toolCallId);
       const tracked = scriptStarts.delete(event.toolCallId);
-      if (!plan || reviewRequested) return;
+      if (!plan) return;
       const revision = fileRevision(plan.file);
       if (event.isError) {
         // A later read-only command must not adopt a partially written plan.
@@ -626,7 +627,7 @@ export default function (pi: ExtensionAPI) {
     const { problems, task: current, review } = checkReview(requirementsFile, revisionAtRead, staleReviews());
     const changedContract = current && contractDigest(current) !== plan?.digest;
     if (changedContract) {
-      problems.unshift("Restore the original contract. In the requirements file, update only the review field.");
+      problems.unshift("Restore the original contract. Set review to null before adding checks or requirements.");
     }
     if (!current || changedContract) return { problems, review };
 
@@ -668,19 +669,28 @@ export default function (pi: ExtensionAPI) {
       };
     }
 
-    const roots = reposEdited(ctx.cwd);
-    if (!reviewRequested) syncPlan();
-    const isRequest = !reviewRequested;
-    let problems: string[];
-    if (isRequest) {
-      problems = [reviewRequest(requirementsFile)];
-    } else {
-      const checked = reviewFollowUp(roots, requirementsFile);
-      problems = checked.problems;
-      if (!problems.length && checked.review) {
-        markComplete(requirementsFile, checked.review);
-        return undefined;
+    syncPlan();
+    if (!reviewRequested) {
+      clearSkillInvocation();
+      reviewRequested = true;
+      if (task.status === "reopened") {
+        const prior = readTask(requirementsFile)?.review;
+        if (prior) reviewAtRequest = jsonDigest(prior);
       }
+      return {
+        entries: [
+          ...event.entries,
+          { type: "compaction" as const, firstKeptEntryId: null, summary: "Review the task independently." },
+          { type: "custom_message" as const, customType: "review-gate", content: reviewRequest(requirementsFile), display: true },
+        ],
+        continue: true,
+      };
+    }
+
+    const { problems, review } = reviewFollowUp(reposEdited(ctx.cwd), requirementsFile);
+    if (!problems.length && review) {
+      markComplete(requirementsFile, review);
+      return;
     }
 
     const problemKey = JSON.stringify([...problems].sort());
@@ -705,28 +715,13 @@ export default function (pi: ExtensionAPI) {
         continue: true,
       };
     }
-    const content = isRequest ? problems[0] : nextSteps(problems);
-    outbox = { content, requestFile: isRequest ? requirementsFile : undefined };
-    return undefined;
+    return {
+      entries: [...event.entries, { type: "custom_message" as const, customType: "review-gate", content: nextSteps(problems), display: true }],
+      continue: true,
+    };
   });
 
-  pi.on("agent_settled", event => {
-    clearSkillInvocation();
-    const msg = outbox;
-    outbox = undefined;
-    if (!inTask() || !msg || event.aborted) return;
-    if (msg.requestFile) {
-      reviewRequested = true;
-      if (task.status === "reopened") {
-        const review = readTask(msg.requestFile)?.review;
-        if (review) reviewAtRequest = jsonDigest(review);
-      }
-    }
-    pi.sendMessage(
-      { customType: "review-gate", content: msg.content, display: true },
-      { triggerTurn: true },
-    );
-  });
+  pi.on("agent_settled", clearSkillInvocation);
 
   const resumeText = () => {
     const file = currentFile();
@@ -741,6 +736,8 @@ export default function (pi: ExtensionAPI) {
     if (!inTask() || task.status === "complete" || !feature.finish(plan?.addons[0])) return;
     if (ctx.signal?.aborted || event.outcome !== "completed" || !event.toolResults.length ||
         event.entries.some(entry => entry.type === "compaction")) return;
+    // A correction commit ends the current review. The next settlement starts a fresh one.
+    if (reviewRequested) resetReview();
     // Pi's null cut discards all preceding entries, including older summaries.
     return { entries: [...event.entries, {
       type: "compaction" as const, firstKeptEntryId: null,

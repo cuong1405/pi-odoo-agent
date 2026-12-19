@@ -304,9 +304,10 @@ Pi can revise the scope map while retaining existing guideline references. Each
 accepted update protects the added requirements and checks through reload.
 Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
 
-The gate freezes the business requirements for review. Save the review after the final checks. The gate checks the saved
-file, including reviews saved by allowed scripts. Code fixes need fresh checks
-and a new submission, with no extra JSON fields.
+If review or verification requires code changes, record the issue in `changes`,
+add missing checks or requirements and set `review` to null. Preserve existing
+commitments. Implement, test and commit each fix as usual. When implementation
+ends, the gate starts a fresh review of the full diff.
 
 Install the extension, the full requirements skill directory, and `AGENTS.md`
 together. To resume an older contract, inject the skill and rewrite the bound
@@ -339,10 +340,10 @@ context. Every commit uses the same reminder to reread the workspace rules
 and contract, check Git and verification logs, and finish outstanding task
 changes before continuing.
 
-A commit is the only routine automatic compaction trigger for a managed
-task. Token counts, review continuations and provider retries never trigger
-one. Pi can still recover from an actual context overflow, and the user
-can request manual compaction.
+Each fresh review also clears the implementation context and supplies the
+contract, schema and review skill paths. Follow-up requests within that review
+retain context. Token thresholds and provider retries do not trigger compaction.
+Manual compaction and context overflow recovery remain available.
 
 After compaction, Pi must reread the workspace `AGENTS.md` and the active
 requirements file when present. The gate reminds Pi without blocking edits.

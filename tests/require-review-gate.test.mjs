@@ -194,7 +194,7 @@ async function harness(t, {
     if (planning) return h;
     await h.write(path.join(repo, "models/loan.py"), "# Migration fixture\n");
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/, "Starting an edited task must request a review before accepting evidence");
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/, "Starting an edited task must request a review before accepting evidence");
     await h.read(reviewSkill);
     return h;
 }
@@ -239,7 +239,7 @@ test("a results-only review needs no guideline or file inventory", async t => {
     const request = h.messages.at(-1).content;
     assert.match(request, /odoo-review\/SKILL\.md/);
     assert.match(request, /odoo_verify.*browser tests/);
-    assert.match(request, /review\.results.*passes.*evidence/);
+    assert.match(request, /passes.*evidence.*review\.results/);
     await h.saveReview({ results: h.review().results });
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -748,7 +748,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [...h.task.requirements, ...h.task.requirements] })), /Duplicate requirement/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
     await h.finish();
-    assert.match(await h.editPlan('"priority":"must"', '"priority":"should"'), /frozen for review/);
+    assert.match(await h.editPlan('"priority":"must"', '"priority":"should"'), /Keep contract requirement/);
 });
 
 test("overlapping plan edits cannot overwrite a newly accepted check", async t => {
@@ -921,7 +921,7 @@ test("verification before review does not replace the review request", async t =
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.verify(h.params);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.saveReview(h.task.review);
@@ -985,7 +985,7 @@ test("a mention cannot start a new contract and a failed planning write can be r
     assert.equal(await h.write(h.file, content), undefined);
     assert.equal(h.entries.at(-1).data.plan.file, h.file);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
 });
 
 test("injected steering revises an open plan and starts a new review with fresh reads", async t => {
@@ -999,7 +999,7 @@ test("injected steering revises an open plan and starts a new review with fresh 
     h.task.review = null;
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
     await h.saveReview(h.review());
     await h.finish();
     assert.match(h.messages.at(-1).content, /Open.*read tool/);
@@ -1009,42 +1009,47 @@ test("injected steering revises an open plan and starts a new review with fresh 
     assert.equal(h.state().status, "complete");
 });
 
-test("a failed portal check survives compaction until a committed fix, fresh run and review", async t => {
-    const h = await addonFixture(t);
-    const { review, ...original } = structuredClone(h.task);
-    const run = h.exec;
-    h.exec = () => ({ code: 1, stderr: "test_portal_write_denied: AccessError not raised" });
-    await assert.rejects(h.verify(h.params), /AccessError not raised/);
-    review.results[0] = { id: "1", passes: false, evidence: "The portal user edited a confirmed loan." };
-    const finding = {
-        id: "F1", file: "models/loan.py", location: "write", defect: "Portal edit accepted",
-        scenario: "Portal user edits a confirmed loan", fix: "Deny the write", guideline: "judgement",
-        status: "open",
-    };
-    review.findings = [finding];
-    await h.saveReview(review);
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /Every MUST must pass/);
-    const steps = nextSteps(h);
-    assert.equal(steps.length, 1);
-    await h.emit("session_compact");
-    assert.doesNotMatch(h.messages.at(-1).content, /Next steps|Edit only review/);
-    assert.match(h.messages.at(-1).content, /context was compacted/);
-    assert.match(h.messages.at(-1).content, /Git status/);
-    assert.doesNotMatch(h.messages.at(-1).content, /F1/);
-    await h.write(path.join(h.repo, finding.file), "# Deny portal changes to confirmed loans\n");
-    h.commit();
-    h.exec = run;
-    await h.verify(h.params);
-    finding.status = "fixed";
-    review.results[0] = { id: "1", passes: true, evidence: "test_portal_write_denied raised AccessError and the loan stayed confirmed." };
-    await h.saveReview(review);
-    await h.finish();
-    assert.equal(h.state().status, "complete");
-    const { review: recorded, ...finalPlan } = JSON.parse(readFileSync(h.file));
-    assert.deepEqual(finalPlan, original);
-    assert.deepEqual(recorded.findings, [finding]);
-});
+for (const origin of ["review finding", "verification failure"]) {
+    test(`${origin} updates the contract, commits normally and requires a fresh review`, async t => {
+        const h = await addonFixture(t);
+        const run = h.exec;
+        if (origin === "verification failure") {
+            h.exec = () => ({ code: 1, stderr: "test_portal_write_denied: AccessError not raised" });
+            await assert.rejects(h.verify(h.params), /AccessError not raised/);
+        }
+
+        h.task.review = null;
+        h.task.changes.push(`${origin}: portal edit accepted on a confirmed loan`);
+        h.task.requirements[0].checks.push("Confirm the portal write is denied and the saved value is unchanged.");
+        if (origin === "review finding") {
+            assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+        } else {
+            await h.scriptPlan(h.task);
+        }
+        const weaker = structuredClone(h.task);
+        weaker.requirements[0].checks.pop();
+        assert.match(await h.write(h.file, JSON.stringify(weaker)), /Keep contract requirement/);
+
+        await h.write(path.join(h.repo, "models/loan.py"), "# Deny portal changes to confirmed loans\n");
+        await h.emit("tool_call", { toolName: "bash", toolCallId: "fix", input: { command: "git commit" } });
+        h.commit();
+        const checkpoint = await h.emit("turn_end", toolBoundary(h));
+        assert.equal(checkpoint.entries[1].customType, "task-resume");
+        assert.doesNotMatch(checkpoint.entries[1].content, /odoo-review/);
+        const fresh = await h.finish();
+        assert.equal(fresh.entries[0].firstKeptEntryId, null);
+        assert.equal(fresh.entries[1].customType, "review-gate");
+        await h.finish();
+        assert.match(h.messages.at(-1).content, /Open.*read tool/, "The earlier review read must expire");
+        await h.read(reviewSkill);
+        h.exec = run;
+        await h.verify(h.params);
+        await h.saveReview(h.review());
+        await h.finish();
+        assert.equal(h.state().status, "complete");
+        assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+    });
+}
 
 test("normal prompts and recovery cannot resume an open task or record new work", async t => {
     const h = await harness(t);
@@ -1064,7 +1069,7 @@ test("normal prompts and recovery cannot resume an open task or record new work"
     assert.equal(h.compactions, 0);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
 });
 
 test("idle compaction never queues a task reminder for the next user prompt", async t => {
@@ -1512,6 +1517,28 @@ function toolBoundary(h) {
     return { outcome: "completed", entries: [], toolResults: [messages[2]], context: { contextEntries } };
 }
 
+test("fresh review drops implementation history once and keeps follow-up context", async t => {
+    const h = await harness(t, { planning: true });
+    const { SessionManager } = await import(agent);
+    const session = SessionManager.inMemory();
+    for (const entry of toolBoundary(h).context.contextEntries) session.appendMessage(entry.messages[0]);
+    const step = await h.finish();
+    assert.equal(step.continue, true);
+    const [reset, request] = step.entries;
+    assert.equal(reset.type, "compaction");
+    assert.equal(reset.firstKeptEntryId, null);
+    session.appendCompaction(reset.summary, reset.firstKeptEntryId, 100);
+    session.appendCustomMessageEntry(request.customType, request.content, request.display);
+    const active = session.buildSessionProjection().entries.map(e => e.sourceEntry);
+    assert.deepEqual(active.map(e => e.type), ["compaction", "custom_message"]);
+    assert.doesNotMatch(JSON.stringify(active), /old instructions|a{500}/);
+    assert.ok(request.content.includes(h.file));
+    assert.match(request.content, /set review to null.*resume implementation/i);
+    assert.ok(request.content.includes(schemaReference));
+    const retry = await h.finish();
+    assert.deepEqual(retry.entries.map(e => e.type), ["custom_message"]);
+});
+
 test("a full context without a commit never triggers a managed checkpoint", async t => {
     const h = await harness(t, { planning: true, contextTokens: 524_288, contextWindow: 524_288 });
     const turn = toolBoundary(h);
@@ -1530,7 +1557,7 @@ test("compaction reminds without blocking edits or weakening review protections"
     const edit = target => h.emit("tool_call", { toolName: "edit", input: { path: target } });
     assert.equal(await edit(path.join(h.repo, "model.py")), undefined);
     assert.match((await edit("/virtual/unrelated.py")).reason, /Edit only/);
-    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Changed" })), /frozen/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Changed" })), /Keep contract field/);
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), undefined);
 });
 
@@ -1591,7 +1618,7 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     git("checkout", "-q", "--detach", "HEAD~1");
     assert.equal(await h.emit("turn_end", turn), undefined);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
     await h.read(reviewSkill);
     await shell();
     git("commit", "--allow-empty", "-qm", "Review fix");
@@ -1601,7 +1628,10 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     assert.match(reminder.content, /If all requirements are implemented and committed, end the turn immediately\.$/);
     assert.match(reminder.content, /Git status.*commit outstanding verified task changes/);
     assert.doesNotMatch(reminder.content, /Edit only review|Continue odoo-review/);
-    await h.read(guideline);
+    const fresh = await h.finish();
+    assert.equal(fresh.entries[0].type, "compaction");
+    assert.equal(fresh.entries[1].customType, "review-gate");
+    await h.read(reviewSkill);
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete", "Review passes from the requirements alone");
@@ -1629,7 +1659,7 @@ test("script corrections to progress cannot strand the gate on an earlier featur
     await h.reload();
     assert.equal(h.entries.at(-1).data.plan.digest, digest);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /review your own work first/);
+    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.scriptPlan({ ...updated, review: h.review() });
