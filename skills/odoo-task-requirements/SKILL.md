@@ -15,7 +15,8 @@ with underscores. Read the [schema](requirements.schema.json) and
 On resume or after compaction, reopen AGENTS.md, the bound contract and
 applicable skills. Check Git status, commits, source and verification logs.
 Reconcile interrupted updates before continuing. Use summaries only to locate
-evidence. If review is active, resume the review directly.
+evidence. Verify and commit any remaining task-owned changes before moving on.
+Preserve unrelated work.
 
 ## Plan the whole task
 
@@ -70,7 +71,8 @@ and save the full revision with stable IDs, the reason and `review: null`.
 ## Review the complete task
 
 On each gate request, reopen `odoo-review/SKILL.md` with the read tool and
-follow it fully. Update only `review` after the final checks. Save one entry
+follow it fully. Commit verified fixes. In the requirements file, update only
+`review` after the final checks. Save one entry
 in `review.results` per requirement ID with `passes` and concrete `evidence`.
 Every MUST and SHOULD must pass.
 

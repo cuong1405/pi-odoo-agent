@@ -1021,9 +1021,9 @@ test("a failed portal check survives compaction until a committed fix, fresh run
     const steps = nextSteps(h);
     assert.equal(steps.length, 1);
     await h.emit("session_compact");
-    assert.deepEqual(nextSteps(h), steps);
+    assert.doesNotMatch(h.messages.at(-1).content, /Next steps|Edit only review/);
     assert.match(h.messages.at(-1).content, /context was compacted/);
-    assert.match(h.messages.at(-1).content, /Portal users cannot edit a confirmed loan/);
+    assert.match(h.messages.at(-1).content, /Git status/);
     assert.doesNotMatch(h.messages.at(-1).content, /F1/);
     await h.write(path.join(h.repo, finding.file), "# Deny portal changes to confirmed loans\n");
     h.commit();
@@ -1580,6 +1580,12 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     await h.finish();
     assert.match(h.messages.at(-1).content, /review your own work first/);
     await h.read(reviewSkill);
+    await shell();
+    git("commit", "--allow-empty", "-qm", "Review fix");
+    const duringReview = await h.emit("turn_end", turn);
+    assert.deepEqual(duringReview.entries, result.entries);
+    assert.match(reminder.content, /Git status.*commit outstanding verified task changes/);
+    assert.doesNotMatch(reminder.content, /Edit only review|Continue odoo-review/);
     await h.read(guideline);
     await h.saveReview(h.review());
     await h.finish();

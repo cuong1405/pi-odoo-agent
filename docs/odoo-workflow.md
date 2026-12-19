@@ -331,8 +331,9 @@ must change together. The gate checks the results against the requirements
 independently of progress notes and commit hashes.
 
 After a commit, Pi retains **zero preceding conversation entries** in active
-context. A short instruction directs it to the workspace rules, bound contract
-and next unfinished requirement or active review.
+context. Every commit uses the same reminder to reread the workspace rules
+and contract, check Git and verification logs, and finish outstanding task
+changes before continuing.
 
 A commit is the only routine automatic compaction trigger for a managed
 task. Token counts, review continuations and provider retries never trigger

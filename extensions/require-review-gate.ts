@@ -520,7 +520,7 @@ export default function (pi: ExtensionAPI) {
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
       if (plan?.file === file && plan.digest === digest && reviewRequested) return;
-      if (reviewRequested) return { block: true, reason: "The contract is frozen for review. Edit only review." };
+      if (reviewRequested) return { block: true, reason: "The contract is frozen for review. In the requirements file, update only the review field." };
       if (!trackRequirementsWrites && plan?.file !== file) {
         return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
@@ -624,7 +624,7 @@ export default function (pi: ExtensionAPI) {
     const { problems, task: current, review } = checkReview(requirementsFile, revisionAtRead, staleReviews());
     const changedContract = current && contractDigest(current) !== plan?.digest;
     if (changedContract) {
-      problems.unshift("Restore the original contract. Only review may change during review.");
+      problems.unshift("Restore the original contract. In the requirements file, update only the review field.");
     }
     if (!current || changedContract) return { problems, review };
 
@@ -728,11 +728,10 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const file = currentFile();
-    const reminder = "The context was compacted. " + RESUME +
-      "\nUse read to reopen AGENTS.md" + (file ? " and " + file : "") + ". Finish any truncated reads.";
-    if (!file) return reminder;
-    if (reviewRequested) return reminder + " Continue odoo-review. Edit only review.";
-    return reminder + " Reopen odoo-task-requirements/SKILL.md. Use changes to find the first unfinished requirement in order.";
+    return "The context was compacted. " + RESUME +
+      "\nUse read to reopen AGENTS.md, odoo-task-requirements/SKILL.md" +
+      (file ? " and " + file : "") + ". Finish any truncated reads." +
+      " Check Git status, the latest commit and verification logs. Finish and commit outstanding verified task changes before moving to the first unfinished requirement.";
   };
 
   pi.on("turn_end", (event, ctx) => {
@@ -742,7 +741,7 @@ export default function (pi: ExtensionAPI) {
     // Pi's null cut discards all preceding entries, including older summaries.
     return { entries: [...event.entries, {
       type: "compaction" as const, firstKeptEntryId: null,
-      summary: "Changes committed. Load only what the next unfinished requirement or active review needs.",
+      summary: "Changes committed. Load only what the next step needs.",
     }, {
       type: "custom_message" as const, customType: "review-gate", content: resumeText(), display: true,
     }] };
@@ -755,9 +754,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
-    const file = currentFile();
-    const steps = reviewRequested && file ? reviewFollowUp(reposEdited(ctx.cwd), file).problems : [];
-    const content = resumeText() + (steps.length ? "\n\n" + nextSteps(steps) : "");
-    pi.sendMessage({ customType: "review-gate", content, display: true }, { deliverAs: "steer" });
+    pi.sendMessage({ customType: "review-gate", content: resumeText(), display: true }, { deliverAs: "steer" });
   });
 }
