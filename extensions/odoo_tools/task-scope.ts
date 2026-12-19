@@ -39,7 +39,7 @@ export function trackTask(pi: ExtensionAPI, tool: TaskTool) {
     clearSteering?.();
     if (event.messageType === "user") user(event.prompt, ctx);
     else {
-      active = canContinue && ["review-gate", "auto-recover"].includes(event.message.customType);
+      active = canContinue && ["task-resume", "review-gate", "auto-recover"].includes(event.message.customType);
       canContinue = active;
     }
     runActive = active;

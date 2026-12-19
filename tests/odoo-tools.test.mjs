@@ -267,7 +267,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.doesNotMatch(tool.promptGuidelines.join(" "), /check-diff|action=|mode=|selector=/);
     }
     assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
-    for (const custom of ["review-gate", "auto-recover"]) {
+    for (const custom of ["task-resume", "review-gate", "auto-recover"]) {
         assert.equal(h.start("", undefined, custom), section);
         assert.equal(h.bash("odoo-bin -u demo").block, true);
     }

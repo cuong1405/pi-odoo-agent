@@ -694,6 +694,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.emit("session_compact");
+    assert.equal(h.messages.at(-1).customType, "task-resume");
     assert.match(h.messages.at(-1).content, /first unfinished requirement/);
     await h.reload();
     for (const remove of [
@@ -1596,6 +1597,8 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     git("commit", "--allow-empty", "-qm", "Review fix");
     const duringReview = await h.emit("turn_end", turn);
     assert.deepEqual(duringReview.entries, result.entries);
+    assert.equal(reminder.customType, "task-resume");
+    assert.match(reminder.content, /If all requirements are implemented and committed, end the turn immediately\.$/);
     assert.match(reminder.content, /Git status.*commit outstanding verified task changes/);
     assert.doesNotMatch(reminder.content, /Edit only review|Continue odoo-review/);
     await h.read(guideline);

@@ -733,7 +733,8 @@ export default function (pi: ExtensionAPI) {
     return "The context was compacted. " + RESUME +
       "\nUse read to reopen AGENTS.md, odoo-task-requirements/SKILL.md" +
       (file ? " and " + file : "") + ". Finish any truncated reads." +
-      " Check Git status, the latest commit and verification logs. Finish and commit outstanding verified task changes before moving to the first unfinished requirement.";
+      " Check Git status, the latest commit and verification logs. Finish and commit outstanding verified task changes before moving to the first unfinished requirement." +
+      " If all requirements are implemented and committed, end the turn immediately.";
   };
 
   pi.on("turn_end", (event, ctx) => {
@@ -745,7 +746,7 @@ export default function (pi: ExtensionAPI) {
       type: "compaction" as const, firstKeptEntryId: null,
       summary: "Changes committed. Load only what the next step needs.",
     }, {
-      type: "custom_message" as const, customType: "review-gate", content: resumeText(), display: true,
+      type: "custom_message" as const, customType: "task-resume", content: resumeText(), display: true,
     }] };
   });
 
@@ -756,6 +757,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
-    pi.sendMessage({ customType: "review-gate", content: resumeText(), display: true }, { deliverAs: "steer" });
+    pi.sendMessage({ customType: "task-resume", content: resumeText(), display: true }, { deliverAs: "steer" });
   });
 }
