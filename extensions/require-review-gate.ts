@@ -482,6 +482,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!inTask()) return;
+    if (event.toolName === "odoo_verify" && !reviewRequested) {
+      return { block: true, reason: "odoo_verify is blocked until the review gate requests it." };
+    }
     if (event.toolName === "bash" && plan && task.status !== "complete") feature.begin(plan.addons[0]);
     if (event.toolName === "bash" && plan && trackRequirementsWrites) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));

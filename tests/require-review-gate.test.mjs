@@ -916,12 +916,15 @@ test("a dependency remains readable but cannot become a target through edits, to
     assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
 });
 
-test("verification before review does not replace the review request", async t => {
+test("managed verification is blocked until the gate requests review", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    await h.verify(h.params);
+    const verify = () => h.emit("tool_call", { toolName: "odoo_verify", input: h.params });
+    assert.equal((await verify()).block, true);
     await h.finish();
     assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
+    assert.equal(await verify(), undefined);
+    await h.verify(h.params);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.saveReview(h.task.review);
@@ -1042,6 +1045,7 @@ for (const origin of ["review finding", "verification failure"]) {
         const checkpoint = await h.emit("turn_end", toolBoundary(h));
         assert.equal(checkpoint.entries[1].customType, "task-resume");
         assert.doesNotMatch(checkpoint.entries[1].content, /odoo-review/);
+        assert.equal((await h.emit("tool_call", { toolName: "odoo_verify", input: h.params })).block, true);
         const fresh = await h.finish();
         assert.equal(fresh.entries[0].firstKeptEntryId, null);
         assert.equal(fresh.entries[1].customType, "review-gate");
@@ -1100,6 +1104,7 @@ test("plain steering cancels a pending review continuation without completing th
 test("unmanaged verification uses only working changes and never submits task evidence", async t => {
     const h = await addonFixture(t);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
+    assert.equal(await h.emit("tool_call", { toolName: "odoo_verify", input: h.params }), undefined);
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     assert.notEqual(head, h.task.base.commit);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
