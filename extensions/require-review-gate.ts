@@ -257,11 +257,9 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
-  return `Use read to open AGENTS.md, ${requirementsFile} and ${REVIEW_SKILL_MD}.
-Follow odoo-review. Check the full diff from base.commit against every requirement.
-Run odoo_verify on all contract addons in order, including applicable browser tests.
-If either requires code changes, record them in changes, add missing checks or requirements and set review to null. Resume implementation and commit verified fixes.
-Otherwise, save each ID's passes verdict and concrete evidence in review.results per ${REQUIREMENTS_SCHEMA}.`;
+  return `Read ${REVIEW_SKILL_MD} and follow it to review every addon in ${requirementsFile}. Look for defects beyond the listed requirements.
+Run odoo_verify and test affected workflows end to end, including browser tests for user-facing flows.
+Record findings in the contract. For fixes, update changes, set review to null and resume implementation. Otherwise, save each requirement's verdict and evidence in review.results.`;
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);

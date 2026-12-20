@@ -341,7 +341,7 @@ and contract, check Git and verification logs, and finish outstanding task
 changes before continuing.
 
 Each fresh review also clears the implementation context and supplies the
-contract, schema and review skill paths. Follow-up requests within that review
+contract and review skill paths. Follow-up requests within that review
 retain context. Token thresholds and provider retries do not trigger compaction.
 Manual compaction and context overflow recovery remain available.
 

@@ -194,7 +194,7 @@ async function harness(t, {
     if (planning) return h;
     await h.write(path.join(repo, "models/loan.py"), "# Migration fixture\n");
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/, "Starting an edited task must request a review before accepting evidence");
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/, "Starting an edited task must request a review before accepting evidence");
     await h.read(reviewSkill);
     return h;
 }
@@ -237,9 +237,10 @@ test("managed tools can run on a clean checkout before a contract exists", async
 test("a results-only review needs no guideline or file inventory", async t => {
     const h = await harness(t);
     const request = h.messages.at(-1).content;
-    assert.match(request, /odoo-review\/SKILL\.md/);
-    assert.match(request, /odoo_verify.*browser tests/);
-    assert.match(request, /passes.*evidence.*review\.results/);
+    assert.match(request, /odoo-review\/SKILL\.md.*review every addon/);
+    assert.match(request, /defects beyond the listed requirements/);
+    assert.match(request, /odoo_verify.*end to end.*browser tests/);
+    assert.match(request, /Record findings.*verdict and evidence.*review\.results/);
     await h.saveReview({ results: h.review().results });
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -921,7 +922,7 @@ test("verification before review does not replace the review request", async t =
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.verify(h.params);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.saveReview(h.task.review);
@@ -985,7 +986,7 @@ test("a mention cannot start a new contract and a failed planning write can be r
     assert.equal(await h.write(h.file, content), undefined);
     assert.equal(h.entries.at(-1).data.plan.file, h.file);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
 });
 
 test("injected steering revises an open plan and starts a new review with fresh reads", async t => {
@@ -999,7 +1000,7 @@ test("injected steering revises an open plan and starts a new review with fresh 
     h.task.review = null;
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
     await h.saveReview(h.review());
     await h.finish();
     assert.match(h.messages.at(-1).content, /Open.*read tool/);
@@ -1069,7 +1070,7 @@ test("normal prompts and recovery cannot resume an open task or record new work"
     assert.equal(h.compactions, 0);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
 });
 
 test("idle compaction never queues a task reminder for the next user prompt", async t => {
@@ -1534,7 +1535,6 @@ test("fresh review drops implementation history once and keeps follow-up context
     assert.doesNotMatch(JSON.stringify(active), /old instructions|a{500}/);
     assert.ok(request.content.includes(h.file));
     assert.match(request.content, /set review to null.*resume implementation/i);
-    assert.ok(request.content.includes(schemaReference));
     const retry = await h.finish();
     assert.deepEqual(retry.entries.map(e => e.type), ["custom_message"]);
 });
@@ -1618,7 +1618,7 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     git("checkout", "-q", "--detach", "HEAD~1");
     assert.equal(await h.emit("turn_end", turn), undefined);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
     await h.read(reviewSkill);
     await shell();
     git("commit", "--allow-empty", "-qm", "Review fix");
@@ -1659,7 +1659,7 @@ test("script corrections to progress cannot strand the gate on an earlier featur
     await h.reload();
     assert.equal(h.entries.at(-1).data.plan.digest, digest);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Check the full diff from base\.commit/);
+    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
     await h.read(reviewSkill);
     await h.read(guideline);
     await h.scriptPlan({ ...updated, review: h.review() });
