@@ -256,7 +256,7 @@ function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Stay within business scope. Challenge technical assumptions.
 Run odoo_verify and test affected workflows end to end.
-Record all findings in review.results before fixes.
+Record all findings in the review.results field in ${requirementsFile} before fixes.
 Default to passes: false. Set passes: true only with evidence of the required business outcome.`;
 }
 

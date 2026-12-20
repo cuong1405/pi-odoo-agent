@@ -34,5 +34,4 @@ Update `scope` as needed. Add discovered business checks.
 Change existing commitments, checks or exclusions only on user injection.
 Keep IDs stable. Record why. Reset `review` to null for contract revisions.
 
-Preserve `review.results` during fixes. Track fixes in `changes`.
 End the turn once all requirements and fixes are committed.
