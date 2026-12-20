@@ -298,10 +298,10 @@ Addon and Git checkout restrictions still apply there. Dependencies outside
 the list remain read-only. Start a fresh contract when
 changing the addon list. The former singular field is no longer accepted.
 
-Record each acceptance criterion once in `requirements`. Map guideline sections
-in `scope`. Append assumptions, corrections and progress to `changes`.
-Pi can revise the scope map while retaining existing guideline references. Each
-accepted update protects the added requirements and checks through reload.
+Record business outcomes and explicit user constraints as MUST requirements.
+Keep acceptance scenarios in `checks`. Record technical decisions, test methods
+and progress in `changes`. Revise the approach and the guideline map in `scope`
+as needed. The gate protects accepted outcomes and checks through reload.
 Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
 
 Check technical assumptions against the task's business outcomes. Before fixing

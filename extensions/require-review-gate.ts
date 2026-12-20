@@ -215,10 +215,6 @@ function checkPlanUpdate(previous: Task, next: Task): void {
       throw new Error(`Keep contract requirement ${original.id} and its checks intact. Add new checks or a new ID.`);
     }
   }
-  const guidelines = new Set(next.scope.flatMap(row => row.guidelines));
-  if (previous.scope.some(row => row.guidelines.some(ref => !guidelines.has(ref)))) {
-    throw new Error("Keep existing contract guideline references when updating scope.");
-  }
   checkScope(next, previous);
 }
 
@@ -319,11 +315,8 @@ const nextSteps = (steps: string[]) =>
   `Next steps, highest priority first:\n${numbered(steps)}`;
 
 const MISSING_REQUIREMENTS =
-  `The review gate cannot run: no task requirements file exists (${LOG_DIR}/<task>_requirements.json, ` +
-  `written with the odoo-task-requirements skill). Do not review and do not keep working. ` +
-  `End your final message by telling the human plainly that the task requirements file was ` +
-  `missing, so the review gate did not run and the work has not been reviewed; then ` +
-  `summarise what you did and what is still unverified.`;
+  `Missing task contract (${LOG_DIR}/<task>_requirements.json). Stop work. ` +
+  `Report what changed, what remains unverified and why the review gate did not run.`;
 
 // ------------------------------------------------------------ extension
 
@@ -708,11 +701,10 @@ export default function (pi: ExtensionAPI) {
     if (idleRuns >= MAX_IDLE_RUNS) {
       stalledReported = true;
       const content = `Review gate stalled: the review did not pass and the task is not complete.\n\n` +
-        `The same problems have recurred ${idleRuns} times without successful code edits. ` +
-        `Rewriting review metadata or repeating failed tool calls does not count as progress.\n\n` +
+        `Same blockers after ${idleRuns} retries without successful code edits.\n\n` +
         `Unresolved:\n${numbered(problems)}\n\n` +
-        `Stop automatic retries. Report the unresolved review and unverified work in your final response; ` +
-        `do not claim completion or change requirements to bypass the gate. Inject odoo-task-requirements again to resume review.`;
+        `Stop retries. Report blockers and unverified work. ` +
+        `Keep requirements intact. Reinject odoo-task-requirements to resume review.`;
       ctx.ui?.notify?.(
         `require-review-gate: review stalled; task remains open. ${problems.join(" | ").slice(0, 400)}`,
         "warning",
@@ -732,11 +724,11 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const file = currentFile();
-    return "The context was compacted. " + RESUME +
+    return RESUME +
       "\nUse read to reopen AGENTS.md, odoo-task-requirements/SKILL.md" +
       (file ? " and " + file : "") + ". Finish any truncated reads." +
-      " Check Git status, the latest commit and verification logs. Finish and commit outstanding verified task changes before moving to the first unfinished requirement." +
-      " Finish outstanding fixes in review.results. Once all requirements and fixes are committed, end the turn.";
+      " Check Git status, latest commit and logs. Commit outstanding verified task changes. Resume the first unfinished requirement." +
+      " Finish outstanding fixes in review.results. End the turn when all work is committed.";
   };
 
   pi.on("turn_end", (event, ctx) => {

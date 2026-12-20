@@ -702,7 +702,6 @@ test("new checks and requirements survive revision, compaction and reload and ne
     for (const remove of [
         plan => plan.requirements.pop(),
         plan => plan.requirements[0].checks.pop(),
-        plan => plan.scope[0].guidelines.pop(),
     ]) {
         const changed = structuredClone(h.task);
         remove(changed);
@@ -738,7 +737,6 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         plan => plan.requirements[0].priority = "should",
         plan => plan.requirements[0].source = "Other requirement",
         plan => plan.scope[0].area = "addons/other/models/lead.py",
-        plan => plan.scope[0].guidelines = [],
     ]) {
         const changed = structuredClone(h.task);
         changed.changes.push("New information");
@@ -952,8 +950,14 @@ test("an in-scope discovery proceeds through verification and review without an 
     assert.equal(h.state().status, "complete");
 });
 
-test("the first planning write protects the business check through implementation and reload", async t => {
+test("technical plans can change across reloads while business checks stay pinned", async t => {
     const h = await harness(t, { planning: true });
+    h.task.changes.push("1: Test the denied write via the ORM.");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.reload();
+    h.task.scope = [{ area: "controllers/portal.py", guidelines: ["odoo-security/SKILL.md#access-control"] }];
+    h.task.changes.push("1: Exercise the portal route instead and verify the saved value.");
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const changed = structuredClone(h.task);
     changed.requirements[0].checks = ["Check that the source mentions AccessError."];
     assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
@@ -1635,7 +1639,7 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     assert.deepEqual(JSON.parse(readFileSync(h.file)).review, findings);
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), /review.*null/);
-    assert.match(reminder.content, /Git status.*commit outstanding verified task changes/);
+    assert.match(reminder.content, /Git status.*commit outstanding verified task changes/i);
     assert.doesNotMatch(reminder.content, /Edit only review|Continue odoo-review/);
     const fresh = await h.finish();
     assert.equal(fresh.entries[0].type, "compaction");

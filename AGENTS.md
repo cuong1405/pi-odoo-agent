@@ -2,30 +2,28 @@
 
 - **Never base any decision on memory.** Check the relevant sources first.
   Use summaries only to locate evidence.
-- Don't play it safe. Challenge the whole business flow. Experiment aggressively.
-  Rewrite from scratch when the design is wrong.
-- Prefer current, native Odoo solutions. Delete obsolete code and tests.
-- Preserve business requirements, data, access controls and unrelated work.
+- Business requirements override technical assumptions.
+- Don't play it safe. Challenge the design. Experiment. Rewrite when flawed.
+- Fix root causes. Delete obsolete code, workarounds and tests.
+- Prefer current Odoo APIs. Preserve data, access controls and unrelated work.
 - Use `rg`, never `grep`. Use `fd`, never `find`.
 
 ## Workspace
 
-- Work from `/home/ubuntu/src/odoo/`. It has no Git repository. Keep `community/` read-only.
-- Use registered Pi tools for Odoo operations. Start from `config/odoo.conf`.
+- Workspace `/home/ubuntu/src/odoo/` has no Git repo. Keep `community/` read-only.
+- Use Pi's Odoo tools, `config/odoo.conf`, `.venv/bin/python` and `log/`.
   Include all workspace addon roots in `addons_path`.
-- Use `.venv/bin/python` for Odoo and `log/` for logs.
-  Install addon dependencies with `uv pip install --python .venv/bin/python`.
-- Use only task-owned `test_<module>` databases for QA.
-  Stop only processes you started this session. Switch ports if needed.
-- Report missing prerequisites. Give the host command `bash tools/setup_odoo.sh`
-  from the Pi setup repository. Keep setup outside Pi. Continue independent work.
+- Install addon dependencies with `uv pip install --python .venv/bin/python`.
+- QA only on task-owned `test_<module>` databases.
+  Stop only this session's processes. Switch ports if needed.
+- Missing prerequisites? Report them. Give the host command
+  `bash tools/setup_odoo.sh` from the Pi setup repo. Run outside Pi. Continue independent work.
 
 ## Required Odoo skills
 
-Before each stage, use Pi's `read` to open every applicable
+Before each stage, use Pi's `read` on every applicable
 `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md` and relevant linked sections.
-Finish truncated reads. Follow the skills on every prompt. Never infer conventions
-from Git history.
+Finish truncated reads. Follow skills on every prompt. Never infer rules from Git history.
 
 | Skill | Required for |
 | --- | --- |
@@ -39,9 +37,7 @@ from Git history.
 | `odoo-browser-tests` | Every UI requirement |
 | `odoo-review` | Reviewing diffs, commits, PRs or addons |
 
-## Managed Odoo tasks
-
-Apply these rules to injected `odoo-task-requirements` tasks and automatic continuations.
+## Managed Odoo tasks and continuations
 
 - Edit only declared addons in one Git repository. Keep scratch files under
   `/tmp` outside Git checkouts. Remove them when done.

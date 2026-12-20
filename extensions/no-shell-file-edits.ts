@@ -12,11 +12,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const BLOCK_REASON =
-  "Blocked: shell file edit. Use the `edit`/`write` tools for code changes; if one fails, " +
-  "read its error message and the tool's schema, then retry with corrected arguments. " +
-  "Only if the change is too complex for them, as a last resort: create a script under /tmp " +
-  "with the `write` tool and run it (e.g. `python /tmp/fix.py`). Inline edits (sed -i, perl -i, " +
-  "`>`/`>>` redirects, tee, python -c / heredoc writes) stay blocked outside /tmp, /dev and log/.";
+  "Blocked: shell file edit. Use `edit` or `write`. Check the error and schema before retrying. " +
+  "For complex edits only, use `write` to create a script under /tmp, then run it. " +
+  "Inline shell edits are limited to /tmp, /dev and log/.";
 
 const INTERPRETER_RE = /\b(?:python[0-9.]*|pypy[0-9.]*|node|ruby|perl|php)\b/;
 

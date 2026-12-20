@@ -115,12 +115,9 @@ export default function (pi: ExtensionAPI) {
   };
 
   const nudge = (attempt: number, max: number, error: string | undefined) =>
-    `Auto-recover: the previous run stopped on a Kilo error` +
-    `${error ? ` (${clip(error, 200)})` : ""} after Pi's own retries ` +
-    `(recovery ${attempt} of ${max}). Re-read the task requirements file (if the task has ` +
-    `one) and \`git status\`, check your progress against them, and continue with the next ` +
-    `unfinished step. If everything is done, finish so the review gate runs. Do not change your ` +
-    `approach because of the error.`;
+    `Auto-recover: Kilo retries exhausted${error ? ` (${clip(error, 200)})` : ""} ` +
+    `(recovery ${attempt} of ${max}). Check the active contract if present and run git status. ` +
+    `Resume the next unfinished step. If done, end the turn.`;
 
   const recover = (mine: Pending, attempt: number, max: number, error: string | undefined) => {
     if (pending !== mine) return;

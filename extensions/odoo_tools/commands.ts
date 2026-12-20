@@ -463,7 +463,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   operation("odoo_verify", "Verify final addon changes",
-    "For managed tasks, use odoo_verify only when the review gate requests it.",
+    "Managed tasks: run odoo_verify only on gate request.",
     "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
     database: Type.String({ description: "Installed test_<module> database." }),
     visual: flag("Require a Test...Visual browser class to run."),
@@ -473,7 +473,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_module", "Inspect, install or update addons",
     "Use odoo_module for lifecycle changes without tests.",
-    "Check prerequisites with status or inspect installed addons with list. Install a baseline or upgrade existing data. Reinit skips migrations. Uninstall and force-demo default to a disposable database.", {
+    "Status checks prerequisites. List shows installed addons. Reinit skips migrations. Uninstall and force-demo default to disposable databases.", {
     with_demo: flag("Fresh install only. Include demo data."),
     skip_auto_install: flag("Install, upgrade or reinit. Skip automatic installation. Use --skip-auto-install=false to re-enable it for this call."),
     load_language: strings("Install, upgrade or reinit. Full Odoo locale codes, e.g. vi_VN."),
@@ -485,8 +485,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run addon tests or reproduce a failure",
-    "Use odoo_test with one selector for a focused run. Omit it for standard tests.",
-    "Run Python, browser or Hoot tests. Registry checks a fresh install. Suite upgrades populated data and runs addon, Hoot and visual tests. Standalone runs lifecycle tests on a disposable install with only an optional tag selector.", {
+    "Focus odoo_test with one selector. Omit for standard tests.",
+    "Run Python, browser or HOOT tests. Registry checks a fresh install. Suite upgrades populated data and runs addon, HOOT and visual tests. Standalone runs lifecycle tests on a disposable install.", {
     mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
       description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
     })),
@@ -497,15 +497,15 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_shell", "Inspect records, prepare fixtures or check access",
-    "Use odoo_shell with a user XML ID for access checks. It defaults to superuser.",
-    "Run trusted Python with the Odoo ORM in a fresh, unsandboxed shell. Use env and print results. Changes roll back on exit. Call env.cr.commit() only for intended fixtures. Avoid file changes and external effects.", {
+    "Pass a user XML ID to odoo_shell for access checks. Default is superuser.",
+    "Run trusted Python in a fresh unsandboxed Odoo ORM shell. Use env and print results. Changes roll back on exit. Use env.cr.commit() only for intended fixtures. Avoid file changes and external effects.", {
     code: Type.String({ description: "Python script up to 32000 characters. Use print(), e.g. print(env.user.company_id.name)." }),
     user: option("Non-superuser res.users XML ID for access checks. Omit to run as superuser."),
     debug, log_handler: logHandler, log_level: logLevel,
   });
 
   operation("odoo_db", "Create, back up, restore or neutralize a QA database",
-    "Keep the task database until review is complete. Use odoo_db only on task-owned databases.",
+    "Use odoo_db only on task databases. Keep them through review.",
     "Init and load require an absent database. Restore a trusted ZIP from dump. Preview neutralization SQL with --stdout before applying it. Check remaining integrations.", {
     language: option("Init only. Default locale code."),
     country: option("Init only. Two-letter company country code, e.g. VN."),
@@ -520,7 +520,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_populate", "Generate test data for volume checks",
     "Use odoo_populate for bulk fixtures and odoo_shell for individual records.",
-    "Prepare installs populate or refreshes blueprints. Generate from a blueprint with an optional seed, resume an interrupted run, or duplicate existing records by model and factor.", {
+    "Prepare installs populate or refreshes blueprints. Generate with an optional seed, resume runs or duplicate records by model and factor.", {
     blueprint: option("Generate requires a blueprint name or XML ID."),
     seed: Type.Optional(Type.Integer({ description: "Generate with a fixed seed for reproducible results." })),
     scale: Type.Optional(Type.Number({ description: "Positive multiplier for blueprint counts." })),
@@ -534,7 +534,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_i18n", "Activate languages and check translations",
     "Use odoo_i18n to compare shipped catalogs with exported terms.",
-    "Activate locales with loadlang. Export to logs as POT by default or specify languages for PO files. Import catalogs for one addon and one active locale.", {
+    "Activate locales with loadlang. Export to logs as POT or specify languages for PO. Import one addon and active locale at a time.", {
     language: strings("Locale codes. Required for loadlang, CSV export and import. Import accepts exactly one code."),
     file: strings("Import requires addon-relative i18n/*.po or i18n/*.csv paths."),
     overwrite: flag("Import only. Replace existing translations."),
@@ -556,7 +556,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_server", "Start or stop a local server for manual UI checks",
     "Stop odoo_server before shell calls, tests, database changes or verification.",
-    "Start returns a loopback URL for the task database. Stop with the same addons and no start options. Avoid xml and all developer modes during translation checks.", {
+    "Start returns a loopback URL. Stop with the same addons and no start options. Avoid dev modes xml and all for translation checks.", {
     port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
     max_cron_threads: Type.Optional(Type.Integer({ description: "Start only. Set zero to pause scheduled jobs." })),
     dev: Type.Optional(Type.Array(StringEnum(["access", "qweb", "reload", "xml", "replica", "all"]), {

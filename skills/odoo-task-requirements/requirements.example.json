@@ -24,12 +24,12 @@
       "source": "Portal users cannot edit a confirmed loan.",
       "checks": [
         "As a portal user, edit the due date on an editable draft loan and verify the new date is saved.",
-        "After confirmation, the same user attempts another due date change and receives AccessError.",
+        "After confirmation, the same user tries to change the due date again and is denied.",
         "Read the confirmed loan again and verify the previously saved due date is unchanged."
       ]
     }
   ],
   "outOfScope": [],
-  "changes": [],
+  "changes": ["1: Test the denied update through the ORM as a portal user."],
   "review": null
 }

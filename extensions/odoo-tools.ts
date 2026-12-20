@@ -8,8 +8,8 @@ const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.j
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
-  "Call Odoo tools with addons, an array of absolute module directory paths.",
-  "For tools with an action, pass only the selected action's options in args. Omit args or use [] when the action needs no options.",
+  "Pass absolute addon directories in addons.",
+  "Pass only the selected action's options in args. Omit empty args.",
   "Per requirement, verify the affected behavior with focused unit or integration tests. Defer browser tests unless needed for diagnosis.",
 ].join("\n");
 
