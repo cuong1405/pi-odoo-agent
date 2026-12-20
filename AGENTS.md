@@ -1,9 +1,9 @@
 # Odoo 20.0 workspace rules
 
 - **Never base any decision on memory.** Check the relevant sources first.
-  Use summaries only to locate evidence.
+  Challenge your assumptions against them. Use summaries only to locate evidence.
 - Business requirements override technical assumptions.
-- Don't play it safe. Challenge the design. Experiment. Rewrite when flawed.
+- Don't play it safe. Challenge the design and your own decisions. Experiment. Rewrite when flawed.
 - Fix root causes. Delete obsolete code, workarounds and tests.
 - Prefer current Odoo APIs. Preserve data, access controls and unrelated work.
 - Use `rg`, never `grep`. Use `fd`, never `find`.
@@ -11,7 +11,8 @@
 ## Workspace
 
 - Workspace `/home/ubuntu/src/odoo/` has no Git repo. Keep `community/` read-only.
-- Use Pi's Odoo tools, `config/odoo.conf`, `.venv/bin/python` and `log/`.
+- Use Pi's Odoo tools exclusively for Odoo operations. Never invoke Odoo through Bash.
+- Use `config/odoo.conf`, `.venv/bin/python` and `log/`.
   Include all workspace addon roots in `addons_path`.
 - Install addon dependencies with `uv pip install --python .venv/bin/python`.
 - QA only on task-owned `test_<module>` databases.

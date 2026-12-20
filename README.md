@@ -35,6 +35,7 @@ when the instructions, extensions or skills change.
 mkdir -p /home/ubuntu/.pi/agent/extensions /home/ubuntu/.pi/agent/skills
 cp AGENTS.md /home/ubuntu/src/odoo/AGENTS.md
 cp -r /home/ubuntu/src/odoo/community/skills/odoo-* /home/ubuntu/.pi/agent/skills/
+rm -f /home/ubuntu/.pi/agent/extensions/no-shell-file-edits.ts
 cp extensions/*.ts /home/ubuntu/.pi/agent/extensions/
 cp -r extensions/odoo_tools /home/ubuntu/.pi/agent/extensions/
 cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests /home/ubuntu/.pi/agent/skills/
