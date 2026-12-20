@@ -257,9 +257,11 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
-  return `Read ${REVIEW_SKILL_MD} and follow it to review every addon in ${requirementsFile}. Look for defects beyond the listed requirements.
-Run odoo_verify and test affected workflows end to end, including browser tests for user-facing flows.
-Record findings in the contract. For fixes, update changes, set review to null and resume implementation. Otherwise, save each requirement's verdict and evidence in review.results.`;
+  return `Read ${REVIEW_SKILL_MD} and follow it to review every addon in ${requirementsFile}.
+Stay within business scope. Challenge technical assumptions.
+Run odoo_verify and test affected workflows end to end.
+Record all findings in review.results before fixes.
+Default to passes: false. Set passes: true only with evidence of the required business outcome.`;
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);
@@ -518,8 +520,15 @@ export default function (pi: ExtensionAPI) {
       }
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
-      if (reviewRequested && next.review !== null) {
-        if (plan?.file === file && plan.digest === digest) return;
+      if (next.review !== null && plan?.file === file && plan.digest === digest) {
+        if (reviewRequested) return;
+        // Progress updates after a correction commit can carry the previous findings forward.
+        const prior = readTask(file)?.review;
+        if (prior && jsonDigest(prior) === jsonDigest(next.review)) {
+          validateTask(next);
+          return;
+        }
+      } else if (reviewRequested && next.review !== null) {
         return { block: true, reason: "Keep the contract intact when submitting verdicts. Set review to null before adding checks or requirements." };
       }
       if (!trackRequirementsWrites && plan?.file !== file) {
@@ -727,7 +736,7 @@ export default function (pi: ExtensionAPI) {
       "\nUse read to reopen AGENTS.md, odoo-task-requirements/SKILL.md" +
       (file ? " and " + file : "") + ". Finish any truncated reads." +
       " Check Git status, the latest commit and verification logs. Finish and commit outstanding verified task changes before moving to the first unfinished requirement." +
-      " If all requirements are implemented and committed, end the turn immediately.";
+      " Finish outstanding fixes in review.results. Once all requirements and fixes are committed, end the turn.";
   };
 
   pi.on("turn_end", (event, ctx) => {

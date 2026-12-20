@@ -36,4 +36,5 @@ Add discoveries as work progresses. Preserve existing commitments, checks,
 guideline references and exclusions. Revise commitments only on explicit user
 injection. Keep IDs stable, record the reason and reset `review` to null.
 
-Once all requirements are implemented, end the turn with `review` still null.
+Keep `review.results` intact while fixing findings. Track fixes in `changes`.
+End the turn once all requirements and fixes are committed.

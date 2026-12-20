@@ -87,7 +87,7 @@ and workflow limits.
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
 | `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes include `run`, `install`, `upgrade`, `standalone`, `registry` and `suite`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
-| `odoo_verify` | Run final checks after the gate requests review and you address findings. | `{"database":"test_loan"}` |
+| `odoo_verify` | Run final checks during each requested review. | `{"database":"test_loan"}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
@@ -251,7 +251,7 @@ During implementation choose the relevant checks for the selected `addons`.
 
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.
-When the gate requests `odoo-review`, review the diff and address findings.
+When the gate requests `odoo-review`, review the diff against the business scope.
 Run `odoo_verify` on the integrated task with all contract
 addons in order and the shared database (for example, `"database":"test_loan"`).
 The verifier runs all three stages. Outside managed tasks it checks working
@@ -304,10 +304,11 @@ Pi can revise the scope map while retaining existing guideline references. Each
 accepted update protects the added requirements and checks through reload.
 Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
 
-If review or verification requires code changes, record the issue in `changes`,
-add missing checks or requirements and set `review` to null. Preserve existing
-commitments. Implement, test and commit each fix as usual. When implementation
-ends, the gate starts a fresh review of the full diff.
+Check technical assumptions against the task's business outcomes. Before fixing
+anything, record all findings in `review.results`. Mark affected requirements
+with `passes: false` and describe the failures in `evidence`. Keep those results
+while tracking fixes in `changes`. Once all fixes are committed, the gate
+starts a fresh review of the full diff.
 
 Install the extension, the full requirements skill directory, and `AGENTS.md`
 together. To resume an older contract, inject the skill and rewrite the bound
