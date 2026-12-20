@@ -8,7 +8,7 @@ import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonica
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
-import { RESUME, featureBoundary } from "./odoo_tools/compaction.ts";
+import { featureBoundary } from "./odoo_tools/compaction.ts";
 
 const STATE_ENTRY = "review-gate-state";
 const LOG_DIR = path.resolve(
@@ -727,11 +727,10 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const file = currentFile();
-    return RESUME +
-      "\nUse read to reopen AGENTS.md, odoo-task-requirements/SKILL.md" +
-      (file ? " and " + file : "") + ". Finish any truncated reads." +
-      " Check Git status, latest commit and logs. Commit outstanding verified task changes. Resume the first unfinished requirement." +
-      " Finish outstanding fixes in review.results. End the turn when all work is committed.";
+    return `Read AGENTS.md, odoo-task-requirements/SKILL.md${file ? " and " + file : ""}.
+Check Git status and verification logs.
+Resume the first unfinished requirement.
+End the turn when all requirements are implemented and committed.`;
   };
 
   pi.on("turn_end", (event, ctx) => {

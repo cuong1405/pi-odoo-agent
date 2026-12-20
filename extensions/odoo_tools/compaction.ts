@@ -1,5 +1,4 @@
 import { git } from "./scope.ts";
-export const RESUME = "**Never base any decision on memory.** Check the relevant sources first.";
 
 // Git is only a signal to reset context. No commit history enters the review verdict.
 export function featureBoundary() {

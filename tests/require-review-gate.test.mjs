@@ -1639,12 +1639,13 @@ test("a task commit triggers one checkpoint below the token threshold", async t 
     const duringReview = await h.emit("turn_end", turn);
     assert.deepEqual(duringReview.entries, result.entries);
     assert.equal(reminder.customType, "task-resume");
-    assert.match(reminder.content, /outstanding fixes in review\.results/);
+    assert.doesNotMatch(reminder.content, /review\.results|latest commit/);
     h.task.changes.push("Fixed the unauthorized write and verified the denial.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     assert.deepEqual(JSON.parse(readFileSync(h.file)).review, findings);
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), /review.*null/);
-    assert.match(reminder.content, /Git status.*commit outstanding verified task changes/i);
+    assert.match(reminder.content, /Check Git status and verification logs/);
+    assert.match(reminder.content, /End the turn when all requirements are implemented and committed/);
     assert.doesNotMatch(reminder.content, /Edit only review|Continue odoo-review/);
     const fresh = await h.finish();
     assert.equal(fresh.entries[0].type, "compaction");
