@@ -52,8 +52,8 @@ Launch Pi from `/home/ubuntu/src/odoo/`. Start or resume a managed task with the
 /skill:odoo-task-requirements Fix the invoice rounding bug in my addon and add a regression test.
 ```
 
-Pi tracks the requirements, runs checks on a disposable database and
-reviews the changes. A plain message pauses that workflow and keeps
+Pi assigns one business outcome at a time, then reviews the integrated changes.
+Failed outcomes return individually for correction. A plain message pauses that workflow and keeps
 the saved task. You can still use the Odoo tools for one-off questions.
 
 After installation, check that Pi can run a unit test and a browser test

@@ -2,7 +2,7 @@
 
 - **Never base any decision on memory.** Check the relevant sources first.
   Challenge your assumptions against them. Use summaries only to locate evidence.
-- Business requirements override technical assumptions.
+- Only business requirements and workspace rules are authoritative. Challenge designs, test methods and handoffs.
 - Don't play it safe. Challenge the design and your own decisions. Experiment. Rewrite when flawed.
 - Fix root causes. Delete obsolete code, workarounds and tests.
 - Prefer current Odoo APIs. Preserve data, access controls and unrelated work.
@@ -28,7 +28,7 @@ Finish truncated reads. Follow skills on every prompt. Never infer rules from Gi
 
 | Skill | Required for |
 | --- | --- |
-| `odoo-task-requirements` | Starting or resuming injected tasks, changing commitments |
+| `odoo-task-requirements` | User-requested planning or revision only |
 | `odoo-git` | Branch selection, commit messages, PRs |
 | `odoo-stable-policy` | Planning or reviewing changes targeting released Odoo branches |
 | `odoo-guidelines` | Planning, editing or reviewing addon files outside `static/` |
@@ -44,5 +44,5 @@ Finish truncated reads. Follow skills on every prompt. Never infer rules from Gi
   `/tmp` outside Git checkouts. Remove them when done.
 - Verify APIs in the checkout. Trace definitions, overrides and callers across
   available Community, Enterprise and custom addons before changing behavior.
-- After compaction or scope changes, reread AGENTS.md, the contract and applicable
-  skills. Check Git, source and verification logs before continuing.
+- After compaction, reread AGENTS.md and applicable skills. Check Git, source and logs.
+- Implement only the assigned business outcome. Verify it. Hand off briefly.

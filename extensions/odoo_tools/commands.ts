@@ -463,7 +463,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   operation("odoo_verify", "Verify final addon changes",
-    "Managed tasks: run odoo_verify only on gate request.",
+    "Run odoo_verify only when explicitly requested.",
     "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
     database: Type.String({ description: "Installed test_<module> database." }),
     visual: flag("Require a Test...Visual browser class to run."),

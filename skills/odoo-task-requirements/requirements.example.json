@@ -30,6 +30,6 @@
     }
   ],
   "outOfScope": [],
-  "changes": ["1: Test the denied update through the ORM as a portal user."],
+  "changes": [],
   "review": null
 }

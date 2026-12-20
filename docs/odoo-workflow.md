@@ -284,72 +284,44 @@ ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
   /home/ubuntu/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
 ```
 
-## Task review
+## Managed tasks
 
-For each task, `odoo-task-requirements` records acceptance checks and maps each
-area of work to Odoo guideline sections in `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
-When Pi tries to finish, `require-review-gate` requests a fresh `odoo-review`
-and checks the results in the same file using the skill's JSON schema.
+Inject `odoo-task-requirements` to plan or revise a task. Save the contract in
+`/home/ubuntu/src/odoo/log/<task>_requirements.json`. Business outcomes and
+workspace rules govern decisions. Keep acceptance checks observable. Treat
+guideline maps, handoffs, technical choices and test methods as revisable.
 
-Set `addons` to the ordered list of canonical absolute module directories.
-The gate pins that list and checks edits, tool calls and the combined Git diff.
-Pi can write and edit temporary scripts and other scratch files under `/tmp`.
-Addon and Git checkout restrictions still apply there. Dependencies outside
-the list remain read-only. Start a fresh contract when
-changing the addon list. The former singular field is no longer accepted.
+List canonical addon directories in one repository. The first selects the QA
+database. Other addons are read-only. Keep scratch files under `/tmp` outside
+Git checkouts.
 
-Record business outcomes and explicit user constraints as MUST requirements.
-Keep acceptance scenarios in `checks`. Record technical decisions, test methods
-and progress in `changes`. Revise the approach and the guideline map in `scope`
-as needed. The gate protects accepted outcomes and checks through reload.
-Every requirement must pass with evidence, including SHOULD items. Changing an existing commitment requires a user-injected revision.
+### One outcome per context
 
-Check technical assumptions against the task's business outcomes. Before fixing
-anything, record all findings in `review.results`. Mark affected requirements
-with `passes: false` and describe the failures in `evidence`. Keep those results
-while tracking fixes in `changes`. Once all fixes are committed, the gate
-starts a fresh review of the full diff.
+Saving the plan clears planning history. Each assignment contains one outcome,
+its checks, addon paths, exclusions, the previous handoff and any failure for
+that ID. Read AGENTS.md and applicable skills. Verify assumptions against source.
 
-Install the extension, the full requirements skill directory, and `AGENTS.md`
-together. To resume an older contract, inject the skill and rewrite the bound
-file using the current example. Preserve the base, IDs, checks, exclusions and
-history. Move any separate acceptance criteria into requirements, planning
-reads into scope and assumptions into changes. Remove `commitPlan`, order requirements by
-dependency and reset `review` to null.
+Run focused checks, commit and reply `Handoff: <outcome and evidence>`.
+For existing correct behavior, reply `Verified: <evidence>` without an empty
+commit. Keep either reply within 500 characters after the prefix. Report
+blockers separately. Only a valid completion on clean addons advances work.
 
-After the gate requests review, use Pi's `read` tool to open `odoo-review/SKILL.md`
-and follow it. The skill directs the review. The gate checks for that read and
-one passing result with evidence per requirement in `review.results`.
-It does not track guideline reads, findings, file lists or tool outcomes.
+Pi appends `{"id":"3","handoff":"Same-day loss isolation passed."}` to
+`changes` and saves the remaining IDs in session state. Old text notes remain
+readable. Each assignment and fresh review drops prior conversation entries
+without a model summary. Manual and overflow compaction remain available.
 
-Repeated identical problems
-without successful code edits stop automatic retries after three recurrences, even
-if the agent alternates between blockers or rewrites review metadata.
-The task stays open and the agent reports that review
-did not pass. Inject `odoo-task-requirements` again to resume review.
+### Review and corrections
 
-### Managed task compaction
+After the last assignment, follow `odoo-review` across all declared addons,
+run `odoo_verify` and test affected workflows end to end. Save all findings in
+`review.results` and stop. Every ID needs a verdict and evidence.
 
-The ordered requirements are the implementation plan. Implement the first
-unfinished requirement and run focused checks. Record its ID, observed outcomes
-and deferred checks in `changes`, then commit in a separate shell batch. Group requirements only when they
-must change together. The gate checks the results against the requirements
-independently of progress notes and commit hashes.
-
-After a commit, Pi retains **zero preceding conversation entries** in active
-context. Every commit uses the same reminder to reread the workspace rules
-and contract, check Git and verification logs, and finish outstanding task
-changes before continuing.
-
-Each fresh review also clears the implementation context and supplies the
-contract and review skill paths. Follow-up requests within that review
-retain context. Token thresholds and provider retries do not trigger compaction.
-Manual compaction and context overflow recovery remain available.
-
-After compaction, Pi must reread the workspace `AGENTS.md` and the active
-requirements file when present. The gate reminds Pi without blocking edits.
-Finish truncated reads with the indicated offsets. Other applicable skills,
-Git state and source checks remain required by the workspace instructions.
+The gate checks the skill read, fresh verdicts and Git scope. Invalid reports
+stay with the reviewer. Failed outcomes return to implementation in contract
+order. After all corrections, review the full task again. Three correction
+rounds or repeated invalid reports can exhaust automatic retries. The task
+stays open. Reinject the skill to resume.
 
 ## Testing the extensions
 

@@ -1,10 +1,10 @@
 /** Require a fresh odoo-review verdict for every business requirement. */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createEditTool, type EditToolInput, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, repoRoot } from "./odoo_tools/scope.ts";
+import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -81,6 +81,7 @@ interface Task {
   outOfScope: string[];
   scope: { area: string; guidelines: string[] }[];
   requirements: Requirement[];
+  changes: (string | { id: string; handoff: string })[];
   review: Review | null;
 }
 
@@ -183,7 +184,7 @@ function fileRevision(file: string) {
 }
 
 function contractDigest(task: Task) {
-  // Scheduling and progress notes belong to the agent, outside the review criteria.
+  // Handoffs and verdicts are evidence, never acceptance criteria.
   const { task: title, addons, base, scope, requirements, outOfScope } = task;
   return jsonDigest({ task: title, addons, base, scope, requirements, outOfScope });
 }
@@ -246,21 +247,15 @@ function resultIndex(review: Review) {
   return new Map(review.results.map((result) => [result.id, result]));
 }
 
-function isMet(result: Review["results"][number] | undefined): boolean {
-  return result?.passes === true && result.evidence.trim().length > 0;
-}
-
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Stay within business scope. Challenge technical assumptions.
 Run odoo_verify and test affected workflows end to end.
-Record all findings in the review.results field in ${requirementsFile} before fixes.
+Record all findings in review.results in ${requirementsFile}. One verdict per existing ID. Stop. Do not fix code.
 Default to passes: false. Set passes: true only with evidence of the required business outcome.`;
 }
-
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}...` : text);
 
 function list(items: string[], cap = 25): string {
   return items.slice(0, cap).join("; ") + (items.length > cap ? `; ... (+${items.length - cap} more)` : "");
@@ -294,16 +289,6 @@ function checkReview(file: string, revisionAtRead: string | undefined, staleRevi
   if (unknown.length) problems.push(`review.results has unknown IDs: ${list(unknown)}.`);
   if (missing.length) problems.push(`review.results is missing requirement IDs: ${list(missing)}.`);
 
-  const notMet = task.requirements.filter(({ id }) => !isMet(results.get(id)));
-  const label = (row: Requirement) => `#${row.id} ${row.priority.toUpperCase()} ${clip(row.description, 140)}`;
-  const unmetMust = notMet.filter(({ priority }) => priority === "must");
-  if (unmetMust.length) {
-    problems.push(`Every MUST must pass with evidence. Re-run the checks for: ${list(unmetMust.map(label))}.`);
-  }
-  const unmetShould = notMet.filter(({ priority }) => priority === "should");
-  if (unmetShould.length) {
-    problems.push(`Every requirement must pass with evidence. Recheck: ${list(unmetShould.map(label))}.`);
-  }
   return { problems, task, review };
 }
 
@@ -325,7 +310,16 @@ type TaskLifecycle =
   | { status: "complete"; file: string; reviewDigest: string }
   | { status: "reopened"; file: string; staleReviews: string[] };
 
+interface Work {
+  pending: string[];
+  handoff?: string;
+  committed?: boolean;
+  failures: number;
+  findings?: Review["results"];
+}
+
 interface GateState {
+  work?: Work;
   codeEdited?: boolean;
   requirementsTouched?: boolean;
   editedDirs?: string[];
@@ -346,6 +340,8 @@ export default function (pi: ExtensionAPI) {
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
+  let work: Work | undefined;
+  let dispatch = false;
   let plan: GateState["plan"];
   // The trusted body is available on reload only when the saved digest matches.
   let acceptedPlan: Task | undefined;
@@ -361,6 +357,7 @@ export default function (pi: ExtensionAPI) {
       editedDirs: [...editedDirs],
       task,
       plan,
+      work: structuredClone(work),
     });
 
   const markComplete = (file: string, review: Review) => {
@@ -404,6 +401,14 @@ export default function (pi: ExtensionAPI) {
   };
 
   const pinPlan = (file: string, current: Task) => {
+    // A new guideline map or technical note does not reopen completed outcomes.
+    if (!work || !acceptedPlan || plan?.file !== file ||
+        contractDigest({ ...current, scope: acceptedPlan.scope }) !== plan.digest) {
+      work = { pending: current.requirements.map(row => row.id), failures: 0 };
+      dispatch = true;
+      resetReview();
+    }
+    requirementsTouched = true;
     plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
@@ -454,6 +459,8 @@ export default function (pi: ExtensionAPI) {
 
     task = saved?.task ?? { status: "open" };
     plan = saved?.plan;
+    work = structuredClone(saved?.work);
+    dispatch = false;
     const restored = plan && readPlan(plan.file);
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
@@ -465,6 +472,8 @@ export default function (pi: ExtensionAPI) {
       clearSkillInvocation();
       resetReview();
       if (!active) return;
+      if (work) work.failures = 0;
+      dispatch = !!work?.pending.length;
       if (task.status === "complete") {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
         persist();
@@ -485,7 +494,10 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName === "odoo_verify" && !reviewRequested) {
       return { block: true, reason: "odoo_verify is blocked until the review gate requests it." };
     }
-    if (event.toolName === "bash" && plan && task.status !== "complete") feature.begin(plan.addons[0]);
+    if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
+      const dir = plan.addons[0];
+      feature.begin(existsSync(dir) ? dir : path.dirname(dir));
+    }
     if (event.toolName === "bash" && plan && trackRequirementsWrites) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
@@ -515,6 +527,10 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: "Another contract write is in progress or just finished. Reread the file first." };
       }
       const next = JSON.parse(text) as Task;
+      if (work?.findings && work.pending.length && !trackRequirementsWrites &&
+          (!next.review || jsonDigest(next.review.results) !== jsonDigest(work.findings))) {
+        return { block: true, reason: "Keep the recorded findings intact." };
+      }
       const digest = contractDigest(next);
       if (next.review !== null && plan?.file === file && plan.digest === digest) {
         if (reviewRequested) return;
@@ -632,6 +648,7 @@ export default function (pi: ExtensionAPI) {
     if (changedContract) {
       problems.unshift("Restore the original contract. Set review to null before adding checks or requirements.");
     }
+    if (!acceptedPlan) problems.push("Restore the accepted business contract.");
     if (!current || changedContract) return { problems, review };
 
     // Preserve the managed workspace boundary independently of the review verdict.
@@ -648,6 +665,23 @@ export default function (pi: ExtensionAPI) {
     }
     return { problems, review };
   };
+
+  function startReview(entries: SessionBoundaryDraft[], requirementsFile: string) {
+    clearSkillInvocation();
+    reviewRequested = true;
+    if (task.status === "reopened") {
+      const prior = readTask(requirementsFile)?.review;
+      if (prior) reviewAtRequest = jsonDigest(prior);
+    }
+    return {
+      entries: [
+        ...entries,
+        { type: "compaction" as const, firstKeptEntryId: null, summary: "Review the task independently." },
+        { type: "custom_message" as const, customType: "review-gate", content: reviewRequest(requirementsFile), display: true },
+      ],
+      continue: true,
+    };
+  }
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (!inTask() || task.status === "complete") return undefined;
@@ -673,25 +707,36 @@ export default function (pi: ExtensionAPI) {
     }
 
     syncPlan();
-    if (!reviewRequested) {
-      clearSkillInvocation();
-      reviewRequested = true;
-      if (task.status === "reopened") {
-        const prior = readTask(requirementsFile)?.review;
-        if (prior) reviewAtRequest = jsonDigest(prior);
+    if (work?.pending.length) {
+      const saved = readPlan(requirementsFile);
+      if (!acceptedPlan || !saved || contractDigest(saved) !== plan?.digest) {
+        stalledReported = true;
+        return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+          content: "Restore the original contract. Report the conflicting changes and stop.", display: true }], continue: true };
       }
-      return {
-        entries: [
-          ...event.entries,
-          { type: "compaction" as const, firstKeptEntryId: null, summary: "Review the task independently." },
-          { type: "custom_message" as const, customType: "review-gate", content: reviewRequest(requirementsFile), display: true },
-        ],
-        continue: true,
-      };
+      if (dispatch) return assign(event.entries);
+      return; // A blocker or missing handoff never advances the queue.
+    }
+    if (!reviewRequested) {
+      return startReview(event.entries, requirementsFile);
     }
 
     const { problems, review } = reviewFollowUp(reposEdited(ctx.cwd), requirementsFile);
     if (!problems.length && review) {
+      const results = resultIndex(review);
+      const pending = acceptedPlan!.requirements.map(row => row.id).filter(id => !results.get(id)!.passes);
+      if (pending.length) {
+        const failures = (work?.failures ?? 0) + 1;
+        if (failures > MAX_IDLE_RUNS) {
+          stalledReported = true;
+          return { entries: [...event.entries, { type: "custom_message" as const, customType: "review-gate",
+            content: "Review gate stalled. Task not complete. Report remaining failures and stop.", display: true }], continue: true };
+        }
+        work = { pending, failures, findings: review.results };
+        resetReview();
+        persist();
+        return assign(event.entries);
+      }
       markComplete(requirementsFile, review);
       return;
     }
@@ -726,26 +771,78 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_settled", clearSkillInvocation);
 
   const resumeText = () => {
-    const file = currentFile();
-    return `Read AGENTS.md, odoo-task-requirements/SKILL.md${file ? " and " + file : ""}.
-Check Git status and verification logs.
-Resume the first unfinished requirement.
-End the turn when all requirements are implemented and committed.`;
+    if (reviewRequested && plan) return reviewRequest(plan.file);
+    const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
+    if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from the user's business requirements.";
+    const finding = work?.findings?.find(result => result.id === row.id);
+    return [
+      "Read AGENTS.md and applicable skills. Check Git, source and logs.",
+      "Implement only this business outcome. Challenge designs and test methods.",
+      "Addons: " + acceptedPlan.addons.join(", "),
+      acceptedPlan.outOfScope.length && "Excluded: " + acceptedPlan.outOfScope.join("; "),
+      JSON.stringify(row),
+      finding && "Observed failure: " + finding.evidence,
+      work?.handoff && "Previous handoff (verify): " + work.handoff,
+      "Run focused checks. Commit. Reply only Handoff: outcome and evidence (max 500 characters).",
+      "Already satisfied? Reply Verified: evidence. Blocked? Report the blocker and stop.",
+    ].filter(Boolean).join("\n");
   };
 
+  function assign(entries: SessionBoundaryDraft[]) {
+    dispatch = false;
+    clearSkillInvocation();
+    return { entries: [...entries,
+      { type: "compaction" as const, firstKeptEntryId: null, summary: "Work on the assigned business outcome." },
+      { type: "custom_message" as const, customType: "task-resume", content: resumeText(), display: true },
+    ], continue: true };
+  }
+
   pi.on("turn_end", (event, ctx) => {
-    if (!inTask() || task.status === "complete" || !feature.finish(plan?.addons[0])) return;
-    if (ctx.signal?.aborted || event.outcome !== "completed" || !event.toolResults.length ||
+    if (!inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
+    const committed = feature.finish();
+    if (committed && !dispatch) {
+      work.committed = true;
+      persist();
+    }
+    if (ctx.signal?.aborted || event.outcome !== "completed" ||
         event.entries.some(entry => entry.type === "compaction")) return;
-    // A correction commit ends the current review. The next settlement starts a fresh one.
-    if (reviewRequested) resetReview();
-    // Pi's null cut discards all preceding entries, including older summaries.
-    return { entries: [...event.entries, {
-      type: "compaction" as const, firstKeptEntryId: null,
-      summary: "Changes committed. Load only what the next step needs.",
-    }, {
-      type: "custom_message" as const, customType: "task-resume", content: resumeText(), display: true,
-    }] };
+    if (dispatch) {
+      const saved = readPlan(plan.file);
+      if (acceptedPlan && saved && contractDigest(saved) === plan.digest) return assign(event.entries);
+      return;
+    }
+    if (event.message?.role !== "assistant") return;
+    const text = event.message.content.map(part => part.type === "text" ? part.text : "").join("\n").trim();
+    const match = /^(Handoff|Verified):\s*(\S.{0,499})$/is.exec(text);
+    if (!match && committed) {
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content: "Committed. Reply only Handoff: outcome and evidence (max 500 characters), or report blockers.", display: true }],
+        continue: true };
+    }
+    if (!match || (event.toolResults.length && !committed)) return;
+    if (!work.committed && match[1].toLowerCase() !== "verified") return;
+    const current = readTask(plan.file);
+    if (!current || !acceptedPlan || contractDigest(current) !== plan.digest) return;
+    if (work.findings && (!current.review || jsonDigest(current.review.results) !== jsonDigest(work.findings))) {
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content: "Recorded findings changed. Report the conflict and stop.", display: true }], continue: true };
+    }
+    const root = addonRoot(plan.addons, path.dirname(ODOO_SKILLS_DIR));
+    if (git(root, ["status", "--porcelain", "--", ...plan.addons]) !== "") {
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content: "Uncommitted addon changes. Finish your work or report the blocker.", display: true }], continue: true };
+    }
+    const handoff = match[2];
+    current.changes.push({ id: work.pending[0], handoff });
+    const temp = plan.file + "." + process.pid + ".tmp";
+    writeFileSync(temp, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
+    renameSync(temp, plan.file);
+    lastPlanRevision = fileRevision(plan.file);
+    work.pending.shift();
+    work.committed = false;
+    work.handoff = handoff;
+    persist();
+    return work.pending.length ? assign(event.entries) : startReview(event.entries, plan.file);
   });
 
   pi.on("session_before_compact", event => {

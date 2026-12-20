@@ -19,7 +19,16 @@
     "scope": {"type": "array", "items": {"$ref": "#/$defs/area"}},
     "requirements": {"type": "array", "items": {"$ref": "#/$defs/requirement"}, "minItems": 1},
     "outOfScope": {"$ref": "#/$defs/strings"},
-    "changes": {"$ref": "#/$defs/strings"},
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": ["object", "string"],
+        "pattern": "\\S",
+        "properties": {"id": {"$ref": "#/$defs/nonblank"}, "handoff": {"$ref": "#/$defs/nonblank"}},
+        "required": ["id", "handoff"],
+        "additionalProperties": false
+      }
+    },
     "review": {"$ref": "#/$defs/review"}
   },
   "required": ["task", "addons", "base", "scope", "requirements", "outOfScope", "changes", "review"],
