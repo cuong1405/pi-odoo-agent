@@ -30,7 +30,7 @@ Finish truncated reads. Follow skills on every prompt. Never infer rules from Gi
 | --- | --- |
 | `odoo-task-requirements` | User-requested planning or revision only |
 | `odoo-git` | Branch selection, commit messages, PRs |
-| `odoo-stable-policy` | Planning or reviewing changes targeting released Odoo branches |
+| `odoo-stable-policy` | Only for contributions to Odoo’s upstream stable branches, including during `odoo-review` |
 | `odoo-guidelines` | Planning, editing or reviewing addon files outside `static/` |
 | `odoo-web-guidelines` | Planning, editing or reviewing frontend files under `static/` |
 | `odoo-security` | Access rights, controllers, public methods, privileged operations, raw SQL, untrusted inputs |
