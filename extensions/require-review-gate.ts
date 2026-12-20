@@ -771,7 +771,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_settled", clearSkillInvocation);
 
   const resumeText = () => {
-    if (reviewRequested && plan) return reviewRequest(plan.file);
     const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
     if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from the user's business requirements.";
     const finding = work?.findings?.find(result => result.id === row.id);
@@ -780,7 +779,9 @@ export default function (pi: ExtensionAPI) {
       "Implement only this business outcome. Challenge designs and test methods.",
       "Addons: " + acceptedPlan.addons.join(", "),
       acceptedPlan.outOfScope.length && "Excluded: " + acceptedPlan.outOfScope.join("; "),
-      JSON.stringify(row),
+      `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
+      "Acceptance checks:",
+      numbered(row.checks),
       finding && "Observed failure: " + finding.evidence,
       work?.handoff && "Previous handoff (verify): " + work.handoff,
       "Run focused checks. Commit. Reply only Handoff: outcome and evidence (max 500 characters).",
@@ -852,6 +853,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
-    pi.sendMessage({ customType: "task-resume", content: resumeText(), display: true }, { deliverAs: "steer" });
+    const message = reviewRequested && plan
+      ? { customType: "review-gate", content: reviewRequest(plan.file) }
+      : { customType: "task-resume", content: resumeText() };
+    pi.sendMessage({ ...message, display: true }, { deliverAs: "steer" });
   });
 }

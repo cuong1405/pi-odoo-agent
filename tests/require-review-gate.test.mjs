@@ -809,7 +809,7 @@ test("one failed SHOULD blocks review even if all other requirements pass", asyn
     review.results[0].passes = false;
     await h.saveReview(review);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /"priority":"should"/);
+    assert.match(h.messages.at(-1).content, /Requirement #1 \(SHOULD\)/);
     assert.notEqual(h.state().status, "complete");
 });
 
@@ -1571,6 +1571,7 @@ test("compaction reminds without blocking edits or weakening review protections"
     const h = await harness(t);
     writeFileSync(path.join(h.repo, "AGENTS.md"), "Workspace rules");
     await h.emit("session_compact");
+    assert.equal(h.messages.at(-1).customType, "review-gate");
     assert.match(h.messages.at(-1).content, /AGENTS.md.*migration_requirements.json/);
     const edit = target => h.emit("tool_call", { toolName: "edit", input: { path: target } });
     assert.equal(await edit(path.join(h.repo, "model.py")), undefined);
@@ -1594,6 +1595,24 @@ test("reloading a compacted task does not block contract writes", async t => {
     h.entries.push({ type: "compaction", summary: "Earlier checkpoints" });
     await h.reload();
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+});
+
+test("assignment formats business fields and omits unrelated or empty sections", async t => {
+    const h = await harness(t, { planning: true, count: 2, configureTask(task) {
+        task.requirements[1].source = "Original planning context.";
+        task.outOfScope = ["Draft deletion"];
+    } });
+    const first = (await h.turn()).entries[1].content;
+    assert.ok(first.includes("Requirement #1 (MUST): " + h.task.requirements[0].description));
+    assert.ok(first.includes("Addons: " + h.repo));
+    assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
+    assert.match(first, /Excluded: Draft deletion/);
+    assert.doesNotMatch(first, /## |Source: |Previous handoff|Observed failure|Original planning context|review-gate|odoo_verify/);
+    assert.ok(!first.includes(h.task.task));
+    const second = (await h.turn("Verified: draft remained editable")).entries[1].content;
+    assert.doesNotMatch(second, /Source: |Original planning context/);
+    assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
+    assert.match(second, /Previous handoff \(verify\): draft remained editable/);
 });
 
 test("planning, commits and corrections isolate each outcome and keep only the latest handoff", async t => {
@@ -1662,12 +1681,12 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     assert.match(reminder.entries[0].content, /Handoff:/);
     await h.reload();
     const next = await h.turn("Handoff: portal access denied in regression test");
-    assert.match(next.entries[1].content, /"id":"2"/);
+    assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
     current.scope = [];
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /"id":"2"/);
+    assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
     assert.equal((await h.turn("Verified: draft editable")).entries[1].customType, "review-gate");
 });
 
