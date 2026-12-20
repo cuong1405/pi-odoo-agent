@@ -237,7 +237,7 @@ test("managed tools can run on a clean checkout before a contract exists", async
 test("a results-only review needs no guideline or file inventory", async t => {
     const h = await harness(t);
     const request = h.messages.at(-1).content;
-    assert.match(request, /odoo-review\/SKILL\.md.*review every addon/);
+    assert.match(request, /^Read AGENTS\.md and .*odoo-review\/SKILL\.md\. Follow both to review every addon/);
     assert.match(request, /business scope.*technical assumptions/);
     assert.match(request, /odoo_verify.*end to end/);
     assert.match(request, /Record all findings in review\.results before fixes/);

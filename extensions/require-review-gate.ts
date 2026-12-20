@@ -257,7 +257,7 @@ function isMet(result: Review["results"][number] | undefined): boolean {
 // ------------------------------------------------------------ the review
 
 function reviewRequest(requirementsFile: string): string {
-  return `Read ${REVIEW_SKILL_MD} and follow it to review every addon in ${requirementsFile}.
+  return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Stay within business scope. Challenge technical assumptions.
 Run odoo_verify and test affected workflows end to end.
 Record all findings in review.results before fixes.
