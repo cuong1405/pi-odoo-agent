@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run on the host as the workspace owner. Only the OS package manager uses sudo.
+# Run on the host as the workspace owner. Run outside Pi on Ubuntu 26.04.
 set -euo pipefail
 case "${1:-}" in
     --check) check=1 ;;
@@ -25,91 +25,109 @@ have() { command -v "$1" >/dev/null; }
 node_ready() {
     have node && node -e 'const [m,n]=process.versions.node.split(".").map(Number); process.exit(m>22 || m===22 && n>=20 ? 0 : 1)'
 }
-browser_ready() {
-    local browser
-    if [[ -n ${ODOO_BROWSER_BIN:-} ]]; then
-        [[ -x $ODOO_BROWSER_BIN && -f $ODOO_BROWSER_BIN ]]
-        return
+pin=530bc2789e2f5df794cc30f6daa50624db65e5c0
+agent=$HOME/.pi/agent
+export PATH="$agent/bin:$HOME/.local/bin:$PATH"
+export UV_PYTHON_INSTALL_DIR="$workspace/.uv-python"
+export ODOO_BROWSER_BIN=/snap/chromium/current/usr/lib/chromium-browser/chrome
+die() { echo "$*" >&2; exit 1; }
+
+for path in "$workspace/.venv" "$logs" "$ODOO_CHECK_TOOLS" "$workspace/config" "$UV_PYTHON_INSTALL_DIR"; do
+    case "$(realpath -m "$path")/" in
+        "$checkout"/*) die "Refusing to install inside Community: $path" ;;
+    esac
+done
+
+# Never reset or clean an existing checkout.
+if [[ -e $checkout ]]; then
+    [[ -e $checkout/.git && $(git -C "$checkout" rev-parse HEAD) == "$pin" ]] ||
+        die "Expected Community at $pin. Move the other checkout aside first."
+elif (( check )); then
+    die "Missing Community at $checkout"
+fi
+
+packages=(build-essential python3-dev libpq-dev libldap-dev libsasl2-dev libssl-dev file
+          git curl ca-certificates ripgrep bubblewrap ffmpeg nodejs npm tmux snapd postgresql-18 postgresql-client-18)
+needed=()
+for package in "${packages[@]}"; do
+    if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
+        needed+=("$package")
     fi
-    [[ -x /snap/chromium/current/usr/lib/chromium-browser/chrome ]] && return 0
-    for browser in google-chrome chromium chromium-browser google-chrome-stable; do
-        if have "$browser" && "$browser" --version >/dev/null 2>&1; then return 0; fi
-    done
-    return 1
-}
+done
+if (( ${#needed[@]} )); then
+    if (( check )); then
+        missing "Ubuntu packages ${needed[*]}"
+    else
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${needed[@]}"
+    fi
+fi
+
+if (( ! check )); then
+    mkdir -p "$workspace/config" "$logs" "$HOME/.local/bin" "$HOME/.local/share/Odoo"
+    if [[ ! -e $checkout ]]; then
+        # Fetch only the requested revision. Publish the checkout after success.
+        staging=$(mktemp -d "$workspace/.community.XXXXXXXX")
+        trap 'rm -rf -- "$staging"' EXIT
+        git init -q "$staging"
+        git -C "$staging" remote add origin https://github.com/odoo/odoo.git
+        git -C "$staging" fetch --depth=1 origin "$pin"
+        git -C "$staging" checkout -q --detach "$pin"
+        mv -T "$staging" "$checkout"
+        trap - EXIT
+    fi
+    if [[ ! -e $config ]]; then
+        addons=$checkout/addons
+        for dir in "$workspace/enterprise" "$HOME/leonixvn/leonix-tutorials/addons"; do
+            if [[ -d $dir ]]; then addons+=",$dir"; fi
+        done
+        (umask 077; sed -e "s|@ADDONS@|$addons|" -e "s|@HOME@|$HOME|" "$here/odoo.conf.in" > "$config")
+    fi
+
+    if ! pg_lsclusters --no-header 18 main | rg -q '^18\s+main\s'; then
+        sudo pg_createcluster 18 main --port 5432
+    fi
+    if ! systemctl is-active --quiet postgresql@18-main; then
+        sudo systemctl enable --now postgresql
+        sudo systemctl start postgresql@18-main
+    fi
+    if ! psql --cluster 18/main -Xw -U ubuntu -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
+        sudo -u postgres createuser --cluster 18/main --createdb ubuntu
+    fi
+    if ! snap list chromium >/dev/null 2>&1; then
+        sudo systemctl enable --now snapd.socket
+        sudo snap install chromium
+    fi
+    if ! have uv; then
+        curl -fsSL https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh
+    fi
+    if [[ ! -e $workspace/.venv && ! -L $workspace/.venv ]]; then
+        uv python install --no-bin 3.13
+        uv venv --managed-python --python 3.13 "$workspace/.venv"
+    fi
+    if [[ ! -x $agent/bin/pi ]]; then
+        mkdir -p "$agent/bin"
+        curl -fsSL https://pi.dev/install.sh | sh
+    fi
+fi
 
 for file in odoo-bin requirements.txt addons/populate/requirements.txt ruff.toml addons/web/tooling/_package.json; do
     [[ -r $checkout/$file ]] || missing "$checkout/$file"
 done
 [[ -f $config && -r $config ]] || missing "readable Odoo configuration at $config"
-(( failures == 0 )) || exit 1
-for path in "$workspace/.venv" "$logs" "$ODOO_CHECK_TOOLS"; do
-    case "$(realpath -m "$path")/" in
-        "$checkout"/*) echo "Refusing to install inside Community: $path" >&2; exit 1 ;;
-    esac
-done
-
-# Ubuntu VPS bootstrap. Other systems can use the same venv and verifier steps.
-ubuntu_packages() {
-    local package
-    local -a needed=() packages=(build-essential python3-dev libpq-dev libldap-dev libsasl2-dev libssl-dev file)
-    have git || packages+=(git)
-    have bwrap || packages+=(bubblewrap)
-    have ffmpeg || packages+=(ffmpeg)
-    have npm || packages+=(npm)
-    have uv || packages+=(python3-venv)
-    if ! browser_ready && [[ -z ${ODOO_BROWSER_BIN:-} ]]; then packages+=(snapd); fi
-    if ! have psql || ! have pg_dump; then packages+=(postgresql-client); fi
-    for package in "${packages[@]}"; do
-        if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true) != 'install ok installed' ]]; then
-            needed+=("$package")
-        fi
-    done
-    if (( ${#needed[@]} )); then
-        if (( check )); then missing "Ubuntu packages ${needed[*]}"; return; fi
-        echo "Installing Ubuntu packages: ${needed[*]}"
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "${needed[@]}"
-    fi
-}
-ubuntu=0
-if have apt-get && grep -qx 'ID=ubuntu' /etc/os-release; then
-    ubuntu=1
-    if (( ! check )); then export PATH="$HOME/.local/bin:$PATH"; fi
-    ubuntu_packages
-fi
-if (( ! check )); then
-    if (( ubuntu )); then
-        if ! browser_ready && [[ -z ${ODOO_BROWSER_BIN:-} ]]; then sudo snap install chromium; fi
-        if ! have uv; then
-            python3 -m venv "$HOME/.local/share/pi-setup/uv"
-            "$HOME/.local/share/pi-setup/uv/bin/python" -m pip install uv
-            mkdir -p "$HOME/.local/bin"
-            ln -s "$HOME/.local/share/pi-setup/uv/bin/uv" "$HOME/.local/bin/uv"
-        fi
-        if ! node_ready; then
-            npm install --global --prefix "$HOME/.local" node@24
-            hash -r
-            npm install --global --prefix "$HOME/.local" npm@11
-            hash -r
-        fi
-        if ! have pi; then
-            npm install --ignore-scripts --global --prefix "$HOME/.local" @earendil-works/pi-coding-agent
-        fi
-    fi
-    if [[ ! -e $workspace/.venv && ! -L $workspace/.venv ]] && have uv; then
-        uv venv --python 3.12 "$workspace/.venv"
-    fi
-    mkdir -p "$logs"
-fi
-
-for command in git uv npm pi bwrap ffmpeg; do have "$command" || missing "$command"; done
+for command in git uv npm pi bwrap ffmpeg tmux; do have "$command" || missing "$command"; done
 node_ready || missing "Node.js 22.20 or newer"
-browser_ready || missing "Chrome/Chromium executable (check ODOO_BROWSER_BIN)"
+snap list chromium >/dev/null 2>&1 || missing "Chromium snap"
+pg_lsclusters --no-header 18 main | rg -q '^18\s+main\s+5432\s+online\s+postgres\s+/var/lib/postgresql/18/main\s' ||
+    missing "PostgreSQL 18/main on port 5432"
 [[ -d $logs && -w $logs ]] || missing "writable log directory $logs"
-if [[ ! -x $python ]] || ! "$python" -I -B -c 'import sys; sys.exit(not ((3,12) <= sys.version_info[:2] <= (3,14) and sys.prefix != sys.base_prefix))'; then
-    missing "Odoo virtualenv with Python 3.12–3.14 at $python (existing environments are never replaced)"
-    exit 1
+if [[ ! -x $python ]] || ! "$python" -I -B -c '
+import os, sys
+from pathlib import Path
+assert sys.version_info[:2] == (3, 13) and sys.prefix != sys.base_prefix
+assert Path(sys.base_prefix).resolve().is_relative_to(Path(os.environ["UV_PYTHON_INSTALL_DIR"]).resolve())
+'; then
+    die "Expected $python backed by Python 3.13 in $UV_PYTHON_INSTALL_DIR. Existing environments are never replaced."
 fi
 
 requirements=(-r "$checkout/requirements.txt" -r "$checkout/addons/populate/requirements.txt" ruff websocket-client watchdog)
@@ -118,7 +136,7 @@ if have uv; then
     if (( check )); then
         # uv resolves entirely from installed packages when the requirements are met.
         if ! plan=$(uv pip install --offline --no-cache --dry-run --python "$python" "${requirements[@]}" 2>&1) ||
-           grep -Eq 'Would (install|uninstall|update|reinstall)' <<< "$plan"; then
+           [[ $plan =~ Would\ (install|uninstall|update|reinstall) ]]; then
             printf '%s\n' "$plan" >&2
             missing "Odoo Python requirements"
             python_ready=0
@@ -161,8 +179,60 @@ elif ! config_ready && (( ! check )); then
     bash "$here/setup_odoo_checks.sh" refresh
 fi
 config_ready || missing "verifier configuration"
+# Install the workspace rules, Pi extensions, skills and launcher together.
+repo=$(dirname "$here")
+if (( ! check )); then
+    mkdir -p "$agent/extensions" "$agent/skills"
+    install -m 755 "$here/bwrap-pi.sh" "$HOME/.local/bin/bwrap-pi.sh"
+    install -m 644 "$repo/AGENTS.md" "$workspace/AGENTS.md"
+    cp -R "$repo"/extensions/*.ts "$repo/extensions/odoo_tools" "$agent/extensions/"
+    rm -f "$agent/extensions/no-shell-file-edits.ts"
+    for skill in "$checkout"/skills/odoo-*; do
+        target=$agent/skills/${skill##*/}
+        if [[ -d $target && ! -L $target ]]; then
+            cp -R "$skill/." "$target/"
+        else
+            ln -sfnT "$skill" "$target"
+        fi
+    done
+    cp -R "$repo"/skills/odoo-* "$agent/skills/"
+    if [[ ! -f $agent/settings.json ]] || ! rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json"; then
+        "$agent/bin/pi" install git:github.com/Kilo-Org/kilo-pi-provider
+    fi
+
+    # Replace the VPS's old Pi block without disturbing unrelated shell settings.
+    python3 - "$HOME/.bashrc" "$here/pi.bashrc" <<'PYTHON'
+from pathlib import Path
+import sys
+
+rc, template = map(Path, sys.argv[1:])
+lines = rc.read_text().splitlines() if rc.exists() else []
+block = template.read_text()
+managed = set(block.splitlines()) - {""}
+keep = [line for line in lines if line not in managed and not line.startswith(("alias pi-new=", "alias pi-continue="))]
+content = "\n".join(keep).rstrip() + "\n\n" + block
+if not rc.exists() or rc.read_text() != content:
+    rc.write_text(content)
+PYTHON
+fi
+[[ -x $agent/bin/pi ]] || missing "managed Pi"
+if [[ ! -x $HOME/.local/bin/bwrap-pi.sh ]] || ! cmp -s "$here/bwrap-pi.sh" "$HOME/.local/bin/bwrap-pi.sh"; then
+    missing "Pi sandbox launcher"
+fi
+rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json" 2>/dev/null || missing "Kilo Pi provider"
+while IFS= read -r line; do
+    [[ -z $line ]] || rg -qxF "$line" "$HOME/.bashrc" 2>/dev/null || missing "Bash setting $line"
+done < "$here/pi.bashrc"
+cmp -s "$repo/AGENTS.md" "$workspace/AGENTS.md" || missing "workspace rules"
+for file in "$repo"/extensions/*.ts "$repo"/extensions/odoo_tools/*.{ts,py,json} "$repo"/skills/odoo-*/*; do
+    [[ -f $file ]] || continue
+    cmp -s "$file" "$agent/${file#"$repo/"}" || missing "Pi file ${file##*/}"
+done
+for skill in "$checkout"/skills/odoo-*; do
+    [[ -f $agent/skills/${skill##*/}/SKILL.md ]] || missing "Pi skill ${skill##*/}"
+done
 if (( failures )); then
     echo "Resolve the reported issues and rerun bash tools/setup_odoo.sh on the host." >&2
     exit 1
 fi
-echo "Odoo dependencies are ready. Ensure /home/ubuntu/.local/bin is on PATH when starting Pi."
+echo "Pi and Odoo are ready. Open a new shell and run pi-new."

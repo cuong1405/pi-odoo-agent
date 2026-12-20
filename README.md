@@ -1,47 +1,30 @@
 # Pi for Odoo 20
 
-This setup expects **Ubuntu 24.04 or later** and the **ubuntu** user
-with home directory `/home/ubuntu`. It gives Pi tools to develop, test
-and review Odoo addons.
-
 ## Prepare Ubuntu
 
-Run these steps on the host from the root of this repository, outside Pi.
-
-1. Check out Odoo 20 Community at `/home/ubuntu/src/odoo/community`.
-2. Set the PostgreSQL connection, data directory and `addons_path` in
-   `/home/ubuntu/src/odoo/config/odoo.conf`. Include your custom addons
-   and any Enterprise dependencies.
-3. Use PostgreSQL 16 or later with a role that can create and drop its
-   own test databases. Give Pi access to the checkout, addons, config,
-   filestore and logs.
-
-Run the installer now and again after updating Community. It uses
-`sudo` for missing system packages and the Chromium snap.
+Run on Ubuntu 26.04 as `ubuntu`, outside Pi. From this repository run
 
 ```bash
 bash tools/setup_odoo.sh
+source ~/.bashrc
+pi-new
 ```
 
-To check prerequisites without installing anything, run
-`bash tools/setup_odoo.sh --check`.
+The installer uses sudo for host packages and services. It sets up PostgreSQL
+18, Python 3.13, Chromium (snap), tmux, Bubblewrap, Pi, the Kilo provider,
+workspace rules, skills, extensions and verification tools.
 
-## Install the Pi extensions and skills
+It creates `~/src/odoo/{community,config,log}` and checks out Community at
+`530bc2789e2f5df794cc30f6daa50624db65e5c0`. Existing checkouts must already
+be at that revision. Local edits and existing `config/odoo.conf` are preserved.
 
-Copy the files so Pi can read them inside its sandbox. Repeat this step
-when the instructions, extensions or skills change.
+Use `pi-new` to start a sandboxed tmux session in `~/src/odoo`. Detach with
+`Ctrl-b d` and reconnect with `pi-continue`. The alias mounts no extra projects.
+Add custom repositories under the workspace or pass `--add-dir` to
+`bwrap-pi.sh` manually. Update `addons_path` when adding repositories.
 
-```bash
-mkdir -p /home/ubuntu/.pi/agent/extensions /home/ubuntu/.pi/agent/skills
-cp AGENTS.md /home/ubuntu/src/odoo/AGENTS.md
-cp -r /home/ubuntu/src/odoo/community/skills/odoo-* /home/ubuntu/.pi/agent/skills/
-rm -f /home/ubuntu/.pi/agent/extensions/no-shell-file-edits.ts
-cp extensions/*.ts /home/ubuntu/.pi/agent/extensions/
-cp -r extensions/odoo_tools /home/ubuntu/.pi/agent/extensions/
-cp -r skills/odoo-task-requirements skills/odoo-verification skills/odoo-browser-tests /home/ubuntu/.pi/agent/skills/
-```
-
-Make sure `/home/ubuntu/.local/bin` is on your PATH, then restart Pi.
+Run `bash tools/setup_odoo.sh --check` to check the installation without changing it.
+After pulling setup changes, rerun the installer and restart Pi.
 For screenshot checks, configure a model that accepts images.
 
 ## Start an Odoo task

@@ -1,5 +1,6 @@
 """Read-only Odoo and PostgreSQL probes for the host setup script."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -37,8 +38,11 @@ def main():
     except psycopg2.Error:
         sys.exit('Cannot query the PostgreSQL maintenance database. Check the service and connection settings in odoo.conf.')
     problems = []
-    if major < release.MIN_PG_VERSION:
-        problems.append(f'PostgreSQL {release.MIN_PG_VERSION}+ required, found {major}')
+    browser = os.environ.get('ODOO_BROWSER_BIN', '')
+    if not shutil.which(browser):
+        problems.append(f'Missing Chromium snap executable at {browser}')
+    if major != 18:
+        problems.append(f'Expected PostgreSQL 18, found {major}')
     if not (createdb or superuser):
         problems.append('The Odoo role needs CREATEDB for disposable verification databases')
     required = {'pg_trgm'}

@@ -6,19 +6,14 @@ Run host commands from the pi-setup repository. See the [quick start](../README.
 
 | Area | What setup handles |
 |---|---|
-| Ubuntu 24.04+ | Checks build tools, Python headers, PostgreSQL, LDAP, SASL and SSL development libraries, file identification, Git, Bubblewrap, ffmpeg, Chrome or Chromium, Node.js, npm, Pi and uv. Installs missing host packages on Ubuntu. Other Linux systems need these host tools supplied separately. |
-| Python | Creates `/home/ubuntu/src/odoo/.venv` with Python 3.12 if absent. Accepts an existing Python 3.12–3.14 virtualenv. Uses `uv pip install --python` with both checkout requirements files, including the populate addon's Faker pins, plus Ruff, websocket-client and watchdog. Checks installed dependencies with `uv pip check`. |
-| Verifier | Checks Pylint 4, Pygments and Community's npm packages, including ESLint, Prettier and lint-staged. Rebuilds a missing or incompatible private installation and refreshes changed configuration. Hooks and dependencies stay outside the source trees. |
-| PostgreSQL | Checks the maintenance connection, server version, role, available pg_trgm and optional unaccent when enabled, plus pg_dump and psql via PGPATH or PATH. Queries are read-only. Ubuntu setup installs missing clients. Use your existing PostgreSQL server. |
-| Browser | Uses Odoo's native browser discovery, with the Ubuntu snap executable as a fallback. The sandbox must expose the selected binary. See [verification prerequisites](../skills/odoo-verification/SKILL.md#check-prerequisites). |
-
-Keep `/home/ubuntu/.local/bin` on PATH for user-local tools. Restart Pi after setup.
-The installer leaves existing Odoo code, config, database roles, credentials
-and sandbox mounts under your control. It reports problems that need host or
-database administration. Use PostgreSQL 16+ with a role able to create and
-drop its own disposable databases. On a remote server, provision matching
-extension packages there.
-For new workspaces, install the instructions, skills and extensions below too.
+| Host | Ubuntu 26.04, user `ubuntu`. Install missing apt packages, Chromium snap, managed Pi, uv and the Kilo provider. |
+| Community | Fetch only the pinned commit into `~/src/odoo/community`. The wrapper mounts Community read-only. |
+| Config | Generate `config/odoo.conf` once from `tools/odoo.conf.in`. Include Community and any existing `~/src/odoo/enterprise` and `~/leonixvn/leonix-tutorials/addons`. The latter needs an explicit sandbox mount. |
+| Python | Install CPython 3.13 in `~/src/odoo/.uv-python` and create `.venv`. Install both Community requirements files, Ruff, websocket-client and watchdog. |
+| PostgreSQL | Use Ubuntu's `18/main` cluster in `/var/lib/postgresql/18/main`, port 5432, socket `/var/run/postgresql`. Create the local `ubuntu` role with CREATEDB if absent. Leave existing roles unchanged. |
+| Browser | Use `/snap/chromium/current/usr/lib/chromium-browser/chrome` inside the sandbox. |
+| Pi | Install the launcher in `~/.local/bin`, configure Bash paths and tmux aliases, copy the workspace rules, extensions and custom skills, and link Community skills. |
+| Verifier | Check Pylint 4, Pygments and Community's npm packages. Rebuild missing or incompatible packages outside the source trees. |
 
 By default the private verifier lives at
 `/home/ubuntu/src/odoo/.pi-odoo-checks/current`. Set `ODOO_CHECK_TOOLS` to the same
@@ -361,8 +356,7 @@ stop immediately. A new run, model change, or session shutdown cancels pending
 recovery. A successful Kilo response or new user prompt resets both retry counts.
 Recovery runs in interactive and RPC sessions.
 
-Install the provider with `pi install git:github.com/Kilo-Org/kilo-pi-provider`
-and restart or reload Pi. The recovery extension warns at startup if Pi has no
+The host installer includes `git:github.com/Kilo-Org/kilo-pi-provider`. The recovery extension warns at startup if Pi has no
 Kilo provider registered. Use
 `PI_AUTO_RECOVER=0` to disable recovery, or `PI_AUTO_RECOVER_MAX` and
 `PI_AUTO_RECOVER_COOLDOWN_S` to adjust the shorter waits.
