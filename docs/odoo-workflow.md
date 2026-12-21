@@ -34,8 +34,8 @@ and credentials in Pi's model registry. Override the order with
 
 Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
 `require-review-gate.ts` together. Reload Pi after copying them. The tools
-extension owns execution and shell routing. All nine tools are available
-before the requirements file exists. Diff checks use HEAD until a contract
+extension owns execution and shell routing. Migration rehearsals require
+a pinned contract base. Diff checks use HEAD until a contract
 is recorded. After that, operations use the accepted addon list and Git
 base even if the file needs repair. The gate validates the file at review.
 
@@ -65,24 +65,19 @@ Live QA and test HTTP bind to loopback. Tools apply supported options per call.
 Omitted options use the baseline or Odoo's defaults. See each tool's
 description for the options it can override.
 Relative screenshot and screencast paths resolve from Pi's working directory. Options apply to one call.
-Tools with an `action` accept an optional `args` list. Each entry is
+Tools with grouped CLI options accept an optional `args` list. Each entry is
 one `--flag` or `--name=value`. Repeat an option to pass multiple values.
 Use the options listed for that action. Omit `args` or use `[]` for actions
 such as `status` and `stop`. Options are validated locally before
 the tool launches Odoo.
 Database names are automatic. Final verification always uses primary QA.
 
-For migration rehearsals, set `migration: true` on `odoo_module`, `odoo_shell`,
-`odoo_db` and database-backed `odoo_test` calls. They share `test_<first addon>-upgrade`.
-Long names are shortened with a hash. Registry and standalone tests use scratch databases.
+For addon upgrades within the workspace Odoo version, `odoo_migration`
+manages a separate task database and a seeded ZIP snapshot. Use the same
+addon paths in order throughout a rehearsal. The contract base supplies
+historical addon code. Each upgrade restores the snapshot before applying
+current code. Check the reported versions, script logs and business results.
 
-1. Install with `{"action":"install","migration":true,"baseline":true}`.
-   Baseline calls use a temporary detached worktree at the contract base.
-2. Use both flags in shell to seed old records. Call `env.cr.commit()`.
-3. Dump a ZIP including the filestore. Keep `migration: true` and omit `baseline` from here.
-4. Upgrade with current code. Check installed versions, native script logs and record values.
-   A successful upgrade alone cannot prove a script ran.
-5. To replay, drop only the migration database and load the original ZIP.
 The model sees concise results and paths to details. Execution tools run sequentially.
 Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
 Each contributes a one-line tool entry, a usage rule and an argument schema.
@@ -91,6 +86,7 @@ and workflow limits.
 
 | Tool | When to use | Example inputs in addition to `addons` |
 |---|---|---|
+| `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
 | `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes include `run`, `install`, `upgrade`, `standalone`, `registry` and `suite`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |

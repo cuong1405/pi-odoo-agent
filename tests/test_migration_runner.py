@@ -67,3 +67,59 @@ class MigrationRunnerTest(unittest.TestCase):
                 self.assertEqual(env['PGDATABASE'], database)
                 for expected in (warning, script, 'loan=1.0', 'loan=2.0', database):
                     self.assertIn(expected, result)
+
+    def test_rehearsal_replays_snapshot_and_invalidates_stale_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = {name: MagicMock() for name in (
+                'odoo', 'odoo.modules', 'odoo.tests.common', 'odoo.tests.tag_selector', 'previews',
+            )}
+            with patch.dict(sys.modules, stubs):
+                import operations
+
+            database = 'test_loan-upgrade'
+            args = SimpleNamespace(database=database, logs=Path(tmp))
+            scope = {'snapshot': 'a' * 64, 'revision': 'edited'}
+            stages = []
+            exists = True
+
+            def run(stage, target, *options, **kwargs):
+                nonlocal exists
+                self.assertEqual(target, database)
+                stages.append(stage)
+                if stage == 'drop':
+                    operations.sql_db.close_db.assert_called_with(database)
+                    exists = False
+                elif stage in ('install', 'load'):
+                    self.assertFalse(exists)
+                    exists = True
+                    if stage == 'load':
+                        self.assertEqual(Path(options[2]).read_bytes(), b'seeded')
+                elif stage == 'dump':
+                    Path(options[2]).write_bytes(b'seeded')
+                elif stage == 'shell':
+                    self.assertEqual(kwargs['script'].endswith('env.cr.commit()\n'), 'seed' in kwargs['script'])
+                    return 'ok'
+
+            def call(action, code=None):
+                params = {'code': code} if code else {}
+                selection = {**scope, 'tree': 'baseline'} if action == 'prepare' else scope
+                return operations.rehearse(action, params, selection, args, 'loan', run)
+
+            with patch.object(operations.db, 'exist', side_effect=lambda name: exists), \
+                    patch.object(operations.sql_db, 'close_db'), patch.object(operations, 'prerequisites'), \
+                    patch.object(operations, 'installed'), patch.object(operations, 'versions', return_value='loan=1'):
+                with self.assertRaisesRegex(ValueError, 'prepare'):
+                    call('upgrade')
+                self.assertFalse(stages)
+                call('prepare', 'seed()')
+                self.assertEqual(stages, ['drop', 'install', 'shell', 'dump'])
+                with self.assertRaisesRegex(ValueError, 'upgrade'):
+                    call('check', 'assert True')
+                for _ in range(2):
+                    stages.clear()
+                    call('upgrade')
+                    call('check', 'assert True')
+                    self.assertEqual(stages, ['drop', 'load', 'upgrade', 'shell'])
+                scope['revision'] = 'changed'
+                with self.assertRaisesRegex(ValueError, 'upgrade'):
+                    call('check', 'assert True')

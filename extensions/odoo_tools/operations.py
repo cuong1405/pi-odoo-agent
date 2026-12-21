@@ -1,4 +1,5 @@
 """Task-scoped Odoo operations, including trusted native shell input."""
+import fcntl
 import json
 import os
 import py_compile
@@ -23,6 +24,7 @@ from run_odoo import (
     runner,
     server_options,
     suite_checks,
+    versions,
 )
 
 from odoo import sql_db, tools
@@ -40,6 +42,7 @@ ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
 ACTIONS['odoo_source'].update(dict.fromkeys(('python-lint-diff', 'check-diff'), 'base'))
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
+ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
 
@@ -183,7 +186,7 @@ def validate(tool, params):
         if glob.is_absolute() or '..' in glob.parts or not glob.parts:
             msg = 'Expected a glob within the preview'
             raise ValueError(msg)
-    if tool == 'odoo_shell':
+    if tool == 'odoo_shell' or (tool == 'odoo_migration' and action != 'upgrade'):
         code = params['code']
         if not isinstance(code, str) or not code.strip() or len(code) > 32000 or '\0' in code:
             message = 'Expected a nonempty Python script up to 32000 characters'
@@ -343,6 +346,64 @@ def run_standalone(run, database, module, tag):
     return result[0]
 
 
+def dump_database(args, run, p):
+    database = args.database
+    fmt = p.get('format', 'zip')
+    archive = args.logs / f'{database}_{uuid.uuid4().hex}.{fmt}'
+    options = ['--format', fmt] if 'format' in p else []
+    run('dump', database, 'dump', database, str(archive), *options, *flags(p, 'no_filestore'), command=('db',))
+    if not archive.stat().st_size:
+        message = 'Empty backup'
+        raise ValueError(message)
+    return archive
+
+
+def rehearse(action, params, scope, args, module, run):
+    database = args.database
+    if not database.endswith('-upgrade') or ('tree' in scope) != (action == 'prepare'):
+        message = 'Invalid migration target or source revision'
+        raise ValueError(message)
+    snapshot = scope['snapshot']
+    if not re.fullmatch(r'[0-9a-f]{64}', snapshot):
+        message = 'Invalid snapshot identity'
+        raise ValueError(message)
+    archive = args.logs / f'{database}_{snapshot[:32]}.zip'
+    # One database per task addon. Serialize replacements across Pi sessions.
+    marker = args.logs / f'{database}.upgraded'
+    with (args.logs / f'{database}.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f'{database} is busy. Retry after the active rehearsal.') from exc
+        revision = f"{snapshot} {scope['revision']}"
+        if action == 'check':
+            if not marker.is_file() or marker.read_text() != revision or not db.exist(database):
+                message = 'Run upgrade with the current code before check.'
+                raise ValueError(message)
+            output = operate('odoo_shell', 'shell', params, args, module, run)
+            return f'{database} checked {versions(database, module)}\n{output}'
+
+        if action == 'upgrade' and not archive.is_file():
+            message = 'Run prepare with these addons and the pinned task base first.'
+            raise ValueError(message)
+        marker.unlink(missing_ok=True)
+        if action == 'prepare':
+            archive.unlink(missing_ok=True)
+        if db.exist(database):
+            operate('odoo_db', 'drop', {}, args, module, run)
+        if action == 'prepare':
+            operate('odoo_module', 'install', {}, args, module, run)
+            seed = {'code': params['code'] + '\nenv.cr.commit()\n'}
+            output = operate('odoo_shell', 'shell', seed, args, module, run)
+            dump_database(args, run, {'format': 'zip'}).replace(archive)
+            return f'{database} prepared {versions(database, module)}\n{output}'
+
+        operate('odoo_db', 'load', {'archive': str(archive)}, args, module, run)
+        result = operate('odoo_module', 'upgrade', {}, args, module, run)
+        marker.write_text(revision)
+        return result
+
+
 def operate(tool, action, p, args, module, run):
     database = args.database
     # The server accepts comma-separated names. Subcommands take separate positional arguments.
@@ -375,19 +436,14 @@ def operate(tool, action, p, args, module, run):
         elif not exists:
             raise ValueError(f'{database} does not exist')
         elif action == 'dump':
-            fmt = p.get('format', 'zip')
-            archive = args.logs / f'{database}_{uuid.uuid4().hex}.{fmt}'
-            options = ['--format', fmt] if 'format' in p else []
-            run('dump', database, 'dump', database, str(archive), *options, *flags(p, 'no_filestore'), command=('db',))
-            if not archive.stat().st_size:
-                message = 'Empty backup'
-                raise ValueError(message)
-            return f'Backup {archive}'
+            return f'Backup {dump_database(args, run, p)}'
         elif action == 'neutralize':
             output = run(action, database, *flags(p, 'stdout'), command=('neutralize',))
             if p.get('stdout'):
                 return output
         elif action == 'drop':
+            # db.exist() pooled a connection. The CLI drops the DB in a child process.
+            sql_db.close_db(database)
             run('drop', database, 'drop', database, command=('db',))
         return f'{database} {action} succeeded'
 
@@ -606,12 +662,15 @@ def main(tool, selection, logs, payload):
                                    'screenshots': report['screenshots'], 'log': str(log),
                                    'logs': report['logs'], 'evidence': report['evidence']})
             return '\n'.join([*report['checks'], *report['screenshots'], *report['evidence'], *report['logs']])
-        summary = operate(tool, action, p, args, module, run)
+        if tool == 'odoo_migration':
+            summary = rehearse(action, p, scope, args, module, run)
+        else:
+            summary = operate(tool, action, p, args, module, run)
     except ValueError as exc:
         if report['logs'] and (log := report['logs'][-1]) not in str(exc):
             raise ValueError(f'{action} failed ({log})\n{exc}') from exc
         raise
-    limit = 8000 if tool == 'odoo_shell' else 1600
+    limit = 8000 if tool in ('odoo_shell', 'odoo_migration') else 1600
     if len(summary) > limit:
         summary = summary[:limit] + '… (full output in log)'
     return '\n'.join([summary, *report['evidence'], *report['logs']])

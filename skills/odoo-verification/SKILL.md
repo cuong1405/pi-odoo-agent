@@ -27,17 +27,6 @@ description: Choose focused Odoo checks for each requirement and diagnose failur
 - Run a whole class only when shared changes make affected methods unclear.
   Skip full suites during implementation.
 
-# Test migrations
-
-Use `migration: true` throughout.
-
-1. `odoo_module` install with `baseline: true`.
-2. `odoo_shell` with `baseline: true`. Seed business scenarios. Commit fixtures with `env.cr.commit()`.
-3. `odoo_db` dump the seeded baseline ZIP.
-4. `odoo_module` upgrade with current code. Omit `baseline`.
-5. Check installed versions, migration logs and business outcomes.
-6. Retry from the ZIP. Drop the migration database, load the ZIP, repeat steps 4–5.
-
 # Diagnose failures
 
 Read truncated output in the log. Check setup and business expectations.

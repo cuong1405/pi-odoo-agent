@@ -111,7 +111,7 @@ async function harness(t, {
     const ctx = h.ctx = {
         cwd: repo,
         isIdle: () => false,
-        sessionManager: { getBranch: () => h.entries },
+        sessionManager: { getBranch: () => h.entries, getSessionId: () => "test-session" },
         getContextUsage: () => h.contextUsage,
         ui: { notify: message => h.notices.push(message) },
         compact: () => { h.compactions++; },
@@ -1749,60 +1749,65 @@ test("migration calls share one isolated database and discard historical code ev
     const addons = [h.task.addons[1]];
     const manifest = path.join(addons[0], "__manifest__.py");
     writeFileSync(manifest, "edited");
-    const migration = { addons, migration: true };
-    const baseline = { ...migration, baseline: true };
     const trees = [];
+    const calls = [];
     h.exec = (_cmd, args) => {
         const scope = JSON.parse(args.at(-3));
+        const input = JSON.parse(args.at(-1));
+        assert.equal(args.at(-4), "odoo_migration");
         assert.equal(scope.database, "test_loan-upgrade");
-        if (scope.tree) {
+        calls.push(scope);
+        if (input.action === "prepare") {
             trees.push(scope.tree);
             assert.deepEqual(scope.addons, [path.join(scope.tree, "storage")]);
             for (const name of ["storage", "loan"]) {
                 assert.equal(readFileSync(path.join(scope.tree, name, "__manifest__.py"), "utf8"), "old");
             }
             assert.equal(readFileSync(manifest, "utf8"), "edited");
-            if (args.at(-4) === "odoo_shell") return { code: 1, stderr: "Fixture failed" };
+            if (input.code === "raise ValueError()") return { code: 1, stderr: "Fixture failed" };
         } else {
             assert.deepEqual(scope.addons, addons);
-            if (args.at(-4) === "odoo_module") {
-                assert.deepEqual(JSON.parse(args.at(-1)), { action: "upgrade", log_handler: ["odoo.http:ERROR"], log_level: "info" });
-            }
+            assert.equal(scope.tree, undefined);
         }
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_module({ ...baseline, action: "install" });
-    await assert.rejects(h.tools.odoo_shell({ ...baseline, code: "raise ValueError()" }), /Fixture failed/);
+    const migrate = h.tools.odoo_migration;
+    await assert.rejects(migrate({ addons, action: "prepare", code: "raise ValueError()" }), /Fixture failed/);
+    await migrate({ addons, action: "prepare", code: "pass" });
     assert.equal(trees.length, 2);
     assert.ok(trees.every(tree => !existsSync(tree)));
     assert.equal(execFileSync("git", ["-C", h.repo, "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length, 1);
-    await h.tools.odoo_db({ ...migration, action: "dump" });
-    await h.tools.odoo_module({ ...migration, action: "upgrade", args: ["--log-handler=odoo.http:ERROR", "--log-level=info"] });
-    await h.tools.odoo_test({ ...migration, mode: "run" });
-    await assert.rejects(h.tools.odoo_test({ ...migration, mode: "registry" }), /migration database/);
-    await assert.rejects(h.tools.odoo_module({ addons, baseline: true, action: "install" }), /requires migration/);
-    assert.equal(readFileSync(manifest, "utf8"), "edited");
+    await migrate({ addons, action: "upgrade" });
+    await migrate({ addons, action: "check", code: "assert env.company" });
+    assert.equal(calls[2].revision, calls[3].revision);
+    writeFileSync(manifest, "changed again");
+    await migrate({ addons, action: "upgrade" });
+    assert.notEqual(calls[2].revision, calls[4].revision);
+    assert.equal(new Set(calls.map(call => call.snapshot)).size, 1);
+    await assert.rejects(h.tools.odoo_module({ addons, action: "install", migration: true }), /migration/);
 });
 
-test("long migration names preserve distinct addon identities and baseline requires a contract", async t => {
-    const h = await harness(t, { beforeContract: true });
+test("migration requires a contract and separates long addon names", async t => {
+    const unmanaged = await harness(t, { beforeContract: true });
+    writeFileSync(path.join(unmanaged.repo, "__manifest__.py"), "{}");
+    await assert.rejects(unmanaged.tools.odoo_migration({ addons: [unmanaged.repo], action: "upgrade" }), /pinned task base/);
     const names = [];
-    h.exec = (_cmd, args) => {
-        names.push(JSON.parse(args.at(-3)).database);
-        return { code: 0, stdout: "OK" };
-    };
     for (const suffix of ["a", "b"]) {
-        const dir = path.join(h.repo, "x".repeat(57) + suffix);
-        mkdirSync(dir);
-        writeFileSync(path.join(dir, "__manifest__.py"), "{}");
-        const call = { addons: [dir], migration: true, action: "status" };
-        await assert.rejects(h.tools.odoo_module({ ...call, baseline: true }), /pinned task base/);
-        await h.tools.odoo_module(call);
-        await h.tools.odoo_module(call);
+        const h = await harness(t, { planning: true, configureTask(task) {
+            const dir = path.join(task.addons[0], "x".repeat(57) + suffix);
+            mkdirSync(dir);
+            writeFileSync(path.join(dir, "__manifest__.py"), "{}");
+            task.addons = [dir];
+        } });
+        h.exec = (_cmd, args) => {
+            names.push(JSON.parse(args.at(-3)).database);
+            return { code: 0, stdout: "OK" };
+        };
+        await h.turn();
+        await h.tools.odoo_migration({ addons: h.task.addons, action: "upgrade" });
     }
-    assert.equal(names.length, 4);
-    assert.equal(names[0], names[1]);
-    assert.notEqual(names[0], names[2]);
+    assert.equal(names.length, 2);
+    assert.notEqual(names[0], names[1]);
     assert.ok(names.every(name => name.length === 63 && name.endsWith("-upgrade")));
 });
 

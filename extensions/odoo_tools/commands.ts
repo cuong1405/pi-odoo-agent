@@ -45,8 +45,6 @@ function optionName(key: string) {
   return key === "port" ? "--http-port" : "--" + key.replaceAll("_", "-");
 }
 
-const migrationTools = new Set(["odoo_module", "odoo_db", "odoo_shell", "odoo_test"]);
-
 function migrationDatabase(primary: string) {
   if (primary.length <= 55) return primary + "-upgrade";
   const hash = createHash("sha256").update(primary).digest("hex").slice(0, 12);
@@ -76,12 +74,8 @@ async function withBaseline(root: string, base: string, paths: string[], execute
 }
 
 function parameters(name: string, fields: Record<string, ArgumentField>) {
-  const routing: Record<string, ArgumentField> = migrationTools.has(name) ? {
-    migration: flag("Use the separate task upgrade database. Omit for normal QA."),
-    baseline: flag("With migration, load addon code from the contract base. Omit to use current code."),
-  } : {};
   const spec = actions[name];
-  if (!spec) return Type.Object({ addons, ...routing, ...fields }, { additionalProperties: false });
+  if (!spec) return Type.Object({ addons, ...fields }, { additionalProperties: false });
   const usage = Object.entries(spec).map(([action, rule]) => {
     const args = rule.split(" ").filter(Boolean).map(field => {
       const variants = field.replace(/^\?/, "").split("|").map(key => {
@@ -101,7 +95,7 @@ function parameters(name: string, fields: Record<string, ArgumentField>) {
       usage.join("\n") + "\n\n" +
       Object.entries(fields).map(([key, field]) => optionName(key) + " " + field.description).join("\n"),
   }));
-  return Type.Object({ addons, action, args, ...routing }, { additionalProperties: false });
+  return Type.Object({ addons, action, args }, { additionalProperties: false });
 }
 
 function parseActionArgs(args: readonly string[], fields: Record<string, ArgumentField>): Options {
@@ -276,6 +270,13 @@ export function operationInput(name: string, params: Options) {
         throw new Error("Use zero or more cron threads.");
       }
       break;
+    case "odoo_migration":
+      if (!["prepare", "upgrade", "check"].includes(String(input.action))) throw new Error("Choose prepare, upgrade or check.");
+      if (input.action === "upgrade") {
+        if ("code" in input) throw new Error("Omit code for upgrade.");
+        break;
+      }
+      // prepare and check use the same ORM shell input as odoo_shell.
     case "odoo_shell":
       if (typeof input.code !== "string" || !input.code.trim() || input.code.includes("\0") || [...input.code].length > 32000) {
         throw new Error("Supply nonempty Python code up to 32000 characters.");
@@ -427,8 +428,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
       constrainedSampling: sampling,
       parameters: parameters(name, options),
       async execute(_id, params, signal, onUpdate, ctx) {
-        const { migration, baseline, ...fields } = params as {
-          addons: string[]; action?: string; args?: string[]; migration?: boolean; baseline?: boolean;
+        const fields = params as {
+          addons: string[]; action?: string; args?: string[];
         };
         const { addons: value, action: selectedAction, args: actionArgs } = fields;
         const payload = actions[name]
@@ -441,15 +442,19 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
-        if (baseline && (!migration || !review?.base)) throw new Error("Baseline requires migration and a pinned task base.");
-        if (migration && (!migrationTools.has(name) || ["registry", "standalone"].includes(String(input.mode)) ||
-            (["uninstall", "force-demo"].includes(action) && input.disposable !== false && !input.dry_run))) {
-          throw new Error("This operation does not target a migration database.");
-        }
+        const migration = name === "odoo_migration";
+        if (migration && !review?.base) throw new Error("Migration requires a pinned task base.");
         const database = migration ? migrationDatabase(primary) : primary;
         const command = (dirs = value, tree?: string) => {
-          const selection = JSON.stringify({ addons: dirs, database, ...(tree && { root, tree }) });
-          return [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
+          const selection = { addons: dirs, database, ...(tree && { root, tree }) };
+          if (migration) {
+            const scope = [ctx.sessionManager.getSessionId(), base, value];
+            Object.assign(selection, {
+              snapshot: createHash("sha256").update(JSON.stringify(scope)).digest("hex"),
+              revision: action === "prepare" ? base : verificationScope(new Set([root]), base).digest,
+            });
+          }
+          return [...launch(), helper("operations.py"), name, JSON.stringify(selection), logs, JSON.stringify(input)];
         };
         if ((source && baseActions.has(action)) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
         const verify = name === "odoo_verify";
@@ -477,7 +482,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           return text(await start(database, command(), signal));
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
-        if (baseline) {
+        if (migration && action === "prepare") {
           signal?.throwIfAborted();
           return text(await withBaseline(root, base, value, (tree, dirs) =>
             run(command(dirs, tree), signal, name === "odoo_test")));
@@ -514,6 +519,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     visual: flag("Require a Test...Visual browser class to run."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
+  });
+
+  operation("odoo_migration", "Rehearse an addon upgrade on isolated data",
+    "Use odoo_migration for upgrade rehearsals. Keep the same addons in order.",
+    "Within this Odoo version, prepare installs the pinned task base on a clean upgrade database, commits your fixtures and snapshots it. Upgrade restores that snapshot and runs current code. Check asserts outcomes on the upgraded database. After fixes repeat upgrade and check. Prepare again only to change fixtures.", {
+    action: StringEnum(["prepare", "upgrade", "check"], { description: "Run prepare, upgrade, then check." }),
+    code: option("Required for prepare and check. Omit for upgrade. Trusted ORM Python with env as superuser. Seed records in prepare. Assert and print results in check. No explicit commits or external effects. Up to 32000 characters."),
   });
 
   operation("odoo_module", "Inspect, install or update addons",
