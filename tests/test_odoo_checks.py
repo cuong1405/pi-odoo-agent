@@ -405,8 +405,7 @@ class OperationTest(unittest.TestCase):
         self.assertIn('1 executed, 1 skipped', summary)
         run.assert_called_once_with('focused', 'test_probe', '-u', 'probe,storage',
                                     tags='/probe:TestLoan.test_send,/storage:TestLoan.test_send')
-        with self.assertRaisesRegex(ValueError, 'bad data'):
-            check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
+        check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
 
     @patch('run_odoo.installed')
     def test_browser_execution_required_but_screenshot_optional(self, _installed):
@@ -664,7 +663,6 @@ class CheckAddonTest(unittest.TestCase):
         for text in (
             '', line + '\n' + line, line.replace('of 2', 'of 0'), line.replace('0 failed', '1 failed'),
             line.replace('test_probe', 'test_other'), line.replace('result', 'stats'), line + '\n1 ERROR broken',
-            line + '\n1 WARNING test_probe odoo.addons.probe: bad data',
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 check_log(text, 'test_probe', 'probe')

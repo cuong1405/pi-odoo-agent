@@ -1,12 +1,12 @@
 {
   "odoo_module": {
     "status": "",
-    "list": "",
-    "install": "?dry_run ?with_demo ?skip_auto_install ?load_language",
-    "upgrade": "?dry_run ?outdated ?skip_auto_install ?load_language ?i18n_overwrite ?pre_upgrade_scripts",
-    "reinit": "?skip_auto_install ?load_language",
-    "uninstall": "?dry_run ?disposable",
-    "force-demo": "?disposable"
+    "list": "?log_handler ?log_level",
+    "install": "?dry_run ?with_demo ?skip_auto_install ?load_language ?log_handler ?log_level",
+    "upgrade": "?dry_run ?outdated ?skip_auto_install ?load_language ?i18n_overwrite ?pre_upgrade_scripts ?log_handler ?log_level",
+    "reinit": "?skip_auto_install ?load_language ?log_handler ?log_level",
+    "uninstall": "?dry_run ?disposable ?log_handler ?log_level",
+    "force-demo": "?disposable ?log_handler ?log_level"
   },
   "odoo_source": {
     "cloc": "?verbose ?paths",
@@ -22,25 +22,25 @@
     "format-staged": ""
   },
   "odoo_db": {
-    "init": "?language ?country ?with_demo",
-    "dump": "?format ?no_filestore",
-    "load": "archive ?neutralize ?move",
-    "neutralize": "?stdout",
-    "drop": ""
+    "init": "?language ?country ?with_demo ?log_handler ?log_level",
+    "dump": "?format ?no_filestore ?log_handler ?log_level",
+    "load": "archive ?neutralize ?move ?log_handler ?log_level",
+    "neutralize": "?stdout ?log_handler ?log_level",
+    "drop": "?log_handler ?log_level"
   },
   "odoo_server": {
     "start": "?port ?dev ?debug ?max_cron_threads ?log_handler ?log_level ?limit_time_real",
     "stop": ""
   },
   "odoo_populate": {
-    "prepare": "",
-    "generate": "blueprint ?seed ?scale ?jobs ?profile",
-    "resume": "?session ?profile",
-    "duplicate": "models factors ?sep"
+    "prepare": "?log_handler ?log_level",
+    "generate": "blueprint ?seed ?scale ?jobs ?profile ?log_handler ?log_level",
+    "resume": "?session ?profile ?log_handler ?log_level",
+    "duplicate": "models factors ?sep ?log_handler ?log_level"
   },
   "odoo_i18n": {
-    "loadlang": "language",
-    "import": "language file ?overwrite",
-    "export": "?language ?format"
+    "loadlang": "language ?log_handler ?log_level",
+    "import": "language file ?overwrite ?log_handler ?log_level",
+    "export": "?language ?format ?log_handler ?log_level"
   }
 }

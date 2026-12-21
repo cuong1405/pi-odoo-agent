@@ -19,11 +19,21 @@ description: Choose focused Odoo checks for each requirement and diagnose failur
 
 # Verify each requirement
 
-- Keep `test_<first_module>` through review. For upgrades, install the baseline
-  when available. Seed representative data and compare values after upgrade.
+- Keep the primary QA database populated through review.
 - `odoo_shell` defaults to superuser. Uncommitted fixtures roll back.
 - Update schema and data. Run focused unit or integration tests with
   `odoo_test` and relevant static checks. Record deferred UI checks.
+
+# Test migrations
+
+Use `migration: true` throughout.
+
+1. `odoo_module` install with `baseline: true`.
+2. `odoo_shell` with `baseline: true`. Seed business scenarios. Commit fixtures with `env.cr.commit()`.
+3. `odoo_db` dump ZIP.
+4. `odoo_module` upgrade with current code. Omit `baseline`.
+5. Check installed versions, migration logs and business outcomes.
+6. Retrying? Drop the migration database and reload the ZIP first. Repeated upgrades can skip scripts.
 
 # Diagnose failures
 

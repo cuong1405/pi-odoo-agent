@@ -240,7 +240,7 @@ test("managed tools can run on a clean checkout before a contract exists", async
     await h.tools.odoo_i18n({ addons, action: "export" });
     await h.tools.odoo_populate({ addons, action: "prepare" });
     await assert.rejects(h.tools.odoo_server({ addons, action: "stop" }), /No server owned/);
-    await h.verify({ addons, database });
+    await h.verify({ addons });
     assert.equal(existsSync(h.file), false);
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     h.exec = (_cmd, args) => {
@@ -444,7 +444,7 @@ async function addonFixture(t) {
     };
     h.commit();
     await h.saveReview({ ...h.review(), reviewedFiles: ["__manifest__.py", "models/loan.py"] });
-    h.params = { addons: [h.repo], database: "test_repo" };
+    h.params = { addons: [h.repo] };
     h.report = { module: "repo", checks: ["passed"], log: "/logs/qa.json", commands: ["odoo-bin -u repo"], screenshots: [] };
     h.exec = (cmd, args) => {
         assert.equal(cmd, "env");
@@ -454,7 +454,7 @@ async function addonFixture(t) {
         }
         assert.equal(args.at(-4), "odoo_verify");
         assert.equal(JSON.parse(args.at(-1)).base, h.task.base.commit);
-        assert.deepEqual(JSON.parse(args.at(-3)), h.params);
+        assert.deepEqual(JSON.parse(args.at(-3)), { ...h.params, database: "test_repo" });
         assert.ok(args.some(arg => arg.endsWith("/odoo_tools/operations.py")));
         return { code: 0, stdout: JSON.stringify(h.report) };
     };
@@ -519,7 +519,7 @@ test("verification reports errors directly and invalid databases never launch", 
     let calls = 0;
     h.exec = () => { calls++; return { code: 1, stderr: "Test file never imported" }; };
     for (const database of ["non_task_db", "test_a,non_task_db", "test_a --dev=all", ""]) {
-        await assert.rejects(h.verify({ addons: [h.repo], database }), /database.*test_<module>/);
+        await assert.rejects(h.verify({ addons: [h.repo], database }), /database/);
     }
     assert.equal(calls, 0);
     await assert.rejects(h.verify(h.params), /never imported/);
@@ -861,7 +861,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     await h.read(guideline);
     const review = { ...h.review(), reviewedFiles };
     for (const partial of [[addons[1]], [...addons].reverse()]) {
-        await assert.rejects(h.verify({ addons: partial, database }), /all contract addons/);
+        await assert.rejects(h.verify({ addons: partial }), /all contract addons/);
     }
     h.exec = (_cmd, args) => {
         if (args.at(-4) !== "odoo_verify") {
@@ -871,16 +871,16 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
         assert.deepEqual(JSON.parse(args.at(-3)), { addons, database });
         return { code: 0, stdout: JSON.stringify({ module: "fs_attachment,fs_storage", checks: ["suite"], log: "qa", screenshots: [] }) };
     };
-    await h.verify({ addons, database });
+    await h.verify({ addons });
     await h.tools.odoo_shell({ addons: [addons[1]], code: "env.cr.commit()" });
     await h.finish();
     assert.notEqual(h.state().status, "complete");
-    await h.verify({ addons, database });
+    await h.verify({ addons });
     await h.write(path.join(addons[1], "__manifest__.py"), "{'name': 'Changed'}");
     commit();
     await h.finish();
     assert.notEqual(h.state().status, "complete");
-    await h.verify({ addons, database });
+    await h.verify({ addons });
     await h.saveReview(review);
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -1241,8 +1241,7 @@ test("verification is bound to the addon database and active contract", async t 
     const h = await addonFixture(t);
     h.exec = () => assert.fail("invalid scope must never start a process");
     await assert.rejects(h.tools.odoo_server({ addons: [h.repo], action: "stop" }), /No server owned/);
-    await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /test_repo/);
-    await assert.rejects(h.verify({ addons: [h.repo], visual: true }), /database/);
+    await assert.rejects(h.verify({ ...h.params, database: "test_other" }), /database/);
     h.task.task = "Replace the task";
     writeFileSync(h.file, JSON.stringify(h.task));
     h.exec = () => ({ code: 0, stdout: "OK" });
@@ -1433,7 +1432,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
         "list_db = True",
     ].join("\n") + "\n");
     const target = { addons: h.task.addons };
-    const params = { ...target, database: "test_repo" };
+    const params = target;
     const status = await h.tools.odoo_module({ ...target, action: "status" });
     assert.match(status.content[0].text, /test_repo absent/);
     await h.tools.odoo_module({ ...target, action: "install" });
@@ -1718,4 +1717,76 @@ test("script corrections to progress cannot strand the gate on an earlier featur
     await h.scriptPlan({ ...updated, review: h.review() });
     await h.finish();
     assert.equal(h.state().status, "complete");
+});
+
+test("migration calls share one isolated database and discard historical code even on failure", async t => {
+    const h = await harness(t, { planning: true, configureTask(task) {
+        const [root] = task.addons;
+        task.addons = ["loan", "storage"].map(name => path.join(root, name));
+        for (const dir of task.addons) {
+            mkdirSync(dir);
+            writeFileSync(path.join(dir, "__manifest__.py"), "old");
+        }
+        execFileSync("git", ["-C", root, "add", "."]);
+        execFileSync("git", ["-C", root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "Old"]);
+        task.base.commit = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    } });
+    const addons = [h.task.addons[1]];
+    const manifest = path.join(addons[0], "__manifest__.py");
+    writeFileSync(manifest, "edited");
+    const migration = { addons, migration: true };
+    const baseline = { ...migration, baseline: true };
+    const trees = [];
+    h.exec = (_cmd, args) => {
+        const scope = JSON.parse(args.at(-3));
+        assert.equal(scope.database, "test_loan-upgrade");
+        if (scope.tree) {
+            trees.push(scope.tree);
+            assert.deepEqual(scope.addons, [path.join(scope.tree, "storage")]);
+            for (const name of ["storage", "loan"]) {
+                assert.equal(readFileSync(path.join(scope.tree, name, "__manifest__.py"), "utf8"), "old");
+            }
+            assert.equal(readFileSync(manifest, "utf8"), "edited");
+            if (args.at(-4) === "odoo_shell") return { code: 1, stderr: "Fixture failed" };
+        } else {
+            assert.deepEqual(scope.addons, addons);
+            if (args.at(-4) === "odoo_module") {
+                assert.deepEqual(JSON.parse(args.at(-1)), { action: "upgrade", log_handler: ["odoo.http:ERROR"], log_level: "info" });
+            }
+        }
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_module({ ...baseline, action: "install" });
+    await assert.rejects(h.tools.odoo_shell({ ...baseline, code: "raise ValueError()" }), /Fixture failed/);
+    assert.equal(trees.length, 2);
+    assert.ok(trees.every(tree => !existsSync(tree)));
+    assert.equal(execFileSync("git", ["-C", h.repo, "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length, 1);
+    await h.tools.odoo_db({ ...migration, action: "dump" });
+    await h.tools.odoo_module({ ...migration, action: "upgrade", args: ["--log-handler=odoo.http:ERROR", "--log-level=info"] });
+    await h.tools.odoo_test({ ...migration, mode: "run" });
+    await assert.rejects(h.tools.odoo_test({ ...migration, mode: "registry" }), /migration database/);
+    await assert.rejects(h.tools.odoo_module({ addons, baseline: true, action: "install" }), /requires migration/);
+    assert.equal(readFileSync(manifest, "utf8"), "edited");
+});
+
+test("long migration names preserve distinct addon identities and baseline requires a contract", async t => {
+    const h = await harness(t, { beforeContract: true });
+    const names = [];
+    h.exec = (_cmd, args) => {
+        names.push(JSON.parse(args.at(-3)).database);
+        return { code: 0, stdout: "OK" };
+    };
+    for (const suffix of ["a", "b"]) {
+        const dir = path.join(h.repo, "x".repeat(57) + suffix);
+        mkdirSync(dir);
+        writeFileSync(path.join(dir, "__manifest__.py"), "{}");
+        const call = { addons: [dir], migration: true, action: "status" };
+        await assert.rejects(h.tools.odoo_module({ ...call, baseline: true }), /pinned task base/);
+        await h.tools.odoo_module(call);
+        await h.tools.odoo_module(call);
+    }
+    assert.equal(names.length, 4);
+    assert.equal(names[0], names[1]);
+    assert.notEqual(names[0], names[2]);
+    assert.ok(names.every(name => name.length === 63 && name.endsWith("-upgrade")));
 });

@@ -2,7 +2,7 @@
 
 import unittest
 
-from diagnostics import check_log
+from diagnostics import check_log, log_evidence
 
 
 class TestDiagnostics(unittest.TestCase):
@@ -52,5 +52,11 @@ class TestDiagnostics(unittest.TestCase):
     def test_warning_and_success_rules(self):
         result = "1 INFO test_probe odoo.tests.result: 0 failed, 0 error(s) of 2 tests when loading database 'test_probe'"
         self.assertEqual(check_log(result, 'test_probe', 'probe'), result)
-        self.assertIn('bad data', self.failure('1 WARNING test_probe odoo.addons.probe: bad data\n' + result))
+        warning = '1 WARNING test_probe odoo.addons.probe: bad data'
+        script = '1 INFO test_probe odoo.modules.migration: module probe: Running upgrade 20.0.2.0 post-fix'
+        log = f'{script}\n{warning}\nTraceback (most recent call last):\nValueError: handled\n{result}'
+        self.assertEqual(check_log(log, 'test_probe', 'probe'), result)
+        self.assertEqual(list(log_evidence(log)), [script, warning])
+        self.assertEqual(check_log(warning, 'test_probe', 'probe', tests=False), '')
+        self.assertIn('fatal', self.failure(log + '\n1 ERROR test_probe odoo.addons.probe: fatal'))
         self.assertIn('1 failed', self.failure(result.replace('0 failed', '1 failed')))

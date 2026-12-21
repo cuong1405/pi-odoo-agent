@@ -1,6 +1,7 @@
 /** Pi passes argv directly. Only odoo_shell accepts Python, via Odoo's stdin. */
-import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { accessSync, constants, existsSync, mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -44,9 +45,43 @@ function optionName(key: string) {
   return key === "port" ? "--http-port" : "--" + key.replaceAll("_", "-");
 }
 
+const migrationTools = new Set(["odoo_module", "odoo_db", "odoo_shell", "odoo_test"]);
+
+function migrationDatabase(primary: string) {
+  if (primary.length <= 55) return primary + "-upgrade";
+  const hash = createHash("sha256").update(primary).digest("hex").slice(0, 12);
+  return primary.slice(0, 42) + "-" + hash + "-upgrade";
+}
+
+async function withBaseline(root: string, base: string, paths: string[], execute: (tree: string, dirs: string[]) => Promise<string>) {
+  const temp = mkdtempSync("/tmp/pi-odoo-");
+  const tree = path.join(temp, path.basename(root));
+  const worktree = (...args: string[]) => execFileSync("git", [
+    "-C", root, "-c", "core.hooksPath=/dev/null", "worktree", ...args,
+  ], { stdio: "pipe" });
+  try {
+    worktree("add", "--detach", tree, base);
+    const dirs = paths.map(dir => path.join(tree, path.relative(root, dir)));
+    if (dirs.some(dir => !existsSync(path.join(dir, "__manifest__.py"))) || addonRoot(dirs, root) !== tree) {
+      throw new Error("Select addons present at the task base.");
+    }
+    return await execute(tree, dirs);
+  } finally {
+    try {
+      if (existsSync(path.join(tree, ".git"))) worktree("remove", "--force", tree);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+}
+
 function parameters(name: string, fields: Record<string, ArgumentField>) {
+  const routing: Record<string, ArgumentField> = migrationTools.has(name) ? {
+    migration: flag("Use the separate task upgrade database. Omit for normal QA."),
+    baseline: flag("With migration, load addon code from the contract base. Omit to use current code."),
+  } : {};
   const spec = actions[name];
-  if (!spec) return Type.Object({ addons, ...fields }, { additionalProperties: false });
+  if (!spec) return Type.Object({ addons, ...routing, ...fields }, { additionalProperties: false });
   const usage = Object.entries(spec).map(([action, rule]) => {
     const args = rule.split(" ").filter(Boolean).map(field => {
       const variants = field.replace(/^\?/, "").split("|").map(key => {
@@ -66,7 +101,7 @@ function parameters(name: string, fields: Record<string, ArgumentField>) {
       usage.join("\n") + "\n\n" +
       Object.entries(fields).map(([key, field]) => optionName(key) + " " + field.description).join("\n"),
   }));
-  return Type.Object({ addons, action, args }, { additionalProperties: false });
+  return Type.Object({ addons, action, args, ...routing }, { additionalProperties: false });
 }
 
 function parseActionArgs(args: readonly string[], fields: Record<string, ArgumentField>): Options {
@@ -136,8 +171,8 @@ function normalizeTest(input: Options) {
   if (input.visual && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
   const { selector, mode } = input;
   if (mode === "standalone") {
-    if (Object.keys(input).some(key => key !== "mode" && key !== "selector")) {
-      throw new Error("Standalone tests accept only mode and an optional selector for the tag.");
+    if (Object.keys(input).some(key => !["mode", "selector", "log_level", "log_handler"].includes(key))) {
+      throw new Error("Standalone tests accept only a tag selector and logging options.");
     }
     if (typeof selector === "string") {
       input.tag = selector;
@@ -232,15 +267,10 @@ export function operationInput(name: string, params: Options) {
   if (typeof input.limit_time_real === "number" && input.limit_time_real < 0) {
     throw new Error("Use a nonnegative limit_time_real.");
   }
-  if ("database" in input && !/^test_[a-z_][a-z0-9_]{0,57}$/.test(String(input.database))) {
-    throw new Error("Expected database name test_<module>.");
-  }
+  if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
   if (name === "odoo_test") normalizeTest(input);
   validateFields(name, { addons, ...input });
   switch (name) {
-    case "odoo_verify":
-      if (!input.database) throw new Error("Pass database for review verification.");
-      break;
     case "odoo_server":
       if (typeof input.max_cron_threads === "number" && input.max_cron_threads < 0) {
         throw new Error("Use zero or more cron threads.");
@@ -253,7 +283,7 @@ export function operationInput(name: string, params: Options) {
       break;
     case "odoo_module":
       if (input.dry_run || input.outdated) {
-        const extra = Object.keys(input).filter(key => !["action", "dry_run", "outdated"].includes(key));
+        const extra = Object.keys(input).filter(key => !["action", "dry_run", "outdated", "log_handler", "log_level"].includes(key));
         if (extra.length) throw new Error(`Omit ${extra.join(", ")} with dry_run or outdated.`);
       }
       if (Array.isArray(input.pre_upgrade_scripts) && input.pre_upgrade_scripts.some(file =>
@@ -388,32 +418,45 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   function operation(name: string, label: string, guideline: string, description: string,
                      options: Record<string, ArgumentField>) {
+    if (["odoo_module", "odoo_db", "odoo_i18n", "odoo_populate"].includes(name)) {
+      options = { ...options, log_handler: logHandler, log_level: logLevel };
+    }
     pi.registerTool({
       name, label, promptSnippet: label, promptGuidelines: [guideline],
       description, exposure: "direct", executionMode: "sequential",
       constrainedSampling: sampling,
       parameters: parameters(name, options),
       async execute(_id, params, signal, onUpdate, ctx) {
-        const { addons: value, action: selectedAction, args: actionArgs } = params as { addons: string[]; action?: string; args?: string[] };
+        const { migration, baseline, ...fields } = params as {
+          addons: string[]; action?: string; args?: string[]; migration?: boolean; baseline?: boolean;
+        };
+        const { addons: value, action: selectedAction, args: actionArgs } = fields;
         const payload = actions[name]
           ? { addons: value, action: selectedAction, ...parseActionArgs(actionArgs ?? [], options) }
-          : params;
+          : fields;
         const input = operationInput(name, payload);
         const action = String(input.action);
         const source = name === "odoo_source";
-        const { database, base, module, root, review } = target(value, ctx.cwd, source && action === "scaffold");
+        const { database: primary, base, module, root, review } = target(value, ctx.cwd, source && action === "scaffold");
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
-        const selection = JSON.stringify({ addons: value, database });
+        if (baseline && (!migration || !review?.base)) throw new Error("Baseline requires migration and a pinned task base.");
+        if (migration && (!migrationTools.has(name) || ["registry", "standalone"].includes(String(input.mode)) ||
+            (["uninstall", "force-demo"].includes(action) && input.disposable !== false && !input.dry_run))) {
+          throw new Error("This operation does not target a migration database.");
+        }
+        const database = migration ? migrationDatabase(primary) : primary;
+        const command = (dirs = value, tree?: string) => {
+          const selection = JSON.stringify({ addons: dirs, database, ...(tree && { root, tree }) });
+          return [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
+        };
         if ((source && baseActions.has(action)) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
           if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
             throw new Error("Full verification requires all contract addons in order.");
           }
-          if (input.database !== database) throw new Error("Expected test_* database " + database);
-          delete input.database;
           input.base = base;
         }
         if (verify || name === "odoo_test") {
@@ -431,20 +474,23 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           }
           if (action !== "start") throw new Error("Unknown server action.");
           if (server) throw new Error("Stop this session's server first.");
-          const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-          return text(await start(database, args, signal));
+          return text(await start(database, command(), signal));
         }
         if (server && !source && name !== "odoo_i18n") throw new Error("Stop odoo_server first.");
-        const args = [...launch(), helper("operations.py"), name, selection, logs, JSON.stringify(input)];
-        if (!verify) return text(await run(args, signal, name === "odoo_test"));
+        if (baseline) {
+          signal?.throwIfAborted();
+          return text(await withBaseline(root, base, value, (tree, dirs) =>
+            run(command(dirs, tree), signal, name === "odoo_test")));
+        }
+        if (!verify) return text(await run(command(), signal, name === "odoo_test"));
 
         const roots = new Set(review?.roots);
         roots.add(root);
         const before = verificationScope(roots, base);
         onUpdate?.(text("Checking " + module));
         try {
-          const report = JSON.parse(await run(args, signal, true)) as {
-            module: string; checks: string[]; screenshots: string[]; log?: string;
+          const report = JSON.parse(await run(command(), signal, true)) as {
+            module: string; checks: string[]; screenshots: string[]; log?: string; logs?: string[]; evidence?: string[];
           };
           if (report.module !== module || !report.checks?.length || !Array.isArray(report.screenshots) ||
               !report.log) {
@@ -452,7 +498,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           }
           if (before.digest !== verificationScope(roots, base).digest) throw new Error("Files changed during verification. Rerun.");
           const summary = report.checks.join(", ");
-          return text([module + " " + summary, report.log, ...report.screenshots].filter(Boolean).join("\n"));
+          return text([module + " " + summary, ...(report.evidence ?? []), report.log, ...(report.logs ?? []), ...report.screenshots].filter(Boolean).join("\n"));
         } catch (error) {
           signal?.throwIfAborted();
           const reason = error instanceof Error ? error.message : String(error);
@@ -465,7 +511,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   operation("odoo_verify", "Verify final addon changes",
     "Run odoo_verify only when explicitly requested.",
     "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
-    database: Type.String({ description: "Installed test_<module> database." }),
     visual: flag("Require a Test...Visual browser class to run."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,

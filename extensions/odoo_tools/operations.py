@@ -165,7 +165,7 @@ def validate(tool, params):
         msg = 'dry_run previews the task database. Omit disposable.'
         raise ValueError(msg)
     if tool == 'odoo_module' and (params.get('dry_run') or params.get('outdated')) and (
-        params.keys() - {'action', 'dry_run', 'outdated'}
+        params.keys() - {'action', 'dry_run', 'outdated', 'log_level', 'log_handler'}
     ):
         msg = 'dry_run and outdated use the module CLI and cannot take server options'
         raise ValueError(msg)
@@ -219,8 +219,8 @@ def validate(tool, params):
                 raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
         if params.get('mode') == 'standalone':
-            if params.keys() - {'mode', 'tag'} or not params.get('tag', 'all').strip():
-                msg_0 = 'Standalone tests accept only an optional tag'
+            if params.keys() - {'mode', 'tag', 'log_handler', 'log_level'} or not params.get('tag', 'all').strip():
+                msg_0 = 'Standalone tests accept only a tag and logging options'
                 raise ValueError(msg_0)
             return action
         if params.get('mode') in ('registry', 'suite') and params.keys() & {'file', 'selector', 'tag', 'test_tags'}:
@@ -520,7 +520,8 @@ def main(tool, selection, logs, payload):
     scope = json.loads(selection)
     addons = [Path(directory).resolve() for directory in scope['addons']]
     database = scope['database']
-    if not re.fullmatch(r'test_[a-z_][a-z0-9_]{0,57}', database) or database in ('test_base', 'test_all'):
+    if (len(database) > 63 or not re.fullmatch(r'test_[a-z_][a-z0-9_]*(?:(?:-[a-f0-9]{12})?-upgrade)?', database)
+            or database.removesuffix('-upgrade') in ('test_base', 'test_all')):
         message = 'Expected a task QA database'
         raise ValueError(message)
     for addon in addons:
@@ -544,6 +545,20 @@ def main(tool, selection, logs, payload):
         return '\n'.join(javascript(addon, action, p['base'], args.logs, BUILD) for addon in addons)
     if tool == 'odoo_source':
         return '\n'.join(source(addon, action, p, args.logs) for addon in addons)
+    if 'tree' in scope:
+        if not database.endswith('-upgrade'):
+            raise ValueError('Historical code requires the upgrade database')
+        root, tree = Path(scope['root']), Path(scope['tree'])
+        # Odoo already expanded config globs at import. Remap sibling roots too,
+        # before parse_config initializes the addon namespace and before spawning.
+        paths = [addon.parent for addon in addons]
+        for entry in tools.config['addons_path']:
+            directory = Path(entry).resolve()
+            if directory.is_relative_to(root):
+                directory = tree / directory.relative_to(root)
+            if directory.is_dir():
+                paths.append(directory)
+        os.environ['ODOO_ADDONS_PATH'] = ','.join(map(str, dict.fromkeys(paths)))
     tools.config.parse_config(['-d', args.database], setup_logging=False)
     if tools.config['db_name'] != [args.database]:
         message = 'Unsafe database configuration'
@@ -554,7 +569,12 @@ def main(tool, selection, logs, payload):
             raise ValueError(f'Odoo resolved {addon.name} to {manifest and manifest.path}, expected {addon}. '
                              f'Check addons_path in {tools.config["config"]}.')
     module = ','.join(addon.name for addon in addons)
-    report = {'checks': [], 'logs': [], 'screenshots': []}
+    args.logging = {}
+    if 'log_level' in p:
+        args.logging['ODOO_LOG_LEVEL'] = p['log_level']
+    if 'log_handler' in p:
+        args.logging['ODOO_LOG_HANDLER'] = ','.join(p['log_handler'])
+    report = {'checks': [], 'logs': [], 'screenshots': [], 'evidence': []}
     run = runner(args, module, report, BUILD)
     try:
         verify = tool == 'odoo_verify'
@@ -583,8 +603,9 @@ def main(tool, selection, logs, payload):
                 report['module'] = module
                 log.write_text(json.dumps(report, indent=2))
                 return json.dumps({'module': module, 'checks': report['checks'],
-                                   'screenshots': report['screenshots'], 'log': str(log)})
-            return '\n'.join([*report['checks'], *report['screenshots'], *report['logs']])
+                                   'screenshots': report['screenshots'], 'log': str(log),
+                                   'logs': report['logs'], 'evidence': report['evidence']})
+            return '\n'.join([*report['checks'], *report['screenshots'], *report['evidence'], *report['logs']])
         summary = operate(tool, action, p, args, module, run)
     except ValueError as exc:
         if report['logs'] and (log := report['logs'][-1]) not in str(exc):
@@ -593,7 +614,7 @@ def main(tool, selection, logs, payload):
     limit = 8000 if tool == 'odoo_shell' else 1600
     if len(summary) > limit:
         summary = summary[:limit] + '… (full output in log)'
-    return '\n'.join([summary, *report['logs']])
+    return '\n'.join([summary, *report['evidence'], *report['logs']])
 
 
 if __name__ == '__main__':

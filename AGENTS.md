@@ -15,7 +15,7 @@
 - Use `config/odoo.conf`, `.venv/bin/python` and `log/`.
   Include all workspace addon roots in `addons_path`.
 - Install addon dependencies with `uv pip install --python .venv/bin/python`.
-- QA only on task-owned `test_<module>` databases.
+- QA only on automatic task databases. Use `migration: true` for upgrade rehearsals.
   Stop only this session's processes. Switch ports if needed.
 - Missing prerequisites? Report them. Give the host command
   `bash tools/setup_odoo.sh` from the Pi setup repo. Run outside Pi. Continue independent work.

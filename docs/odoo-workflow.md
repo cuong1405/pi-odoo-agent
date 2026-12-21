@@ -68,9 +68,21 @@ Relative screenshot and screencast paths resolve from Pi's working directory. Op
 Tools with an `action` accept an optional `args` list. Each entry is
 one `--flag` or `--name=value`. Repeat an option to pass multiple values.
 Use the options listed for that action. Omit `args` or use `[]` for actions
-such as `status`, `list`, and `stop`. Options are validated locally before
+such as `status` and `stop`. Options are validated locally before
 the tool launches Odoo.
-Only full verification takes an explicit `database` and it must match the shared task database.
+Database names are automatic. Final verification always uses primary QA.
+
+For migration rehearsals, set `migration: true` on `odoo_module`, `odoo_shell`,
+`odoo_db` and database-backed `odoo_test` calls. They share `test_<first addon>-upgrade`.
+Long names are shortened with a hash. Registry and standalone tests use scratch databases.
+
+1. Install with `{"action":"install","migration":true,"baseline":true}`.
+   Baseline calls use a temporary detached worktree at the contract base.
+2. Use both flags in shell to seed old records. Call `env.cr.commit()`.
+3. Dump a ZIP including the filestore. Keep `migration: true` and omit `baseline` from here.
+4. Upgrade with current code. Check installed versions, native script logs and record values.
+   A successful upgrade alone cannot prove a script ran.
+5. To replay, drop only the migration database and load the original ZIP.
 The model sees concise results and paths to details. Execution tools run sequentially.
 Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
 Each contributes a one-line tool entry, a usage rule and an argument schema.
@@ -82,7 +94,7 @@ and workflow limits.
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
 | `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes include `run`, `install`, `upgrade`, `standalone`, `registry` and `suite`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
-| `odoo_verify` | Run final checks during each requested review. | `{"database":"test_loan"}` |
+| `odoo_verify` | Run final checks during each requested review. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
@@ -92,8 +104,7 @@ and workflow limits.
 ### Choose an operation
 
 - **Module lifecycle.** Check the baseline with
-  `{"addons":["/srv/addons/loan"],"action":"status"}`. Both `status` and `list`
-  take only `addons` and `action`, with optional empty `args`.
+  `{"addons":["/srv/addons/loan"],"action":"status"}`. Use `list` for installed modules.
   Demo data follows the config when omitted. Use `--with-demo` or
   `--with-demo=false` to choose explicitly. Use `--skip-auto-install` to expose hidden dependencies or
   `--load-language=vi_VN` to load locales using their full Odoo codes. Upgrade accepts
@@ -116,8 +127,10 @@ and workflow limits.
   diagnosis. For verbose logging on test or shell calls, pass
   `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
   Pass `screenshots` or `screencasts` to change the capture directory for one
-  test or full verification run. Shell, tests, and full verification also
-  accept native `log_handler` rules.
+  test or full verification run. Shell, tests and verification take
+  `log_level` and `log_handler`. Grouped commands use `args` such as
+  `["--log-level=info","--log-handler=odoo.http:ERROR"]`. Warnings remain visible
+  without failing a run. Keep test result logging enabled for execution evidence.
 - **Failures.** `odoo_test` and `odoo_verify` report the failing test, source
   location and final exception or assertion diff when available. Follow the
   log path for the full traceback, omitted text or surrounding events.
@@ -175,7 +188,7 @@ Stop the session's server before using the database, running tests or verifying.
 ### Odoo shell
 
 Pass `addons` and multiline `code`. Each call starts a fresh `odoo-bin shell`
-on the shared `test_<module>` database. Python imports and the full
+on the primary database by default. Python imports and the full
 [Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html)
 are available. Use `env` for the current environment and `self` for its user.
 Use `env.ref(xmlid)` or `env['model']` to obtain recordsets. Search domains,
@@ -248,7 +261,7 @@ During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.
 When the gate requests `odoo-review`, review the diff against the business scope.
 Run `odoo_verify` on the integrated task with all contract
-addons in order and the shared database (for example, `"database":"test_loan"`).
+addons in order.
 The verifier runs all three stages. Outside managed tasks it checks working
 changes against HEAD. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys

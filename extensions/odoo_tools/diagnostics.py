@@ -40,12 +40,17 @@ def check_log(text, database, module, *, tests=True):
     pattern = r'\b(?:' + '|'.join(map(re.escape, modules)) + r')\b'
     lines = text.splitlines()
     problems = []
-    warnings = []
     i = 0
     while i < len(lines):
         line = lines[i]
         i += 1
-        source = re.search(r' (?:WARNING|ERROR) \S+ odoo\.addons\.(\w+)[.:]', line)
+        record = _RECORD.match(line)
+        if record and record[1] == 'WARNING':
+            # A warning can include exc_info. Its traceback has the same severity.
+            while i < len(lines) and not _RECORD.match(lines[i]):
+                i += 1
+            continue
+        source = re.search(r' ERROR \S+ odoo\.addons\.(\w+)[.:]', line)
         if source and source[1] not in modules | {'test_lint'} and not re.search(r': (?:FAIL|ERROR): |' + pattern, line):
             continue
         if re.search(r' (ERROR|CRITICAL) |^Traceback \(most recent call last\)', line):
@@ -53,12 +58,8 @@ def check_log(text, database, module, *, tests=True):
             while i < len(lines) and not _RECORD.match(lines[i]):
                 i += 1
             problems.append(diagnostic(lines[start:i]))
-        elif ' WARNING ' in line and re.search(pattern, line) and not any(
-            noise in line for noise in ('collation version mismatch', 'markdown2 is not installed')
-        ):
-            warnings.append(line)
-    if problems or warnings:
-        raise ValueError('\n'.join(dict.fromkeys(problems or warnings)))
+    if problems:
+        raise ValueError('\n'.join(dict.fromkeys(problems)))
     if not tests:
         return ''
     results = [line for line in lines if ' odoo.tests.result:' in line]
@@ -68,3 +69,13 @@ def check_log(text, database, module, *, tests=True):
     ):
         raise ValueError(f'Expected one successful nonempty odoo.tests.result for {database}, got {results[:2]}')
     return results[0]
+
+
+def log_evidence(text):
+    lines = text.splitlines()
+    upgrades = [line for line in lines if 'Running upgrade ' in line and 'module ' in line]
+    warnings = [line for line in lines if (match := _RECORD.match(line)) and match[1] == 'WARNING']
+    if upgrades:
+        yield concise('\n'.join(upgrades))
+    if warnings:
+        yield concise('\n'.join(warnings))

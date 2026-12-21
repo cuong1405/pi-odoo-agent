@@ -17,7 +17,7 @@ from odoo import sql_db, tools
 from odoo.modules import db
 from odoo.tests.common import _find_executable
 
-from diagnostics import check_log, diagnostic
+from diagnostics import check_log, diagnostic, log_evidence
 
 
 def installed(database, name):
@@ -26,6 +26,13 @@ def installed(database, name):
             cr.execute('SELECT state FROM ir_module_module WHERE name=%s', (module,))
             if cr.fetchone() != ('installed',):
                 raise ValueError(f'Install {module} on {database} before running its suite')
+
+
+def versions(database, module):
+    with sql_db.db_connect(database).cursor() as cr:
+        cr.execute('SELECT name, latest_version FROM ir_module_module WHERE name IN %s', (tuple(module.split(',')),))
+        rows = dict(cr.fetchall())
+    return ', '.join(f'{name}={rows.get(name) or "absent"}' for name in module.split(','))
 
 
 def prerequisites(database):
@@ -88,7 +95,7 @@ def runner(args, module, report, build):
     args.logs.mkdir(parents=True, exist_ok=True)
     browser = '/snap/chromium/current/usr/lib/chromium-browser/chrome'
     env = {
-        **os.environ, 'PYTHONPATH': os.pathsep.join(map(str, [checkout, build / 'python'])),
+        **os.environ, **getattr(args, 'logging', {}), 'PYTHONPATH': os.pathsep.join(map(str, [checkout, build / 'python'])),
         'PYTHONDONTWRITEBYTECODE': '1',
     }
     if Path(browser).is_file() and 'ODOO_BROWSER_BIN' not in env:
@@ -137,6 +144,9 @@ def runner(args, module, report, build):
         run_env = {**env, **qa_run_env(database, log), **(env_overrides or {})}
         if testing:
             run_env['ODOO_HTTP_ENABLE'] = 'True'
+        upgrade = ('-u' in options or command == ('module', 'upgrade')) and '--dry-run' not in options
+        if upgrade:
+            before = versions(database, module)
         result = subprocess.run(
             argv, input=script, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             env=run_env,
@@ -158,6 +168,9 @@ def runner(args, module, report, build):
             output = (result.stdout or text).strip()
             reason = diagnostic(output.splitlines()) if output and stage == 'standalone' else output[-1200:]
             raise ValueError(f'{stage} exit {result.returncode} ({log}): {reason}')
+        if upgrade:
+            report.setdefault('evidence', []).append(f'{database} before {before} → after {versions(database, module)}')
+        report.setdefault('evidence', []).extend(log_evidence(text))
         count = re.search(r'of (\d+) tests', summary)
         report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))

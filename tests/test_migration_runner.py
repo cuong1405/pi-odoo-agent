@@ -1,0 +1,69 @@
+"""Exercise Pi's Python boundary without starting Odoo or PostgreSQL."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+
+class MigrationRunnerTest(unittest.TestCase):
+    def test_historical_install_and_current_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            workspace = Path(tmp)
+            current = workspace / 'current'
+            tree = workspace / 'historical'
+            other = workspace / 'enterprise'
+            for directory in (current, tree):
+                (directory / 'addons/loan').mkdir(parents=True)
+                (directory / 'dependencies').mkdir()
+            other.mkdir()
+            config = MagicMock(root_path=str(workspace / 'community/odoo'))
+            database = 'test_loan-upgrade'
+            config.__getitem__.side_effect = {
+                'addons_path': [current / 'addons', current / 'dependencies', other],
+                'db_name': [database], 'pidfile': False,
+            }.__getitem__
+            odoo = MagicMock()
+            odoo.tools.config = config
+            modules = MagicMock()
+            stubs = {'odoo': odoo, 'odoo.modules': modules, 'odoo.tests.common': MagicMock(),
+                     'odoo.tests.tag_selector': MagicMock(), 'previews': MagicMock()}
+            with patch.dict(sys.modules, stubs):
+                import operations
+                import run_odoo
+
+            def call(directory, **kwargs):
+                addon = directory / 'addons/loan'
+                modules.Manifest.for_addon.return_value = SimpleNamespace(path=addon)
+                selection = {'addons': [str(addon)], 'database': database}
+                if directory == tree:
+                    selection.update(root=str(current), tree=str(tree))
+                return operations.main('odoo_module', json.dumps(selection), tmp, json.dumps(kwargs))
+
+            warning = '1 WARNING test_loan-upgrade odoo.addons.loan: historical record skipped'
+            script = '1 INFO test_loan-upgrade odoo.modules.migration: module loan: Running upgrade 2.0 post-data'
+            with patch.object(operations, 'prerequisites'), patch.object(operations, 'installed'), \
+                    patch.object(run_odoo, 'versions', side_effect=['loan=1.0', 'loan=2.0']) as versions, \
+                    patch('subprocess.run') as execute:
+                execute.return_value = SimpleNamespace(returncode=0, stdout=warning)
+                self.assertIn(warning, call(tree, action='install'))
+                env = execute.call_args.kwargs['env']
+                self.assertEqual(env['ODOO_ADDONS_PATH'].split(','),
+                                 list(map(str, [tree / 'addons', tree / 'dependencies', other])))
+                # Pi starts a new helper with ODOO_ADDONS_PATH unset for each call.
+                del os.environ['ODOO_ADDONS_PATH']
+                call(current, action='upgrade', dry_run=True)
+                versions.assert_not_called()
+                execute.return_value.stdout = script + '\n' + warning
+                result = call(current, action='upgrade', log_level='info', log_handler=['odoo.http:ERROR'])
+                env = execute.call_args.kwargs['env']
+                self.assertNotIn('ODOO_ADDONS_PATH', env)
+                self.assertEqual(env['ODOO_LOG_HANDLER'], 'odoo.http:ERROR')
+                self.assertEqual(env['ODOO_LOG_LEVEL'], 'info')
+                self.assertEqual(env['PGDATABASE'], database)
+                for expected in (warning, script, 'loan=1.0', 'loan=2.0', database):
+                    self.assertIn(expected, result)

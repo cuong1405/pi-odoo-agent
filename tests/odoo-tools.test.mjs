@@ -190,7 +190,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "import", file: ["i18n/fr.po", "i18n/fr.csv"], language: "fr", overwrite: true },
         ],
         odoo_shell: [{ code: "import odoo\nprint(env.user)", user: "base.user_demo", debug: ["odoo.sql_db"] }],
-        odoo_verify: [{ database: "test_loan", visual: true, port: 8069 }],
+        odoo_verify: [{ visual: true, port: 8069 }],
     })) for (const call of calls) check(tool, call);
     for (const [tool, calls] of Object.entries({
         odoo_module: [
@@ -226,7 +226,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "export", format: "csv" }, { action: "export", format: "csv", language: ["vi", "pot"] },
         ],
         odoo_shell: [{}, { code: "  " }, { code: "print(0)\0" }, { code: "pass", action: "read" }],
-        odoo_verify: [{}, { visual: true }, { port: 8069 }, { database: "test_loan", port: 0 }, { database: "test_loan", port: 65536 }],
+        odoo_verify: [{ database: "test_loan" }, { port: 0 }, { port: 65536 }],
     })) for (const call of calls) check(tool, call, false);
 });
 
@@ -246,7 +246,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     const shell = h.tools.get("odoo_shell");
     assert.match(shell.description, /Odoo ORM/);
     assert.match(shell.description, /roll back/);
-    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addons", "code", "debug", "log_handler", "log_level", "user"]);
+    assert.deepEqual(Object.keys(shell.parameters.properties).sort(), ["addons", "baseline", "code", "debug", "log_handler", "log_level", "migration", "user"]);
     for (const [tool, actions] of Object.entries({
         odoo_populate: ["prepare", "generate", "resume", "duplicate"],
         odoo_i18n: ["loadlang", "import", "export"],
@@ -256,7 +256,8 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         odoo_source: ["cloc", "scaffold", "upgrade_code", "check-diff", "python-lint-diff", "python-lint-all", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
     })) {
         const { properties } = h.tools.get(tool).parameters;
-        assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args"]);
+        const routing = ["odoo_db", "odoo_module"].includes(tool) ? ["baseline", "migration"] : [];
+        assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args", ...routing]);
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
