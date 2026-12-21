@@ -173,19 +173,22 @@ test("generated config includes installed addon roots and an installed host pass
     assert.doesNotMatch(check.calls, /^sudo |^pi install|^uv venv|^curl /m);
 });
 
-test("tmux launcher keeps the workspace writable and overlays Community read-only", t => {
-    const { home, workspace, checkout, run, mock } = fixture(t);
+test("tmux launcher mounts the workspace and requested addon directory", t => {
+    const { home, workspace, run, mock } = fixture(t);
     const install = run([]);
     assert.equal(install.status, 0, install.stderr);
     const args = join(home, "args");
-    mock(join(home, "bin/bwrap"), 'printf "%s\\n" "$@" > "$HOME/args"');
-    const result = spawnSync(join(home, ".local/bin/bwrap-pi.sh"), ["--model", "test model"], {
-        env: { HOME: home, PATH: home + "/bin:/usr/bin:/bin" }, encoding: "utf8",
+    const addons = join(home, "leonixvn");
+    mkdirSync(addons);
+    mock(join(home, "bin/id"), "echo 1000");
+    mock(join(home, "bin/bwrap"), '[[ ${*: -2:1} != ls ]] || exit 1\nprintf "%s\\n" "$@" > "$HOME/args"');
+    const result = spawnSync(join(home, ".local/bin/bwrap-pi.sh"), ["--add-dir", addons, "--model", "test model"], {
+        env: { HOME: home, PATH: home + "/.pi/agent/bin:" + home + "/bin:/usr/bin:/bin" }, encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
     const argv = readFileSync(args, "utf8").trim().split("\n");
     assert.ok(argv.join(" ").includes("--bind " + workspace + " " + workspace));
-    assert.ok(argv.join(" ").includes("--ro-bind " + checkout + " " + checkout));
-    assert.ok(!argv.includes(join(home, "leonixvn")));
+    assert.ok(argv.join(" ").includes("--bind " + addons + " " + addons));
+    assert.ok(!argv.includes("--add-dir"));
     assert.deepEqual(argv.slice(-3), [join(home, ".pi/agent/bin/pi"), "--model", "test model"]);
 });

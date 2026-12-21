@@ -7,7 +7,7 @@ Run host commands from the pi-setup repository. See the [quick start](../README.
 | Area | What setup handles |
 |---|---|
 | Host | Ubuntu 26.04, user `ubuntu`. Install missing apt packages, Chromium snap, managed Pi, uv and the Kilo provider. |
-| Community | Fetch only the pinned commit into `~/src/odoo/community`. The wrapper mounts Community read-only. |
+| Community | Fetch only the pinned commit into `~/src/odoo/community`. Follow the workspace rule to keep Community read-only. |
 | Config | Generate `config/odoo.conf` once from `tools/odoo.conf.in`. Include Community and any existing `~/src/odoo/enterprise` and `~/leonixvn/leonix-tutorials/addons`. The latter needs an explicit sandbox mount. |
 | Python | Install CPython 3.13 in `~/src/odoo/.uv-python` and create `.venv`. Install both Community requirements files, Ruff, websocket-client and watchdog. |
 | PostgreSQL | Use Ubuntu's `18/main` cluster in `/var/lib/postgresql/18/main`, port 5432, socket `/var/run/postgresql`. Create the local `ubuntu` role with CREATEDB if absent. Leave existing roles unchanged. |
