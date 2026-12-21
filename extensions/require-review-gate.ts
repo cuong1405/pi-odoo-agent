@@ -883,7 +883,13 @@ export default function (pi: ExtensionAPI) {
     }
     if (event.message?.role !== "assistant") return;
     const text = event.message.content.map(part => part.type === "text" ? part.text : "").join("\n").trim();
-    const match = /^(Handoff|Verified):\s*(\S.{0,499})$/is.exec(text);
+    const match = /^(Handoff|Verified):\s*(\S.*)$/is.exec(text);
+    if (match && match[2].length > 500) {
+      const content = `Your ${match[1]}: message contains ${match[2].length} characters after the prefix. `
+        + `Rewrite it in 500 characters or fewer. Reply only with ${match[1]}: outcome and evidence.`;
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content, display: true }], continue: true };
+    }
     if (!match && committed) {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content: "Committed. Reply only Handoff: outcome and evidence (max 500 characters), or report blockers.", display: true }],

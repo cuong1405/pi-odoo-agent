@@ -1687,6 +1687,15 @@ test("planning, commits and corrections isolate each outcome and keep only the l
     assert.equal(h.state().status, "complete");
 });
 
+test("oversized verification requests a shorter reply without requiring a commit", async t => {
+    const h = await harness(t, { planning: true, count: 2 });
+    await h.turn();
+    const retry = await h.turn("Verified: first line\n" + "x".repeat(490));
+    assert.equal(retry?.continue, true);
+    assert.match(retry.entries[0].content, /Verified:.*501.*500/);
+    assert.match((await h.turn("Verified: access denied")).entries[1].content, /Requirement #2/);
+});
+
 test("a bare commit waits for evidence across reload and technical revisions keep the cursor", async t => {
     const h = await harness(t, { planning: true, count: 2 });
     await h.turn();
@@ -1696,11 +1705,17 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Fix"]);
     const reminder = await h.turn("", [{}]);
     assert.match(reminder.entries[0].content, /Handoff:/);
+    const retry = await h.turn("Handoff: " + "x".repeat(501));
+    assert.equal(retry?.continue, true);
+    assert.match(retry.entries[0].content, /501.*500/);
+    assert.equal(await h.turn("Blocked: missing registry"), undefined);
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Resume with the existing commit" });
-    const next = await h.turn("Handoff: portal access denied in regression test");
+    const evidence = "portal access denied in regression test".padEnd(500, "x");
+    const next = await h.turn("Handoff: " + evidence);
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
+    assert.deepEqual(current.changes.at(-1), { id: "1", handoff: evidence });
     current.scope = [];
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
