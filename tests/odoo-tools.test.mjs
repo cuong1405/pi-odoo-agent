@@ -210,7 +210,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         odoo_source: [
             { action: "upgrade_code" }, { action: "upgrade_code", script: "a.py", from: "19" },
             { action: "upgrade_code", script: "a.py", to: "20" }, { action: "upgrade_code", from: "19", glob: "../*" },
-            { action: "format-staged", base: "HEAD" },
+            { action: "format-staged" }, { action: "lint-diff" }, { action: "format-all" },
         ],
         odoo_db: [{ action: "dump", format: "dump", no_filestore: true }],
         odoo_populate: [
@@ -255,7 +255,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         odoo_db: ["init", "dump", "load", "neutralize", "drop"],
         odoo_module: ["status", "list", "install", "upgrade", "reinit", "uninstall", "force-demo"],
         odoo_server: ["start", "stop"],
-        odoo_source: ["cloc", "scaffold", "upgrade_code", "check-diff", "python-lint-diff", "python-lint-all", "lint-diff", "format-diff", "lint-all", "format-all", "format-staged"],
+        odoo_source: ["cloc", "scaffold", "upgrade_code", "check-diff", "python-lint-diff", "python-lint-all", "python-format-diff", "python-format-all", "js-lint-diff", "js-lint-all", "js-format-diff", "js-format-all"],
     })) {
         const { properties } = h.tools.get(tool).parameters;
         assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args"]);
@@ -327,7 +327,7 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["python3 extensions/odoo_tools/check_addon.py", "odoo_source"],
         ["uv run ruff check example.py", "odoo_source"],
         ["python -m pylint example.py", "odoo_source"],
-        ["ruff format example.py", "No matching addon operation"],
+        ["ruff format example.py", "odoo_source"],
         ["dropdb test_demo", "odoo_db"],
     ]) {
         const result = h.bash(command);

@@ -15,11 +15,12 @@
     "check-diff": "",
     "python-lint-diff": "",
     "python-lint-all": "",
-    "lint-diff": "",
-    "format-diff": "",
-    "lint-all": "",
-    "format-all": "",
-    "format-staged": ""
+    "python-format-diff": "",
+    "python-format-all": "",
+    "js-lint-diff": "",
+    "js-lint-all": "",
+    "js-format-diff": "",
+    "js-format-all": ""
   },
   "odoo_db": {
     "init": "?language ?country ?with_demo ?log_handler ?log_level",

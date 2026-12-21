@@ -34,12 +34,13 @@ from odoo.tests.tag_selector import TagsSelector
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
 # Public action fields shared with Pi. Stop is handled by Pi, and the Git base
-# for diff checks and JavaScript previews comes from the review context, never from the model.
+# for diff actions comes from the review context, never from the model.
 ACTIONS = json.loads(Path(__file__).with_name('actions.json').read_text())
 del ACTIONS['odoo_server']['stop']
-JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith(('lint-', 'format-')))
-ACTIONS['odoo_source'].update(dict.fromkeys(JS_ACTIONS, 'base'))
-ACTIONS['odoo_source'].update(dict.fromkeys(('python-lint-diff', 'check-diff'), 'base'))
+JS_ACTIONS = tuple(name for name in ACTIONS['odoo_source'] if name.startswith('js-'))
+for name in ACTIONS['odoo_source']:
+    if name.endswith('-diff'):
+        ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
@@ -588,17 +589,19 @@ def main(tool, selection, logs, payload):
         raise ValueError('Verification requires the first addon QA database')
     args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port'), addon=addons[0])
     args.logs.mkdir(parents=True, exist_ok=True)
-    if action in ('check-diff', 'python-lint-diff', 'python-lint-all'):
+    if action == 'check-diff' or action.startswith('python-'):
         # Avoid importing the native lint test suite for unrelated operations.
         import check_addon  # noqa: PLC0415
 
+        if action.startswith('python-format-'):
+            return check_addon.python_format(addons, p.get('base'))
         check_addon.static_addon_paths()
         if action == 'check-diff':
             check_addon.check_targets(addons, p['base'], static=True)
             return 'Static checks passed'
         return '\n'.join(check_addon.python_lint(addon, p.get('base')) for addon in addons)
     if action in JS_ACTIONS:
-        return '\n'.join(javascript(addon, action, p['base'], args.logs, BUILD) for addon in addons)
+        return '\n'.join(javascript(addon, action, p.get('base'), args.logs, BUILD) for addon in addons)
     if tool == 'odoo_source':
         return '\n'.join(source(addon, action, p, args.logs) for addon in addons)
     if 'tree' in scope:

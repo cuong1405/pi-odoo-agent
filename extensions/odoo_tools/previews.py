@@ -148,7 +148,7 @@ def access_preview(addon, preview, selection, glob, dry_run):
 
 def javascript(addon, action, base, logs, build):
     """Recreate the relevant Git state without loading addon-provided npm scripts or hooks."""
-    if not re.fullmatch(r'[0-9a-f]{7,40}', base):
+    if action.endswith('-diff') and not re.fullmatch(r'[0-9a-f]{7,40}', base or ''):
         msg = 'Expected a Git base'
         raise ValueError(msg)
     package = CHECKOUT / 'addons/web/tooling/_package.json'
@@ -164,13 +164,9 @@ def javascript(addon, action, base, logs, build):
     def names(*args):
         return {Path(os.fsdecode(item)) for item in git(*args, '-z', '--', 'static').split(b'\0') if item}
 
-    staged = action == 'format-staged'
-    if staged:
-        files = names('diff', '--relative', '--cached', '--name-only', '--diff-filter=ACMR')
-    else:
-        files = names('ls-files', '--cached', '--others', '--exclude-standard')
+    files = names('ls-files', '--cached', '--others', '--exclude-standard')
     files = sorted(p for p in files if p.suffix == '.js' and p.parts[:2] not in (('static', 'lib'), ('static', 'libs'))
-                   and (staged or (addon / p).is_file()))
+                   and (addon / p).is_file())
     if not files:
         msg = 'No eligible JavaScript files in the selected scope'
         raise ValueError(msg)
@@ -191,9 +187,7 @@ def javascript(addon, action, base, logs, build):
         if (addon / path).resolve() != addon / path or not dest.resolve().is_relative_to(target):
             raise ValueError(f'Cannot preview symlink {path}')
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(git('show', f':./{path}') if staged else (addon / path).read_bytes())
-    if staged:
-        git('add', '-f', 'addons', cwd=preview)
+        dest.write_bytes((addon / path).read_bytes())
     shutil.copyfile(package, preview / 'package.json')
     shutil.copyfile(CHECKOUT / 'addons/web/tooling/_eslintrc.json', preview / '.eslintrc.json')
     # Community's ignore file excludes custom modules. The private tree contains only selected JS.
@@ -201,7 +195,7 @@ def javascript(addon, action, base, logs, build):
     log = preview / 'checks.log'
     try:
         with log.open('w') as stream:
-            result = subprocess.run(['npm', '--ignore-scripts', 'run', action], cwd=preview, stdout=stream,
+            result = subprocess.run(['npm', '--ignore-scripts', 'run', action.removeprefix('js-')], cwd=preview, stdout=stream,
                                     stderr=subprocess.STDOUT, check=False,
                                     env={**os.environ, 'ESLINT_PLUGIN_DIFF_COMMIT': 'HEAD'})
     finally:

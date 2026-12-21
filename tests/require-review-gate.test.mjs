@@ -1272,12 +1272,14 @@ test("Python lint uses the pinned diff base without requiring another tool", asy
         calls.push(JSON.parse(args.at(-1)));
         return { code: 0, stdout: "OK" };
     };
-    for (const action of ["python-lint-diff", "python-lint-all"]) {
+    for (const action of ["python-lint-diff", "python-lint-all", "python-format-diff", "python-format-all"]) {
         await h.tools.odoo_source({ addons: [h.repo], action });
     }
     assert.deepEqual(calls, [
         { action: "python-lint-diff", base: h.task.base.commit },
         { action: "python-lint-all" },
+        { action: "python-format-diff", base: h.task.base.commit },
+        { action: "python-format-all" },
     ]);
     await h.saveReview(h.task.review);
     await h.finish();
@@ -1296,10 +1298,12 @@ test("JavaScript previews use the pinned base and shell calls leave verdicts to 
         calls.push([args.at(-4), JSON.parse(args.at(-1))]);
         return { code: 0, stdout: "OK" };
     };
-    await h.tools.odoo_source({ addons: [addon], action: "lint-diff" });
+    await h.tools.odoo_source({ addons: [addon], action: "js-lint-diff" });
+    await h.tools.odoo_source({ addons: [addon], action: "js-format-all" });
     await h.tools.odoo_shell({ addons: [addon], code, user: "base.user_demo" });
     assert.deepEqual(calls, [
-        ["odoo_source", { action: "lint-diff", base: h.task.base.commit }],
+        ["odoo_source", { action: "js-lint-diff", base: h.task.base.commit }],
+        ["odoo_source", { action: "js-format-all" }],
         ["odoo_shell", { code, user: "base.user_demo" }],
     ]);
     await h.finish();

@@ -76,7 +76,6 @@ function nativeHint(command: string) {
   }
   if (/\b(?:test_module_operations|odoo-mailgate\.py)\b/.test(command)) return "odoo_test";
   if (/\b(?:lint|format)-(?:all|diff|staged)\b|tooling\/hooks\/pre-commit\b/.test(command)) return "odoo_source";
-  if (/\bruff\s+format\b/.test(command)) return;
   if (/\b(?:ruff|pylint|eslint|check_addon|scoped_lint|upgrade_code\.py)\b/.test(command)) return "odoo_source";
   if (/\b(?:createdb|dropdb)\b/.test(command)) return "odoo_db";
 }

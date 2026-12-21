@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
-from check_addon import BUILD, CHECKOUT, lint_cases, python_lint
+from check_addon import BUILD, CHECKOUT, lint_cases, python_format, python_lint
 from operations import (
     ACTIONS,
     JS_ACTIONS,
@@ -167,7 +167,7 @@ class CheckoutCoverageTest(unittest.TestCase):
             'doc/cla/stats.py', 'odoo/tools/appdirs.py', 'odoo/tools/which.py',
         })
         package = json.loads((CHECKOUT / 'addons/web/tooling/_package.json').read_bytes())
-        self.assertEqual(set(package['scripts']), set(JS_ACTIONS) | {'lint-web'})
+        self.assertEqual(set(package['scripts']), {a.removeprefix('js-') for a in JS_ACTIONS} | {'lint-web', 'format-staged'})
 
 
 class OperationTest(unittest.TestCase):
@@ -180,11 +180,13 @@ class OperationTest(unittest.TestCase):
             validate('odoo_db', {'action': 'load'})
         for fields in ({'script': 'migration.py'}, {'from': '19.0', 'to': '20.0'}):
             self.assertEqual(validate('odoo_source', {'action': 'upgrade_code', **fields}), 'upgrade_code')
-        self.assertEqual(validate('odoo_source', {'action': 'python-lint-all'}), 'python-lint-all')
-        with self.assertRaisesRegex(ValueError, 'requires base'):
-            validate('odoo_source', {'action': 'python-lint-diff'})
-        for action in (*JS_ACTIONS, 'python-lint-diff', 'check-diff'):
-            self.assertEqual(validate('odoo_source', {'action': action, 'base': 'abcdef0'}), action)
+        for action in ACTIONS['odoo_source']:
+            if action.endswith('-all'):
+                self.assertEqual(validate('odoo_source', {'action': action}), action)
+            if action.endswith('-diff'):
+                with self.assertRaisesRegex(ValueError, 'requires base'):
+                    validate('odoo_source', {'action': action})
+                self.assertEqual(validate('odoo_source', {'action': action, 'base': 'abcdef0'}), action)
         with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
             validate('odoo_server', {'action': 'stop'})
 
@@ -245,7 +247,7 @@ class OperationTest(unittest.TestCase):
             ('odoo_module', {'action': 'cycle'}),
             ('odoo_test', {'mode': 'standalone', 'selector': 'TestProbe'}),
             ('odoo_db', {'action': 'load'}),
-            ('odoo_source', {'action': 'format-staged', 'base': 'HEAD', 'script': 'other'}),
+            ('odoo_source', {'action': 'format-staged'}),
             ('odoo_source', {'action': 'scaffold', 'template': '../other'}),
             ('odoo_populate', {'action': 'duplicate', 'models': 'res.partner'}),
             ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po'}),
@@ -572,6 +574,55 @@ class CheckAddonTest(unittest.TestCase):
             capture_output=True, text=True, check=False, env=env,
         )
 
+    def test_python_format_scope(self):
+        unchanged = self.addon / 'unchanged.py'
+        changed = self.addon / 'changed.py'
+        unchanged.write_text('x=1\n')
+        changed.write_text('x=2\n')
+        self.git('add', 'check_fixture')
+        self.git('-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-qm', 'Fixture')
+        base = self.git('rev-parse', 'HEAD').strip()
+        changed.write_text('x=2\ny=3\n')
+        (self.addon / 'tests/test_example.py').unlink()
+        fresh = self.addon / 'fresh.py'
+        fresh.write_text('x=4\n')
+        (self.addon / '.gitignore').write_text('ignored.py\n')
+        ignored = self.addon / 'ignored.py'
+        sibling = self.root / 'broken_sibling/example.py'
+        for path in (ignored, sibling):
+            path.write_text('x=5\n')
+        python_format([self.addon], base)
+        self.assertEqual(changed.read_text(), 'x = 2\ny = 3\n')
+        self.assertEqual(fresh.read_text(), 'x = 4\n')
+        self.assertEqual(unchanged.read_text(), 'x=1\n')
+        python_format([self.addon])
+        self.assertEqual(unchanged.read_text(), 'x = 1\n')
+        for path in (ignored, sibling):
+            self.assertEqual(path.read_text(), 'x=5\n')
+        self.assertIn('already formatted', python_format([self.addon]))
+
+    def test_python_format_rejects_invalid_inputs(self):
+        valid = self.addon / 'example.py'
+        valid.write_text('x=1\n')
+        broken = self.addon / 'broken.py'
+        broken.write_text('x = (\n')
+        with self.assertRaisesRegex(ValueError, 'broken.py'):
+            python_format([self.addon])
+        self.assertEqual(valid.read_text(), 'x=1\n')
+        broken.unlink()
+        broken.symlink_to(self.root / 'broken_sibling/__init__.py')
+        with self.assertRaisesRegex(ValueError, 'symlink'):
+            python_format([self.addon])
+        self.assertEqual(valid.read_text(), 'x=1\n')
+
+    def test_python_format_rejects_hard_link_to_sibling(self):
+        sibling = self.root / 'broken_sibling/example.py'
+        sibling.write_text('x=1\n')
+        (self.addon / 'link.py').hardlink_to(sibling)
+        with self.assertRaisesRegex(ValueError, 'hard-linked'):
+            python_format([self.addon])
+        self.assertEqual(sibling.read_text(), 'x=1\n')
+
     def test_python_lint_scopes(self):
         path = self.addon / 'example.py'
         path.write_text('value = missing_name\n')
@@ -612,16 +663,16 @@ class CheckAddonTest(unittest.TestCase):
         js.with_suffix('.xml').write_text('<templates><broken></templates>')
         self.assertIn('mismatch', self.run_checks().stderr)
 
-    def test_staged_format_preview_uses_index_and_keeps_worktree(self):
+    def test_js_format_preview_keeps_index_and_worktree(self):
         js = self.addon / 'static/src/example.js'
         js.parent.mkdir(parents=True)
         js.write_text('export const x=1\n')
         self.git('add', 'check_fixture')
         js.write_text('export const x=2\n')
         before = self.git('diff', '--cached')
-        javascript(self.addon, 'format-staged', self.base, self.root, BUILD)
-        preview, = self.root.glob('check_fixture_format-staged_*/addons/check_fixture/static/src/example.js')
-        self.assertEqual(preview.read_text(), 'export const x = 1;\n')
+        javascript(self.addon, 'js-format-diff', self.base, self.root, BUILD)
+        preview, = self.root.glob('check_fixture_js-format-diff_*/addons/check_fixture/static/src/example.js')
+        self.assertEqual(preview.read_text(), 'export const x = 2;\n')
         self.assertEqual(js.read_text(), 'export const x=2\n')
         self.assertEqual(self.git('diff', '--cached'), before)
 

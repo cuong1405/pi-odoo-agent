@@ -124,8 +124,7 @@ def static_addon_paths():
             odoo.addons.__path__.append(root)
 
 
-def python_lint(addon, base=None):
-    """Lint a Git-scoped addon without running the verification workflow."""
+def selected_python_files(addon, base=None):
     if base is None:
         names = git(addon, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.py')
         candidates = {addon / name for name in names.split('\0') if name}
@@ -137,7 +136,33 @@ def python_lint(addon, base=None):
     files = {p for p in candidates if p.suffix == '.py' and p.is_file()}
     for path in files:
         if path.resolve() != path:
-            raise ValueError(f'Cannot lint symlink {path}')
+            raise ValueError(f'Cannot process symlink {path}')
+    return files
+
+
+def python_format(addons, base=None):
+    files = sorted({path for addon in addons for path in selected_python_files(addon, base)})
+    if not files:
+        return 'No Python files in the selected scope'
+    ruff = Path(sys.executable).with_name('ruff')
+    for path in files:
+        if path.stat().st_nlink > 1:
+            raise ValueError(f'Cannot format hard-linked file {path}')
+    command = [ruff, 'format', '--no-cache', '--config', CHECKOUT / 'ruff.toml']
+    # Check every input before writing. Ruff returns 1 for pending formatting.
+    preview = subprocess.run([*command, '--check', *files], capture_output=True, text=True, check=False)
+    if preview.returncode == 0:
+        return preview.stdout.strip()
+    if preview.returncode != 1:
+        raise ValueError((preview.stderr + preview.stdout).strip())
+    result = subprocess.run([*command, *files], capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ValueError((result.stderr + result.stdout).strip())
+    return result.stdout.strip()
+
+
+def python_lint(addon, base=None):
+    files = selected_python_files(addon, base)
     if not files:
         return f'{addon.name}: no Python files in the selected scope'
     compile_and_lint(addon, base, files)

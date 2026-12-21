@@ -32,7 +32,6 @@ const helper = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
 const actions: Record<string, Record<string, string>> = JSON.parse(readFileSync(helper("actions.json"), "utf8"));
-const baseActions = new Set(Object.keys(actions.odoo_source).filter(name => /^(lint-|format-|check-diff$|python-lint-diff$)/.test(name)));
 
 type ArgumentField = TSchema & {
   type?: string;
@@ -456,7 +455,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           }
           return [...launch(), helper("operations.py"), name, JSON.stringify(selection), logs, JSON.stringify(input)];
         };
-        if ((source && baseActions.has(action)) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
+        if ((source && action.endsWith("-diff")) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
           if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
@@ -598,9 +597,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     format: Type.Optional(StringEnum(["po", "pot", "csv", "tgz"], { description: "Export format. CSV requires a locale." })),
   });
 
-  operation("odoo_source", "Check addon source or preview code changes",
-    "Use odoo_source for static checks, scaffolding, line counts and migration previews.",
-    "check-diff covers Python, XML, JS, styles and native lint. python-lint-diff and python-lint-all check Python without formatting. Other lint and format actions target JS. Inspect previews before applying edits.", {
+  operation("odoo_source", "Check addon source, format Python or preview changes",
+    "Use odoo_source for lint, formatting, scaffolding, line counts and migration previews.",
+    "check-diff covers Python, XML, JS, styles and native lint. Use -diff since the task base or -all for selected addons. python-format actions run Ruff in place on whole files. js-format actions produce previews. Inspect the diff.", {
     verbose: flag("Cloc only. Report per-file counts."),
     paths: strings("Cloc only. Addon-relative directories to count."),
     template: Type.Optional(StringEnum(["default", "theme"], { description: "Scaffold template." })),

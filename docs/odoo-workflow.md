@@ -95,7 +95,7 @@ and workflow limits.
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
 | `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
-| `odoo_source` | Check edits, lint Python, scaffold, count lines, preview source migrations or check JS. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
+| `odoo_source` | Check edits, lint or format Python, scaffold, count lines, preview migrations, lint JS or preview JS formatting. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
 ### Choose an operation
 
@@ -169,8 +169,10 @@ and workflow limits.
   lines and run Odoo Pylint on those files. Use `python-lint-all` to check
   all tracked and non-ignored untracked Python files in each selected addon.
   Both actions leave files unchanged.
-  Use `lint-diff` or `format-diff` for JS since the task base, `lint-all` or
-  `format-all` for addon JS, and `format-staged` for the Git index.
+  Use `python-format-diff` or `python-format-all` for the same file selections.
+  Ruff rewrites whole files in place, including unchanged lines. Review the diff.
+  Use `js-lint-diff` or `js-format-diff` for JS since the task base and
+  `js-lint-all` or `js-format-all` for addon JS. JS formatting produces a preview.
   Inspect previews and apply selected edits with Pi's edit and write tools.
 - **Inbound mail.** Write routing assertions in the addon's `tests/` using
   `MailCase` from `odoo.addons.mail.tests.common` and its `format_and_process()`
@@ -229,7 +231,6 @@ task database and loopback address. Pi supplies usage instructions inline.
 | `odoo/tests/test_module_operations.py` | Import lifecycle helpers in standalone addon tests |
 | `addons/mail/static/scripts/odoo-mailgate.py` | External mail adapter. Use the mail test helpers for addon routing |
 | `addons/web/tooling/enable.sh`, `refresh.sh` | Host setup in the private checks directory |
-| `addons/web/tooling/hooks/pre-commit` | Run its `format-staged` npm task on a private index |
 
 The Pi tools wrap Odoo commands, plus the verification workflow and the
 Community npm tasks for JavaScript. The checkout already includes `addons/populate/scripts/distributions.webp`.
