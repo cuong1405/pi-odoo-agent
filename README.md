@@ -29,15 +29,15 @@ For screenshot checks, configure a model that accepts images.
 
 ## Start an Odoo task
 
-Launch Pi from `/home/ubuntu/src/odoo/`. Start or resume a managed task with the skill command.
+Launch Pi from `/home/ubuntu/src/odoo/`. Start or revise a managed task with the skill command.
 
 ```text
 /skill:odoo-task-requirements Fix the invoice rounding bug in my addon and add a regression test.
 ```
 
 Pi assigns one business outcome at a time, then reviews the integrated changes.
-Failed outcomes return individually for correction. A plain message pauses that workflow and keeps
-the saved task. You can still use the Odoo tools for one-off questions.
+Failed outcomes return individually for correction. Send plain messages to steer or resume
+an unfinished task, including after `/reload`. Use a separate session for unrelated work.
 
 After installation, check that Pi can run a unit test and a browser test
 that exercises a user action and asserts its outcome. Screenshot inspection

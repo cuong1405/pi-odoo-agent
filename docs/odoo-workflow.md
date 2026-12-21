@@ -208,7 +208,7 @@ pending changes on exit. Explicit commits and external effects persist.
 Use `env.cr.commit()` only to keep intended QA data. Run code before final
 verification so the checks reflect any changes to fixtures.
 
-Pi exposes the operation schemas directly. An injected task adds a short workflow
+Pi exposes the operation schemas directly. A managed task adds a short workflow
 section and routes recognized Bash launches of native commands, scripts and
 checks to the dedicated tools. The hook covers common invocations and does
 not provide shell isolation. Use `read` to inspect files and `git grep` to trace
@@ -294,7 +294,11 @@ ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
 
 ## Managed tasks
 
-Inject `odoo-task-requirements` to plan or revise a task. Save the contract in
+Inject `odoo-task-requirements` to plan or revise a task. Send plain follow-ups
+to steer an unfinished task, even after `/reload`. Steering preserves the current
+assignment and review progress. Use a separate session for unrelated work.
+
+Save the contract in
 `/home/ubuntu/src/odoo/log/<task>_requirements.json`. Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
 guideline maps, handoffs, technical choices and test methods as revisable.
@@ -329,7 +333,7 @@ The gate checks the skill read, fresh verdicts and Git scope. Invalid reports
 stay with the reviewer. Failed outcomes return to implementation in contract
 order. After all corrections, review the full task again. Three correction
 rounds or repeated invalid reports can exhaust automatic retries. The task
-stays open. Reinject the skill to resume.
+stays open. Send a plain message to resume.
 
 ## Testing the extensions
 

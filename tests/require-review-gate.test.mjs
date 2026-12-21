@@ -603,6 +603,8 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
     await h.finish();
     await h.reload();
     await h.emit("before_agent_start", { messageType: "user", prompt: "Tell me about the portal rule" });
+    assert.deepEqual(h.rules, {});
+    assert.equal(await h.emit("session_before_compact", { reason: "threshold" }), undefined);
     h.task.review = null;
     h.task.requirements[0].checks.push("Check that the stored values are unchanged.");
     const entries = h.entries.length;
@@ -918,7 +920,7 @@ test("a dependency remains readable but cannot become a target through edits, to
     assert.match(h.messages.at(-1).content, /Keep changes within.*repo/);
     assert.notEqual(h.state().status, "complete");
     await h.emit("before_agent_start", { messageType: "user", prompt: "Unrelated question" });
-    assert.equal(await h.emit("tool_call", { toolName: "edit", input: { path: manifest } }), undefined);
+    assert.equal((await h.emit("tool_call", { toolName: "edit", input: { path: manifest } })).block, true);
 });
 
 test("managed verification is blocked until the gate requests review", async t => {
@@ -1059,25 +1061,34 @@ for (const origin of ["review finding", "verification failure"]) {
     });
 }
 
-test("normal prompts and recovery cannot resume an open task or record new work", async t => {
-    const h = await harness(t);
-    assert.match(h.rules.odoo_workflow, /Per requirement/);
-    const entries = h.entries.length;
-    const messages = h.messages.length;
+test("plain follow-ups resume a blocked assignment across reload without redispatch or revision rights", async t => {
+    const h = await harness(t, { planning: true, count: 2 });
+    await h.turn();
+    await h.turn("Blocked: stale finding");
+    await h.finish();
     await h.reload(false);
-    await h.emit("before_agent_start", { messageType: "user", prompt: "Continue" });
-    assert.deepEqual(h.rules, {});
-    await h.emit("tool_result", { toolName: "edit", input: { path: "/virtual/unrelated.py" }, isError: false });
-    await h.emit("session_compact");
-    await h.finish();
+    for (const prompt of ["Reject the stale finding", "Keep the customer deployment"]) {
+        h.entries.push({ type: "message", message: { role: "user", content: prompt } });
+        await h.emit("before_agent_start", { messageType: "user", prompt });
+        await h.emit("message_start", { message: { role: "user", content: prompt } });
+        assert.match(h.rules.odoo_workflow, /Per requirement/);
+        assert.equal((await h.emit("tool_call", { toolName: "odoo_verify", input: {} })).block, true);
+        assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Different task" })), /Keep contract field task/);
+        assert.equal(await h.turn("", [{}]), undefined);
+        assert.equal(await h.finish(), undefined);
+    }
+    await h.reload(false);
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "auto-recover" } });
-    await h.finish();
-    assert.equal(h.messages.length, messages);
-    assert.equal(h.entries.length, entries);
-    assert.equal(h.compactions, 0);
+    assert.match(h.rules.odoo_workflow, /Per requirement/);
+    assert.match((await h.turn("Verified: existing behavior confirmed")).entries[1].content, /Requirement #2/);
+});
+
+test("reinjection alone does not compact a pending assignment", async t => {
+    const h = await harness(t, { planning: true });
+    await h.turn();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    await h.finish();
-    assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
+    assert.equal(await h.turn("", [{}]), undefined);
+    assert.equal(await h.finish(), undefined);
 });
 
 test("idle compaction never queues a task reminder for the next user prompt", async t => {
@@ -1088,19 +1099,20 @@ test("idle compaction never queues a task reminder for the next user prompt", as
     assert.equal(h.messages.length, messages);
 });
 
-test("plain steering cancels a pending review continuation without completing the task", async t => {
-    const h = await harness(t, { planning: true, contextTokens: 300_000 });
-    await h.emit("agent_before_settle", { outcome: "completed", entries: [] });
-    await h.emit("message_start", { message: { role: "user", content: "Explain this function" } });
-    await h.emit("session_compact");
-    await h.emit("agent_settled", { aborted: false });
-    await h.finish();
-    assert.equal(h.messages.length, 0);
-    assert.equal(h.state().status, "open");
+test("plain steering preserves the active review and its skill read", async t => {
+    const h = await harness(t);
+    await h.emit("message_start", { message: { role: "user", content: "Check the portal denial too" } });
+    assert.equal(await h.emit("tool_call", { toolName: "odoo_verify", input: {} }), undefined);
+    await h.saveReview(h.review());
+    assert.equal(await h.finish(), undefined);
+    assert.equal(h.state().status, "complete");
 });
 
 test("unmanaged verification uses only working changes and never submits task evidence", async t => {
     const h = await addonFixture(t);
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete");
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     assert.equal(await h.emit("tool_call", { toolName: "odoo_verify", input: h.params }), undefined);
     const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -1118,7 +1130,9 @@ test("unmanaged verification uses only working changes and never submits task ev
     await h.finish();
     await h.read(reviewSkill);
     await h.read(guideline);
-    await h.saveReview(h.task.review);
+    const fresh = h.review();
+    fresh.results[0].evidence = "Rechecked portal denial with the local edit.";
+    await h.saveReview(fresh);
     await h.finish();
     assert.equal(h.state().status, "complete", "Review does not require a clean working tree");
 });
@@ -1586,7 +1600,7 @@ test("managed tasks suppress native thresholds but allow manual and overflow rec
     assert.equal(await compact("manual"), undefined);
     assert.equal(await compact("overflow"), undefined);
     await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
-    assert.equal(await compact("threshold"), undefined);
+    assert.deepEqual(await compact("threshold"), { cancel: true });
 });
 
 test("reloading a compacted task does not block contract writes", async t => {
@@ -1678,7 +1692,8 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Fix"]);
     const reminder = await h.turn("", [{}]);
     assert.match(reminder.entries[0].content, /Handoff:/);
-    await h.reload();
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Resume with the existing commit" });
     const next = await h.turn("Handoff: portal access denied in regression test");
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));

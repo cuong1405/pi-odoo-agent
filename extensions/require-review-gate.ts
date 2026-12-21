@@ -5,12 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { trackTask } from "./odoo_tools/task-scope.ts";
+import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
 import { featureBoundary } from "./odoo_tools/compaction.ts";
 
-const STATE_ENTRY = "review-gate-state";
 const LOG_DIR = path.resolve(
   process.env.ODOO_LOG_DIR || path.join(os.homedir(), "src", "odoo", "log"),
 );
@@ -468,12 +467,18 @@ export default function (pi: ExtensionAPI) {
 
   const { active: inTask } = trackTask(pi, {
     reset: restore,
-    user(active) {
+    user(planning) {
       clearSkillInvocation();
+      if (work && (planning || stalledReported)) work.failures = 0;
+      if (!planning) {
+        // Steering keeps the current assignment, commit tracking and review evidence.
+        if (stalledReported) {
+          stalledReported = false;
+          problemRetries.clear();
+        }
+        return;
+      }
       resetReview();
-      if (!active) return;
-      if (work) work.failures = 0;
-      dispatch = !!work?.pending.length;
       if (task.status === "complete") {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
         persist();
@@ -752,7 +757,7 @@ export default function (pi: ExtensionAPI) {
         `Same blockers after ${idleRuns} retries without successful code edits.\n\n` +
         `Unresolved:\n${numbered(problems)}\n\n` +
         `Stop retries. Report blockers and unverified work. ` +
-        `Keep requirements intact. Reinject odoo-task-requirements to resume review.`;
+        `Keep requirements intact. Resume with a follow-up message.`;
       ctx.ui?.notify?.(
         `require-review-gate: review stalled; task remains open. ${problems.join(" | ").slice(0, 400)}`,
         "warning",

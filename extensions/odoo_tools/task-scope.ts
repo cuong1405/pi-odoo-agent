@@ -7,10 +7,20 @@ function injected(content: UserContent) {
   return !!text && parseSkillBlock(text)?.name === "odoo-task-requirements";
 }
 
+export const STATE_ENTRY = "review-gate-state";
+
+// Both extensions use the same branch-local snapshot, regardless of load order.
+function unfinished(ctx: ExtensionContext) {
+  const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === STATE_ENTRY);
+  if (entry?.type !== "custom") return false;
+  const saved = entry.data as { plan?: { file: string }; task?: { status: string } } | undefined;
+  return !!saved?.plan?.file && (saved.task?.status === "open" || saved.task?.status === "reopened");
+}
+
 interface TaskTool {
   workflow?: string;
   reset?: (ctx: ExtensionContext) => void;
-  user?: (active: boolean, ctx: ExtensionContext) => void;
+  user?: (planning: boolean, ctx: ExtensionContext) => void;
 }
 
 /** Follow Pi's expanded user messages independently of which other extensions are installed. */
@@ -23,17 +33,18 @@ export function trackTask(pi: ExtensionAPI, tool: TaskTool) {
   const reset = (_event: unknown, ctx: ExtensionContext) => {
     clearSteering?.();
     active = runActive = enabled = canContinue = false;
-    // A branch can resume a harness turn. History alone never starts one.
+    // A restored contract can continue even after a plain user message.
     const last = ctx.sessionManager.getBranch().findLast(e => e.type === "message" && e.message.role === "user");
-    if (last?.type === "message" && last.message.role === "user") canContinue = injected(last.message.content);
+    canContinue = unfinished(ctx) || (last?.type === "message" && last.message.role === "user" && injected(last.message.content));
     tool.reset?.(ctx);
   };
   pi.on("session_start", reset);
   pi.on("session_tree", reset);
 
   const user = (content: UserContent, ctx: ExtensionContext) => {
-    active = canContinue = injected(content);
-    tool.user?.(active, ctx);
+    const planning = injected(content);
+    active = canContinue = planning || unfinished(ctx);
+    tool.user?.(planning, ctx);
   };
   pi.on("before_agent_start", (event, ctx) => {
     clearSteering?.();
