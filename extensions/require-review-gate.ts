@@ -1,5 +1,5 @@
 /** Require a fresh odoo-review verdict for every business requirement. */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -182,6 +182,12 @@ function fileRevision(file: string) {
   return stat && `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
+function saveContract(file: string, data: Task) {
+  const temp = file + "." + randomUUID() + ".tmp";
+  writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  renameSync(temp, file);
+}
+
 function contractDigest(task: Task) {
   // Handoffs and verdicts are evidence, never acceptance criteria.
   const { task: title, addons, base, scope, requirements, outOfScope } = task;
@@ -252,7 +258,7 @@ function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Stay within business scope. Challenge technical assumptions.
 Run odoo_verify and test affected workflows end to end.
-Record all findings in review.results in ${requirementsFile}. One verdict per existing ID. Stop. Do not fix code.
+Record all findings in review.results in ${requirementsFile}. One verdict per existing ID. For failures, give the scenario, expected outcome and actual result. Stop. Do not fix code.
 Default to passes: false. Set passes: true only with evidence of the required business outcome.`;
 }
 
@@ -300,7 +306,7 @@ const nextSteps = (steps: string[]) =>
 
 const MISSING_REQUIREMENTS =
   `Missing task contract (${LOG_DIR}/<task>_requirements.json). Stop work. ` +
-  `Report what changed, what remains unverified and why the review gate did not run.`;
+  `Report what changed and what remains unverified.`;
 
 // ------------------------------------------------------------ extension
 
@@ -415,6 +421,32 @@ export default function (pi: ExtensionAPI) {
     clearSkillInvocation();
   };
 
+  // A shell command can bypass edit/write previews. Recover from the gate's
+  // saved findings, never from the version the command just wrote.
+  const restoreFindings = () => {
+    if (reviewRequested || !plan || !work?.pending.length) return;
+    const revision = fileRevision(plan.file);
+    if (!revision) return;
+    let current: Task;
+    try {
+      current = JSON.parse(readFileSync(plan.file, "utf8"));
+    } catch {
+      return; // A malformed contract still fails the handoff checks.
+    }
+    if (!current || typeof current !== "object" || Array.isArray(current)) return;
+    if (trackRequirementsWrites && current.review === null && contractDigest(current) !== plan.digest) return;
+    if (work.findings) {
+      if (current.review && jsonDigest(current.review.results ?? []) === jsonDigest(work.findings)) return;
+      current.review = { ...current.review, results: work.findings };
+    } else {
+      if (current.review === null) return;
+      current.review = null;
+    }
+    if (fileRevision(plan.file) !== revision) return;
+    saveContract(plan.file, current);
+    return true;
+  };
+
   // Only a successful script that saved this file during the injected turn
   // may use the same one-time revision permission as edit/write.
   const syncPlan = (authorized = false) => {
@@ -487,6 +519,24 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // Pi can compact and continue within one run. Project each request separately
+  // so the next assignment and the final reviewer get the right declarations.
+  pi.on("context_with_system", ({ messages }) => {
+    if (!inTask() || reviewRequested) return;
+    return { messages: messages.map(message => {
+      if (message.role !== "system") return message;
+      const sections = { ...message.sections };
+      for (const key of ["tools", "rules"]) {
+        if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
+      }
+      return {
+        ...message, sections,
+        toolsAdded: message.toolsAdded?.filter(tool => tool.name !== "odoo_verify"),
+        toolsRemoved: message.toolsRemoved?.filter(tool => tool.name !== "odoo_verify"),
+      };
+    }) };
+  });
+
   const noteSkillRead = (abs: string) => {
     if (reviewRequested && !revisionAtRead && abs === REVIEW_SKILL_MD && existsSync(abs)) {
       const file = currentFile();
@@ -496,8 +546,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!inTask()) return;
-    if (event.toolName === "odoo_verify" && !reviewRequested) {
-      return { block: true, reason: "odoo_verify is blocked until the review gate requests it." };
+    const raw = inputPath(event.input as Record<string, unknown>);
+    if (!reviewRequested && event.toolName === "odoo_verify") {
+      return { block: true, reason: "Focus on the assigned outcome. Run targeted checks and hand off." };
     }
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
       const dir = plan.addons[0];
@@ -507,7 +558,6 @@ export default function (pi: ExtensionAPI) {
       scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
     if (event.toolName !== "edit" && event.toolName !== "write") return;
-    const raw = inputPath(event.input as Record<string, unknown>);
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
     if (!isRequirementsFile(file)) {
@@ -532,11 +582,12 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: "Another contract write is in progress or just finished. Reread the file first." };
       }
       const next = JSON.parse(text) as Task;
-      if (work?.findings && work.pending.length && !trackRequirementsWrites &&
-          (!next.review || jsonDigest(next.review.results) !== jsonDigest(work.findings))) {
-        return { block: true, reason: "Keep the recorded findings intact." };
-      }
       const digest = contractDigest(next);
+      const revision = trackRequirementsWrites && next.review === null && digest !== plan?.digest;
+      if (!reviewRequested && work?.pending.length && !revision &&
+          jsonDigest({ results: next.review?.results }) !== jsonDigest({ results: work.findings })) {
+        return { block: true, reason: "Leave the contract to Pi. Keep the recorded findings intact." };
+      }
       if (next.review !== null && plan?.file === file && plan.digest === digest) {
         if (reviewRequested) return;
         // Progress updates after a correction commit can carry the previous findings forward.
@@ -561,6 +612,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", async (event, ctx) => {
     if (!inTask()) return;
+    if (plan && fileRevision(plan.file) !== lastPlanRevision && restoreFindings()) {
+      ctx.ui?.notify?.("Restored protected contract results.", "warning");
+    }
     if (event.toolName === "bash") {
       const started = scriptStarts.get(event.toolCallId);
       const tracked = scriptStarts.delete(event.toolCallId);
@@ -711,6 +765,7 @@ export default function (pi: ExtensionAPI) {
       };
     }
 
+    restoreFindings();
     syncPlan();
     if (work?.pending.length) {
       const saved = readPlan(requirementsFile);
@@ -775,10 +830,19 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_settled", clearSkillInvocation);
 
+  // Old handoffs can include instructions from a previous stage.
+  const assignmentEvidence = (text: string) => text
+    .replace(/\b(?:odoo_verify|odoo-review) failed:\s*/gi, "")
+    .split(/\n|(?<=[.!?])\s+/)
+    .filter(line => !/\b(?:odoo_verify|review[- ]gate|review\.results)\b/i.test(line))
+    .join(" ").trim();
+
   const resumeText = () => {
     const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
     if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from the user's business requirements.";
     const finding = work?.findings?.find(result => result.id === row.id);
+    const failure = finding && assignmentEvidence(finding.evidence);
+    const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       "Read AGENTS.md and applicable skills. Check Git, source and logs.",
       "Implement only this business outcome. Challenge designs and test methods.",
@@ -787,9 +851,9 @@ export default function (pi: ExtensionAPI) {
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       "Acceptance checks:",
       numbered(row.checks),
-      finding && "Observed failure: " + finding.evidence,
-      work?.handoff && "Previous handoff (verify): " + work.handoff,
-      "Run focused checks. Commit. Reply only Handoff: outcome and evidence (max 500 characters).",
+      failure && "Observed failure: " + failure,
+      handoff && "Previous handoff (verify): " + handoff,
+      "Run focused checks. Commit. Pi updates the contract. Reply only Handoff: outcome and evidence (max 500 characters).",
       "Already satisfied? Reply Verified: evidence. Blocked? Report the blocker and stop.",
     ].filter(Boolean).join("\n");
   };
@@ -827,9 +891,10 @@ export default function (pi: ExtensionAPI) {
     }
     if (!match || (event.toolResults.length && !committed)) return;
     if (!work.committed && match[1].toLowerCase() !== "verified") return;
+    restoreFindings();
     const current = readTask(plan.file);
     if (!current || !acceptedPlan || contractDigest(current) !== plan.digest) return;
-    if (work.findings && (!current.review || jsonDigest(current.review.results) !== jsonDigest(work.findings))) {
+    if (jsonDigest({ results: current.review?.results }) !== jsonDigest({ results: work.findings })) {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content: "Recorded findings changed. Report the conflict and stop.", display: true }], continue: true };
     }
@@ -840,9 +905,7 @@ export default function (pi: ExtensionAPI) {
     }
     const handoff = match[2];
     current.changes.push({ id: work.pending[0], handoff });
-    const temp = plan.file + "." + process.pid + ".tmp";
-    writeFileSync(temp, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
-    renameSync(temp, plan.file);
+    saveContract(plan.file, current);
     lastPlanRevision = fileRevision(plan.file);
     work.pending.shift();
     work.committed = false;

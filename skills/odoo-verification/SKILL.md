@@ -19,13 +19,13 @@ description: Choose focused Odoo checks for each requirement and diagnose failur
 
 # Verify each requirement
 
-- Keep the primary QA database populated through review.
+- Keep the primary QA database populated.
 - `odoo_shell` defaults to superuser. Uncommitted fixtures roll back.
 - Update schema and data. Run relevant static checks. Record deferred UI checks.
 - Run only failed and affected test methods. Batch them in one `odoo_test` call
   with `selector: "tags::TestLoan.test_confirm,:TestLoan.test_cancel"`.
 - Run a whole class only when shared changes make affected methods unclear.
-  Save the full suite for final review.
+  Skip full suites during implementation.
 
 # Test migrations
 

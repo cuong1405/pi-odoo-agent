@@ -550,7 +550,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_db", "Create, back up, restore or neutralize a QA database",
-    "Use odoo_db only on task databases. Keep them through review.",
+    "Use odoo_db only on task databases. Keep primary QA populated.",
     "Init and load require an absent database. Restore a trusted ZIP from dump. Preview neutralization SQL with --stdout before applying it. Check remaining integrations.", {
     language: option("Init only. Default locale code."),
     country: option("Init only. Two-letter company country code, e.g. VN."),

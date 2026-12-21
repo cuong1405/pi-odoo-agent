@@ -751,7 +751,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         assert.match(await h.write(h.file, JSON.stringify(changed)), /contract/);
     }
     assert.match(await h.editPlan("models/library_loan.py", "../other/models/loan.py"), /inside the task addon/);
-    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), /review.*null/);
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), /findings intact/);
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [...h.task.requirements, ...h.task.requirements] })), /Duplicate requirement/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
     await h.finish();
@@ -1804,4 +1804,85 @@ test("long migration names preserve distinct addon identities and baseline requi
     assert.equal(names[0], names[1]);
     assert.notEqual(names[0], names[2]);
     assert.ok(names.every(name => name.length === 63 && name.endsWith("-upgrade")));
+});
+
+test("implementation keeps the workspace and review skill available without final verdict instructions", async t => {
+    const h = await harness(t, { planning: true });
+    await h.turn();
+    const { buildSystemPromptSections } = await import(new URL("./core/system-prompt.js", agent));
+    const system = {
+        role: "system", content: "", toolsAdded: [{ name: "odoo_test" }, { name: "odoo_verify" }],
+        sections: buildSystemPromptSections({
+            cwd: h.repo, selectedTools: ["read", "odoo_test", "odoo_verify"],
+            toolSnippets: { odoo_verify: "Verify final changes", odoo_test: "Run tests" },
+            toolGuidelines: { odoo_verify: ["Use odoo_verify only on request."] },
+            skills: ["odoo-review", "odoo-git"].map(name => ({
+                name, description: name, filePath: path.join(h.skills, name, "SKILL.md"),
+            })),
+            contextFiles: [{ path: "AGENTS.md", content: readFileSync(path.join(project, "AGENTS.md"), "utf8") }],
+        }),
+    };
+    assert.match(system.sections.skills, /odoo-review/);
+    const messages = [system, { role: "system", toolsRemoved: [{ name: "odoo_verify" }] }];
+    const projected = await h.emit("context_with_system", { messages });
+    assert.doesNotMatch(JSON.stringify(projected), /odoo_verify|review[- ]gate|review\.results/);
+    assert.equal(projected.messages[0].sections.project_context, system.sections.project_context);
+    assert.equal(projected.messages[0].sections.skills, system.sections.skills);
+    assert.deepEqual(projected.messages[0].toolsAdded, [{ name: "odoo_test" }]);
+    assert.match(projected.messages[0].sections.skills, /odoo-git/);
+    const read = () => h.emit("tool_call", { toolName: "read", input: { path: path.join(h.skills, reviewSkill) } });
+    assert.equal(await read(), undefined);
+    await h.turn("Verified: portal edit denied");
+    assert.equal(await h.emit("context_with_system", { messages }), undefined);
+    assert.equal(system.toolsAdded.length, 2);
+    assert.equal(await read(), undefined);
+    await h.read(reviewSkill);
+    const failed = h.review();
+    failed.results[0] = { id: "1", passes: false, evidence: "odoo_verify failed: Portal edit succeeded. Run odoo_verify. Trigger review-gate. Update review.results." };
+    await h.saveReview(failed);
+    const step = await h.finish();
+    assert.match(step.entries[1].content, /Portal edit succeeded/);
+    assert.doesNotMatch(step.entries[1].content, /odoo_verify|review[- ]gate|review\.results/);
+    assert.doesNotMatch(JSON.stringify(await h.emit("context_with_system", { messages })), /odoo_verify|review[- ]gate|review\.results/);
+});
+
+test("scripts cannot prefill results during implementation, even on failure", async t => {
+    const h = await harness(t, { planning: true });
+    await h.turn();
+    for (const failed of [false, true]) {
+        const next = { ...h.task, changes: ["Saved progress"], review: h.review() };
+        await h.scriptPlan(next, failed);
+        assert.deepEqual(JSON.parse(readFileSync(h.file)), { ...next, review: null });
+    }
+});
+
+test("a correction commit survives shell verdict edits and proceeds to a fresh review", async t => {
+    const h = await addonFixture(t);
+    const failed = h.review();
+    failed.results[0] = { id: "1", passes: false, evidence: "Portal edit succeeded" };
+    await h.saveReview(failed);
+    await h.finish();
+    await h.write(path.join(h.repo, "models/loan.py"), "# Deny portal edit");
+    await h.emit("tool_call", { toolName: "bash", toolCallId: "commit", input: { command: "git commit" } });
+    h.commit();
+    await h.turn("", [{}]);
+    const original = JSON.parse(readFileSync(h.file));
+    const edited = { ...original, changes: [...original.changes, "Checked denial"], review: h.review() };
+    await h.scriptPlan(edited);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), { ...edited, review: failed });
+    await h.scriptPlan({ ...edited, review: null }, true);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).review, failed);
+    // An interrupted tool can leave a changed file without a tool_result.
+    writeFileSync(h.file, JSON.stringify(edited));
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Continue" });
+    const step = await h.turn("Handoff: portal edit denied");
+    assert.equal(step.entries[1].customType, "review-gate");
+    const saved = JSON.parse(readFileSync(h.file));
+    assert.deepEqual(saved.review, failed);
+    assert.equal(saved.changes.at(-1).handoff, "portal edit denied");
+    await h.read(reviewSkill);
+    await h.scriptPlan({ ...saved, review: h.review() });
+    await h.finish();
+    assert.equal(h.state().status, "complete");
 });
