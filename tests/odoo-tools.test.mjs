@@ -79,7 +79,8 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
 function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
-        const args = { addons: ["/srv/addons/loan"], ...fields };
+        const defaults = name === "odoo_test" ? { mode: "run", selector: "standard" } : {};
+        const args = { addons: ["/srv/addons/loan"], ...defaults, ...fields };
         const tool = tools.get(name);
         const grouped = tool.parameters.properties.args;
         if (grouped && name === "odoo_i18n" && typeof args.language === "string") args.language = [args.language];
@@ -145,34 +146,34 @@ test("the workflow guide includes a valid Pi example for each tool", () => {
     }
 });
 
-test("odoo_test exposes one selector and ignores empty optional placeholders", () => {
+test("odoo_test requires addons, selector and mode", () => {
     const tool = fixture().tools.get("odoo_test");
     const parse = fields => validateToolArguments(tool, {
         name: tool.name, arguments: { addons: ["/srv/addons/loan"], ...fields },
     });
-    for (const key of ["tag", "file", "test_tags", "port", "visual"]) assert.ok(!(key in tool.parameters.properties));
+    assert.deepEqual(tool.parameters.required.slice().sort(), ["addons", "mode", "selector"]);
+    assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ["addons", "mode", "selector"]);
+    for (const invalid of [{ addons: undefined }, { addons: [] }, { selector: undefined }, { selector: "" },
+        { selector: " " }, { mode: undefined }, { mode: null }, { selector: null }]) {
+        assert.throws(() => operationInput(tool.name, parse({ selector: "standard", mode: "run", ...invalid })), JSON.stringify(invalid));
+    }
     assert.throws(() => parse({
         mode: "run", selector: ":TestCrmProjectTask", tag: "standard",
         file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
     }), /Validation failed/);
     for (const [fields, expected] of [
         [{ mode: "run", selector: ":TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
-        [{ mode: "run", selector: ":TestLoan.test_confirm,:TestLoan.test_cancel", log_level: "info", limit_time_real: 120 },
-            { mode: "run", test_tags: [":TestLoan.test_confirm", ":TestLoan.test_cancel"], log_level: "info", limit_time_real: 120 }],
-        [{ mode: "run", debug: ["odoo.http"], limit_time_real: 0 },
-            { mode: "run", debug: ["odoo.http"], limit_time_real: 0 }],
+        [{ mode: "run", selector: ":TestLoan.test_confirm,:TestLoan.test_cancel" },
+            { mode: "run", test_tags: [":TestLoan.test_confirm", ":TestLoan.test_cancel"] }],
         [{ mode: "install", selector: "tests/test_loan.py" }, { mode: "install", file: "tests/test_loan.py" }],
         [{ selector: "*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
             { test_tags: ["*:TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"] }],
         [{ selector: "standard:TestLoan,-slow" }, { test_tags: ["standard:TestLoan", "-slow"] }],
         [{ mode: "upgrade", selector: ":TestLoan.test_confirm" }, { mode: "upgrade", selector: "TestLoan.test_confirm" }],
         [{ selector: ":TestLoan,:TestPayment" }, { test_tags: [":TestLoan", ":TestPayment"] }],
-        [{}, {}],
+        [{ selector: "standard" }, { test_tags: ["standard"] }],
     ]) {
-        const defaults = { selector: "", screenshots: "", screencasts: "", debug: [], log_handler: [] };
-        for (const args of [fields, { ...defaults, ...fields }]) {
-            assert.deepEqual(operationInput(tool.name, parse(args)), expected);
-        }
+        assert.deepEqual(operationInput(tool.name, parse({ mode: "run", ...fields })), { mode: "run", ...expected });
     }
 });
 
@@ -201,7 +202,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            {}, { mode: "run", selector: "hoot" },
+            { mode: "run", selector: "hoot" },
         ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
         odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],
@@ -221,7 +222,8 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
         ],
         odoo_test: [
-            { port: 8069 }, { debug: [""] }, { log_handler: [""] },
+            { port: 8069 }, { debug: ["odoo.http"] }, { log_handler: ["odoo.http:DEBUG"] },
+            { log_level: "info" }, { limit_time_real: 120 }, { screenshots: "/tmp" }, { screencasts: "/tmp" },
             { visual: true }, { mode: "registry" }, { mode: "suite" }, { mode: "standalone" },
             { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
             { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },

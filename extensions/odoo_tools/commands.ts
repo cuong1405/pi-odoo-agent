@@ -161,9 +161,8 @@ function validateAction(name: string, input: Options) {
 // Strict structured calls can fill optional fields with placeholders.
 function omitPlaceholders(name: string, input: Options) {
   if (name === "odoo_shell" && input.user === "") delete input.user;
-  if (name === "odoo_test" && input.selector === "") delete input.selector;
-  if (name === "odoo_verify" && input.port === 0) delete input.port;
-  if (name !== "odoo_shell") {
+  if (name === "odoo_verify") {
+    if (input.port === 0) delete input.port;
     if (input.screenshots === "") delete input.screenshots;
     if (input.screencasts === "") delete input.screencasts;
   }
@@ -177,8 +176,7 @@ function omitPlaceholders(name: string, input: Options) {
 // runner's mutually exclusive fields before applying their syntax checks.
 function normalizeTest(input: Options) {
   const { selector } = input;
-  if (selector === undefined) return;
-  if (typeof selector !== "string") throw new Error("Supply one test selector.");
+  if (typeof selector !== "string" || !selector.trim() || selector === "null") throw new Error("Supply a test selector, e.g. :TestLoan.test_confirm.");
   if (selector.startsWith("tests/")) {
     if (!/^tests\/(?:\w+\/)*\w+\.py$/.test(selector)) throw new Error("Choose a Python file under tests/.");
     input.file = selector;
@@ -269,7 +267,7 @@ export function operationInput(name: string, params: Options) {
     throw new Error("Use a nonnegative limit_time_real.");
   }
   if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
-  if (["odoo_test", "odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
+  if (["odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
   if (name === "odoo_test") normalizeTest(input);
   validateFields(name, { addons, ...input });
   switch (name) {
@@ -483,8 +481,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
             throw new Error("Full verification requires all contract addons in order.");
           }
           input.base = base;
-        }
-        if (verify || name === "odoo_test") {
           for (const field of ["screenshots", "screencasts"]) {
             const value = input[field];
             if (typeof value === "string") input[field] = resolveDirectory(value, ctx.cwd);
@@ -561,15 +557,14 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
   });
 
-  operation("odoo_test", "Run addon tests or reproduce a failure",
-    "Use native --test-tags syntax in the odoo_test selector. Omit for standard tests.",
-    "Run scoped Odoo tests using --test-tags or --test-file.", {
-    mode: Type.Optional(StringEnum(["run", "upgrade", "install"], {
-      description: "Default run tests installed addons. Upgrade adds -u to update them. Install adds -i to install them.",
-    })),
-    selector: option("Native --test-tags value scoped to selected addons. Prefix every class with : even for one test, e.g. :TestLoan, :TestLoan.test_confirm or :TestLoan.test_confirm,:TestLoan.test_cancel. Also accepts hoot or tests/path.py."),
-    screencasts: option("Directory for browser recordings. Omit to inherit."),
-    screenshots, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
+  operation("odoo_test", "Run Odoo addon tests",
+    "Use odoo_test for affected methods. Batch them with commas, e.g. :TestLoan.test_confirm,:TestLoan.test_cancel.",
+    "Run tests on the task database. Stop odoo_server first.", {
+    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository. Select one addon for a test file." }),
+    selector: Type.String({ minLength: 1, description: "Native --test-tags filter (e.g. :TestLoan.test_confirm), hoot, or tests/path.py. Use standard for all standard tests." }),
+    mode: StringEnum(["run", "upgrade", "install"], {
+      description: "Use run for installed addons, upgrade (-u) to apply changes, or install (-i) for uninstalled addons only.",
+    }),
   });
 
   operation("odoo_shell", "Inspect records, prepare fixtures or check access",

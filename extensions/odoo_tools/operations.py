@@ -41,7 +41,7 @@ for name in ACTIONS['odoo_source']:
     if name.endswith('-diff'):
         ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
-ACTIONS['odoo_test'] = '?selector ?test_tags ?file ?mode ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
+ACTIONS['odoo_test'] = 'selector|test_tags|file mode'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -212,20 +212,18 @@ def validate(tool, params):
     if action == 'resume' and 'session' in params and (type(params['session']) is not int or params['session'] < 1):
         msg_0 = 'Expected a positive session ID'
         raise ValueError(msg_0)
-    if action in ('verify', 'test'):
+    if action == 'verify':
         for key in ('screenshots', 'screencasts'):
             if key in params and not Path(params[key]).is_absolute():
                 raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
-        if len(params.keys() & {'file', 'test_tags', 'selector'}) > 1:
-            raise ValueError('Choose file, test_tags, or selector')
         if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
             msg_0 = 'Use a Python file under tests/'
             raise ValueError(msg_0)
         if 'selector' in params and not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
             message = 'Expected Class, Class.test_method or hoot'
             raise ValueError(message)
-        if params.get('mode', 'run') not in ('install', 'upgrade', 'run'):
+        if params['mode'] not in ('install', 'upgrade', 'run'):
             message = 'Invalid test mode'
             raise ValueError(message)
     return action
@@ -258,8 +256,8 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
             options.extend(['-u', module])
         elif mode == 'reinit':
             options.extend(['--reinit', module])
-    # Module operations omit the selector. An empty selector runs standard addon tests.
-    if selector is None:
+    # Files and native tag expressions are passed separately in params.
+    if selector is None and 'file' not in params and 'test_tags' not in params:
         options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
         if 'load_language' in params:
             options.append('--load-language=' + ','.join(many(params['load_language'])))
@@ -284,7 +282,6 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
         tags = None
     elif 'test_tags' in params:
         tags = scoped_tags(module, params['test_tags'])
-    options.extend(capture_options(params))
     text = run('focused', database, *options, tags=tags)
     installed(database, module)
     if selector == 'hoot' or tags == ','.join('hoot/' + name for name in modules):
@@ -418,7 +415,7 @@ def operate(tool, action, p, args, module, run):
             run('drop', database, 'drop', database, command=('db',))
         return f'{database} {action} succeeded'
 
-    mode = p.get('mode', 'run') if tool == 'odoo_test' else action
+    mode = p['mode'] if tool == 'odoo_test' else action
     if not exists and (mode not in ('install', 'status') or p.get('dry_run')):
         raise ValueError(f'{database} missing. Use odoo_module install first.')
     prerequisites(database)
@@ -458,7 +455,7 @@ def operate(tool, action, p, args, module, run):
             installed(database, module)
         return f'{module} {action} completed on {database}'
     if tool == 'odoo_test':
-        return lifecycle(run, module, database, mode, p.get('selector', ''), params=p, args=args)
+        return lifecycle(run, module, database, mode, p.get('selector'), params=p, args=args)
 
     installed(database, module)
     if tool == 'odoo_shell':

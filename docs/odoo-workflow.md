@@ -89,7 +89,7 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Use `run` (default), `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan.test_confirm","mode":"upgrade"}` |
+| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Use `run`, `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan.test_confirm","mode":"upgrade"}` |
 | `odoo_verify` | Run final checks during each requested review. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -120,11 +120,12 @@ and workflow limits.
 - **Focused tests.** Set `selector` to `:TestLoan`, `:TestLoan.test_confirm`, `hoot`, a file such as `tests/test_loan.py`,
   or a native `--test-tags` value such as `standard:TestLoan,-slow`.
   For multiple methods, use `:TestLoan.test_confirm,:TestLoan.test_cancel`.
-  Pi scopes unqualified expressions to the selected addons. Pass a directory in `screencasts` for browser
-  diagnosis. For verbose logging on test or shell calls, pass
-  `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
-  Pass `screenshots` or `screencasts` to change the capture directory for one
-  test or full verification run. Shell, tests and verification take
+  Pi scopes unqualified expressions to the selected addons.
+  Use `standard` to run all standard tests. Use `run` for installed
+  addons, `upgrade` to apply changes and `install` only for uninstalled addons.
+- **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
+  For server calls use `--debug=odoo.http`. Full verification accepts
+  `screenshots` and `screencasts` directories. Shell and verification take
   `log_level` and `log_handler`. Grouped commands use `args` such as
   `["--log-level=info","--log-handler=odoo.http:ERROR"]`. Warnings remain visible
   without failing a run. Keep test result logging enabled for execution evidence.
@@ -244,7 +245,7 @@ During implementation choose the relevant checks for the selected `addons`.
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"selector":":TestLoan.test_confirm"}` | Run the selected tests on the task database. Add `"mode":"upgrade"` to update the addon first. |
+| `odoo_test` | `{"selector":":TestLoan.test_confirm","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
 
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.

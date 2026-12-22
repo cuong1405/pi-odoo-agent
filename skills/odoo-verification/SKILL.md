@@ -24,7 +24,7 @@ description: Choose focused Odoo checks for each requirement and diagnose failur
 - Update schema and data. Run relevant static checks. Record deferred UI checks.
 - Run only failed and affected test methods. Prefix every class with `:`, even for one method.
   Batch methods in one `odoo_test` call
-  with `selector: ":TestLoan.test_confirm,:TestLoan.test_cancel"`.
+  with `mode: "run"` and `selector: ":TestLoan.test_confirm,:TestLoan.test_cancel"`.
 - Run a whole class only when shared changes make affected methods unclear.
   Skip full suites during implementation.
 

@@ -190,10 +190,10 @@ class OperationTest(unittest.TestCase):
 
     def test_native_test_modes(self):
         for mode in ('run', 'install', 'upgrade'):
-            self.assertEqual(validate('odoo_test', {'mode': mode}), 'test')
+            self.assertEqual(validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'}), 'test')
         for mode in ('registry', 'suite', 'standalone'):
             with self.assertRaisesRegex(ValueError, 'Invalid test mode'):
-                validate('odoo_test', {'mode': mode})
+                validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'})
 
     def test_native_tag_filters_stay_in_addon(self):
         self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
@@ -387,8 +387,8 @@ class OperationTest(unittest.TestCase):
         lifecycle(run, 'probe,storage', 'test_probe', 'install')
         run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
         run = Mock(return_value=' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...')
-        operate('odoo_test', 'test', {}, args, 'probe', run)
-        run.assert_called_once_with('focused', 'test_probe', tags='/probe')
+        operate('odoo_test', 'test', {'mode': 'run', 'test_tags': ['standard']}, args, 'probe', run)
+        run.assert_called_once_with('focused', 'test_probe', tags='standard/probe')
         self.assertEqual(scoped_tags('probe,storage', ['-slow']), '/probe,/storage,-slow/probe,-slow/storage')
         self.assertEqual(scoped_tags('probe,storage', ['*/storage:TestStorage']), '*/storage:TestStorage')
         with self.assertRaises(ValueError):
