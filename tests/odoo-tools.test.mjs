@@ -98,7 +98,7 @@ test("Pi enforces every action's required and allowed fields, including explicit
         pre_upgrade_scripts: ["migrations/pre.py"], dry_run: false, outdated: false, disposable: false,
         verbose: false, paths: ["models"], template: "default", script: "migration.py", from: "19.0", to: "20.0", glob: "**/*.xml",
         country: "VN", no_filestore: false, archive: "loan.zip", neutralize: false, move: false, stdout: false,
-        port: 8069, dev: ["qweb"], debug: ["odoo.http"], max_cron_threads: 0,
+        dev: ["qweb"], debug: ["odoo.http"], max_cron_threads: 0,
         log_handler: ["odoo.http:DEBUG"], log_level: "debug", limit_time_real: 0,
         blueprint: "loan.demo", seed: 0, scale: 0.1, jobs: "auto", session: 7, profile: false,
         models: ["res.partner"], factors: [2], sep: "_", language: "vi", file: ["i18n/vi.po"], overwrite: false,
@@ -145,18 +145,23 @@ test("the workflow guide includes a valid Pi example for each tool", () => {
     }
 });
 
-test("odoo_test exposes one selector and treats visual=false as omitted", () => {
+test("odoo_test exposes one selector and ignores empty optional placeholders", () => {
     const tool = fixture().tools.get("odoo_test");
     const parse = fields => validateToolArguments(tool, {
         name: tool.name, arguments: { addons: ["/srv/addons/loan"], ...fields },
     });
-    for (const key of ["tag", "file", "test_tags"]) assert.ok(!(key in tool.parameters.properties));
+    for (const key of ["tag", "file", "test_tags", "port"]) assert.ok(!(key in tool.parameters.properties));
     assert.throws(() => parse({
         mode: "run", visual: false, selector: "TestCrmProjectTask", tag: "standard",
         file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
     }), /Validation failed/);
     for (const [fields, expected] of [
         [{ mode: "run", selector: "TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
+        [{ mode: "run", selector: "tags::TestLoan.test_confirm,:TestLoan.test_cancel", log_level: "info", limit_time_real: 120 },
+            { mode: "run", test_tags: [":TestLoan.test_confirm", ":TestLoan.test_cancel"], log_level: "info", limit_time_real: 120 }],
+        [{ mode: "run", debug: ["odoo.http"], limit_time_real: 0 },
+            { mode: "run", debug: ["odoo.http"], limit_time_real: 0 }],
+        [{ mode: "standalone", selector: "", limit_time_real: 0 }, { mode: "standalone" }],
         [{ mode: "standalone", selector: "my-tag" }, { mode: "standalone", tag: "my-tag" }],
         [{ mode: "install", selector: "tests/test_loan.py" }, { mode: "install", file: "tests/test_loan.py" }],
         [{ selector: "tags:*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
@@ -164,10 +169,26 @@ test("odoo_test exposes one selector and treats visual=false as omitted", () => 
         [{ mode: "registry" }, { mode: "registry" }],
         [{ mode: "suite" }, { mode: "suite" }],
     ]) {
-        for (const args of [fields, { ...fields, visual: false }]) {
+        const defaults = { visual: false, selector: "", screenshots: "", screencasts: "", debug: [], log_handler: [] };
+        for (const args of [fields, { ...defaults, ...fields }]) {
             assert.deepEqual(operationInput(tool.name, parse(args)), expected);
         }
     }
+});
+
+test("shell and verification accept strict-schema placeholders without losing explicit options", () => {
+    const { tools } = fixture();
+    const parse = (name, fields) => operationInput(name, validateToolArguments(tools.get(name), {
+        name, arguments: { addons: ["/srv/addons/loan"], ...fields },
+    }));
+    const shell = { code: "print(env.uid)", log_level: "info" };
+    assert.deepEqual(parse("odoo_shell", { ...shell, user: "", debug: [], log_handler: [] }), shell);
+    assert.deepEqual(parse("odoo_shell", { ...shell, user: "base.user_demo", debug: [], log_handler: [] }),
+        { ...shell, user: "base.user_demo" });
+    const verify = { visual: false, log_level: "test", limit_time_real: 0 };
+    assert.deepEqual(parse("odoo_verify", { ...verify, port: 0, screencasts: "", screenshots: "", log_handler: [] }), verify);
+    assert.deepEqual(parse("odoo_verify", { ...verify, port: 8079, screencasts: "/tmp/video", log_handler: [] }),
+        { ...verify, port: 8079, screencasts: "/tmp/video" });
 });
 
 test("Pi enforces native modes, filters and incompatible combinations before execution", () => {
@@ -180,7 +201,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "run", selector: "hoot", port: 8069 },
+            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "run", selector: "hoot" },
             { mode: "upgrade", selector: "TestLoan.test_confirm" },
         ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
@@ -201,6 +222,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
         ],
         odoo_test: [
+            { port: 8069 }, { debug: [""] }, { log_handler: [""] },
             { mode: "run", visual: true }, { mode: "registry", selector: "hoot" }, { mode: "suite", selector: "TestLoan" },
             { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
             { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
@@ -219,16 +241,17 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "duplicate", models: [], factors: [1] },
             { action: "resume", session: 0 },
         ],
-        odoo_server: [{ action: "start", max_cron_threads: -1 }, { action: "stop", max_cron_threads: 0 }],
+        odoo_server: [{ action: "start", port: 8069 }, { action: "start", max_cron_threads: -1 }, { action: "stop", max_cron_threads: 0 }],
         odoo_i18n: [
             { action: "import", language: ["vi", "fr"], file: "i18n/vi.po" },
             { action: "import", language: ["vi"], file: ["i18n/vi.po", "../fr.po"] },
             { action: "loadlang", language: ["vi", "invalid"] },
             { action: "export", format: "csv" }, { action: "export", format: "csv", language: ["vi", "pot"] },
         ],
-        odoo_shell: [{}, { code: "  " }, { code: "print(0)\0" }, { code: "pass", action: "read" }],
+        odoo_shell: [{}, { code: "pass", user: " " }, { code: "pass", user: "invalid" }, { code: "pass", debug: [""] },
+            { code: "  " }, { code: "print(0)\0" }, { code: "pass", action: "read" }],
         odoo_migration: [{ action: "prepare" }, { action: "upgrade", code: "pass" }, { action: "check", code: " " }],
-        odoo_verify: [{ database: "test_loan" }, { port: 0 }, { port: 65536 }],
+        odoo_verify: [{ database: "test_loan" }, { port: -1 }, { port: 65536 }, { log_handler: [""] }],
     })) for (const call of calls) check(tool, call, false);
 });
 

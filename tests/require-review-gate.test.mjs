@@ -1260,6 +1260,34 @@ test("a fixture change requires updated review evidence", async t => {
     assert.equal(h.state().status, "complete");
 });
 
+test("server discovers the bound port from its log and checks health before returning", async t => {
+    const h = await addonFixture(t);
+    const start = { addons: [h.repo], action: "start" };
+    await assert.rejects(h.tools.odoo_server({ ...start, args: ["--http-port=8069"] }), /Unknown option/);
+    const bin = path.join(h.root, ".venv/bin");
+    mkdirSync(bin, { recursive: true });
+    const log = path.join(h.root, "server.log");
+    writeFileSync(path.join(bin, "python"), `#!/usr/bin/env node
+const fs = require("node:fs");
+const log = ${JSON.stringify(log)};
+console.log(JSON.stringify({log}));
+const server = require("node:http").createServer((req, res) => {
+    res.end(JSON.stringify({status: req.url === "/web/health" ? "pass" : "fail"}));
+});
+server.listen(0, "127.0.0.1", () => {
+    const url = "127.0.0.1:" + server.address().port;
+    fs.writeFileSync(log, "INFO ? odoo.service.server: HTTP service running on " + url + "\\n");
+});
+`, { mode: 0o755 });
+    const result = await h.tools.odoo_server(start);
+    try {
+        const address = readFileSync(log, "utf8").trim().split(" ").at(-1);
+        assert.ok(result.content[0].text.includes("http://" + address + " PID "));
+    } finally {
+        await h.tools.odoo_server({ ...start, action: "stop" });
+    }
+});
+
 test("verification is bound to the addon database and active contract", async t => {
     const h = await addonFixture(t);
     h.exec = () => assert.fail("invalid scope must never start a process");

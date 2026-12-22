@@ -1,7 +1,6 @@
 """Integration tests against the reference checkout and private tooling. No database needed."""
 
 import ast
-import errno
 import json
 import os
 import re
@@ -27,7 +26,7 @@ from operations import (
     validate,
 )
 from previews import javascript, source, upgrade_scripts
-from run_odoo import check_log, hoot_result, qa_http_port, runner, suite_checks
+from run_odoo import check_log, hoot_result, runner, suite_checks
 from scoped_lint import AddonRegistry, scoped_method
 
 from odoo import models, tools
@@ -268,7 +267,8 @@ class OperationTest(unittest.TestCase):
             ('odoo_db', {'action': 'neutralize', 'archive': 'other.zip'}),
             ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po', 'language': ['vi', 'fr']}),
             ('odoo_module', {'action': 'install', 'disposable': True}),
-            ('odoo_server', {'action': 'start', 'port': 65536}),
+            ('odoo_server', {'action': 'start', 'port': 8069}),
+            ('odoo_test', {'port': 8069}),
             ('odoo_server', {'action': 'start', 'max_cron_threads': -1}),
         ]:
             with self.subTest(tool=tool), self.assertRaises(ValueError):
@@ -319,37 +319,33 @@ class OperationTest(unittest.TestCase):
     @patch('operations.db.exist', return_value=True)
     @patch('operations.prerequisites')
     @patch('operations.installed')
-    @patch('operations.qa_http_port', return_value=18069)
     @patch('operations.sys.stdout')
     @patch('operations.os.execve', side_effect=SystemExit)
     def test_server_uses_explicit_options_for_this_start(self, execute, *_):
-        args = SimpleNamespace(database='test_probe', logs=Path('/tmp'), port=18069)
+        args = SimpleNamespace(database='test_probe', logs=Path('/tmp'))
         for options in ({'max_cron_threads': 0, 'limit_time_real': 0,
                          'log_level': 'debug', 'log_handler': ['odoo.http:DEBUG']}, {}):
-            params = {'action': 'start', 'port': args.port, **options}
+            params = {'action': 'start', **options}
             with self.assertRaises(SystemExit):
                 operate('odoo_server', validate('odoo_server', params), params, args, 'probe', Mock())
             argv = execute.call_args.args[1]
             self.assertNotIn('-c', argv)
-            self.assertIn('--http-port=18069', argv)
+            self.assertIn('--http-port=0', argv)
+            self.assertIn('--log-handler=odoo.service.server:INFO', argv)
             self.assertEqual([arg for arg in argv if str(arg).startswith('--max-cron-threads')],
                              ['--max-cron-threads=0'] if options else [])
             for option in ('--limit-time-real=0', '--log-level=debug', '--log-handler=odoo.http:DEBUG'):
                 self.assertEqual(option in argv, bool(options))
 
-    @patch('run_odoo.free_port')
-    def test_http_port_preserves_configured_port_until_it_conflicts(self, bind):
-        bind.return_value = tools.config['http_port']
-        self.assertEqual(qa_http_port(None), tools.config['http_port'])
-        bind.assert_called_once_with(tools.config['http_port'])
-        bind.reset_mock()
-        bind.side_effect = [OSError(errno.EADDRINUSE, 'occupied'), 18999]
-        self.assertEqual(qa_http_port(None), 18999)
-        self.assertEqual([call.args for call in bind.call_args_list], [(tools.config['http_port'],), (None,)])
-        bind.side_effect = OSError(errno.EADDRINUSE, 'occupied')
-        with self.assertRaises(OSError):
-            qa_http_port(18069)
-        bind.assert_called_with(18069)
+    @patch('run_odoo.check_log', return_value='OK')
+    @patch('run_odoo.subprocess.run')
+    def test_tests_bind_an_ephemeral_port(self, execute, _check):
+        execute.return_value = SimpleNamespace(returncode=0, stdout='')
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(logs=Path(directory), port=0)
+            run = runner(args, 'probe', {'checks': []}, BUILD)
+            run('focused', 'test_probe', tags='/probe')
+            self.assertIn('--http-port=0', execute.call_args.args[0])
 
     @patch('operations.installed')
     @patch('operations.prerequisites')

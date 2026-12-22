@@ -1,11 +1,9 @@
 """Native runner shared by focused operations and final checks."""
 
 import ast
-import errno
 import os
 import re
 import shlex
-import socket
 import subprocess
 import sys
 import tempfile
@@ -46,23 +44,6 @@ def prerequisites(database):
             raise ValueError(f'Missing PostgreSQL extensions: {sorted(missing)}')
         if exists and (not db.has_trigram(cr) or (tools.config['unaccent'] and not db.has_unaccent(cr))):
             raise ValueError(f'Check pg_trgm and configured unaccent on {database}')
-
-
-def free_port(port):
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', port or 0))
-        return sock.getsockname()[1]
-
-
-def qa_http_port(port):
-    if port is not None:
-        return free_port(port)
-    try:
-        return free_port(tools.config['http_port'])
-    except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
-            raise
-        return free_port(None)
 
 
 def qa_run_env(database, log):
@@ -130,7 +111,7 @@ def runner(args, module, report, build):
                     if not any(option.startswith(f'--log-handler={logger}:') for option in options)
                 )
                 argv += [
-                    '--http-interface=127.0.0.1', f'--http-port={qa_http_port(args.port)}',
+                    '--http-interface=127.0.0.1', f'--http-port={args.port}',
                     f'--db-filter=^{database}$', '--no-database-list',
                 ]
                 if tools.config['workers']:

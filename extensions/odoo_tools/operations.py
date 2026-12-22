@@ -18,7 +18,6 @@ from run_odoo import (
     hoot_result,
     installed,
     prerequisites,
-    qa_http_port,
     qa_run_env,
     registry_checks,
     runner,
@@ -42,7 +41,7 @@ for name in ACTIONS['odoo_source']:
     if name.endswith('-diff'):
         ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
-ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?port ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
+ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -552,20 +551,22 @@ def operate(tool, action, p, args, module, run):
             run(action, database, '-l', *languages, command=command)
         return f'{action} {", ".join(languages)} completed'
     if tool == 'odoo_server':
-        port = qa_http_port(args.port)
         log = args.logs / f'{modules[0]}_server_{uuid.uuid4().hex}.log'
         # Replace this process so Pi owns the actual Odoo PID for shutdown.
-        sys.stdout.write(json.dumps({'port': port, 'log': str(log)}) + '\n')
+        sys.stdout.write(json.dumps({'log': str(log)}) + '\n')
         sys.stdout.flush()
         dev = ['--dev=' + ','.join(p['dev'])] if 'dev' in p else []
         cron = [f'--max-cron-threads={p["max_cron_threads"]}'] if 'max_cron_threads' in p else []
         pidfile = [f'--pidfile={log.with_suffix(".pid")}'] if tools.config['pidfile'] else []
         workers = ['--workers=0'] if tools.config['workers'] else []
+        # Keep the bound address visible even under --log-level=warn.
+        logging = debug_options(p) + server_options(p)
+        level = 'DEBUG' if '--log-handler=odoo.service.server:DEBUG' in logging else 'INFO'
         os.execve(sys.executable, [
             sys.executable, '-B', CHECKOUT / 'odoo-bin', '-d', database,
             '--db-filter', f'^{database}$', '--no-database-list', '--http-interface=127.0.0.1',
-            f'--http-port={port}', f'--logfile={log}', *workers, *pidfile, *dev, *cron, *debug_options(p),
-            *server_options(p),
+            '--http-port=0', f'--logfile={log}', *workers, *pidfile, *dev, *cron,
+            *logging, f'--log-handler=odoo.service.server:{level}',
         ], {**os.environ, **qa_run_env(database, log), 'ODOO_HTTP_ENABLE': 'True'})
     message = 'Unknown operation'
     raise ValueError(message)
@@ -587,7 +588,7 @@ def main(tool, selection, logs, payload):
             raise ValueError(message)
     if tool == 'odoo_verify' and database != f'test_{addons[0].name}':
         raise ValueError('Verification requires the first addon QA database')
-    args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port'), addon=addons[0])
+    args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port', 0), addon=addons[0])
     args.logs.mkdir(parents=True, exist_ok=True)
     if action == 'check-diff' or action.startswith('python-'):
         # Avoid importing the native lint test suite for unrelated operations.

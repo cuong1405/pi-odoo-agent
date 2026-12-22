@@ -30,7 +30,7 @@
     "drop": "?log_handler ?log_level"
   },
   "odoo_server": {
-    "start": "?port ?dev ?debug ?max_cron_threads ?log_handler ?log_level ?limit_time_real",
+    "start": "?dev ?debug ?max_cron_threads ?log_handler ?log_level ?limit_time_real",
     "stop": ""
   },
   "odoo_populate": {

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -18,7 +19,7 @@ const addons = Type.Array(Type.String(), {
 const strings = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
 const option = (description: string) => Type.Optional(Type.String({ description }));
 const flag = (description: string) => Type.Optional(Type.Boolean({ description }));
-const port = Type.Optional(Type.Integer({ description: "HTTP port. Omit to try the configured port, then a free port." }));
+const port = Type.Optional(Type.Integer({ description: "HTTP port for verification. Omit or use 0 for automatic allocation." }));
 const debug = strings("Loggers to enable at DEBUG level, e.g. odoo.http or odoo.sql_db.");
 const logHandler = strings("Native LOGGER:LEVEL rules, e.g. odoo.http:DEBUG. Omit to inherit logging rules.");
 const logLevel = Type.Optional(StringEnum([
@@ -41,7 +42,7 @@ type ArgumentField = TSchema & {
 };
 
 function optionName(key: string) {
-  return key === "port" ? "--http-port" : "--" + key.replaceAll("_", "-");
+  return "--" + key.replaceAll("_", "-");
 }
 
 function migrationDatabase(primary: string) {
@@ -103,7 +104,7 @@ function parseActionArgs(args: readonly string[], fields: Record<string, Argumen
     const match = /^--([a-z][a-z0-9-]*)(?:=([\s\S]*))?$/.exec(arg);
     if (!match) throw new Error(`Use --flag or --name=value for option ${JSON.stringify(arg)}.`);
     const [, flag, value] = match;
-    const key = flag === "http-port" ? "port" : flag.replaceAll("-", "_");
+    const key = flag.replaceAll("-", "_");
     if (!Object.hasOwn(fields, key)) throw new Error(`Unknown option --${flag}.`);
     const field = fields[key];
     const isList = field.type === "array";
@@ -157,6 +158,21 @@ function validateAction(name: string, input: Options) {
   }
 }
 
+// Strict structured calls can fill optional fields with placeholders.
+function omitPlaceholders(name: string, input: Options) {
+  if (name === "odoo_shell" && input.user === "") delete input.user;
+  if (name === "odoo_test" && input.selector === "") delete input.selector;
+  if (name === "odoo_verify" && input.port === 0) delete input.port;
+  if (name !== "odoo_shell") {
+    if (input.screenshots === "") delete input.screenshots;
+    if (input.screencasts === "") delete input.screencasts;
+  }
+  for (const key of ["debug", "log_handler"]) {
+    const values = input[key];
+    if (Array.isArray(values) && !values.length) delete input[key];
+  }
+}
+
 // Pi's strict schema supports one scalar selector. Translate it into the
 // runner's mutually exclusive fields before applying their syntax checks.
 function normalizeTest(input: Options) {
@@ -164,6 +180,7 @@ function normalizeTest(input: Options) {
   if (input.visual && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
   const { selector, mode } = input;
   if (mode === "standalone") {
+    if (input.limit_time_real === 0) delete input.limit_time_real;
     if (Object.keys(input).some(key => !["mode", "selector", "log_level", "log_handler"].includes(key))) {
       throw new Error("Standalone tests accept only a tag selector and logging options.");
     }
@@ -261,6 +278,7 @@ export function operationInput(name: string, params: Options) {
     throw new Error("Use a nonnegative limit_time_real.");
   }
   if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
+  if (["odoo_test", "odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
   if (name === "odoo_test") normalizeTest(input);
   validateFields(name, { addons, ...input });
   switch (name) {
@@ -315,6 +333,16 @@ function failure(message: string) {
   const lines = message.trim().split("\n");
   // Keep the stage/log pointer and the actual exception, even for a deep traceback.
   return message.length <= 1100 ? message.trim() : lines[0].slice(0, 300) + "\n…\n" + message.trim().slice(-750);
+}
+
+// Odoo logs the address only after binding. Startup may precede log creation.
+async function serverUrl(log: string) {
+  const text = await readFile(log, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  });
+  const port = /odoo\.service\.server: HTTP service running on 127\.0\.0\.1:([1-9]\d{0,4})[ \t]*\r?\n/.exec(text)?.[1];
+  if (port && Number(port) <= 65535) return "http://127.0.0.1:" + port;
 }
 
 export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, logs: string) {
@@ -397,11 +425,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         });
         createInterface({ input: child.stdout }).once("line", resolve);
       });
-      const { port, log } = JSON.parse(line) as { port: number; log: string };
-      const url = "http://127.0.0.1:" + port;
+      const { log } = JSON.parse(line) as { log: string };
+      let url: string | undefined;
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
         await delay(300, undefined, { signal });
+        url ??= await serverUrl(log);
+        if (!url) continue;
         const response = await fetch(url + "/web/health", { signal: AbortSignal.timeout(1500), redirect: "error" }).catch(() => undefined);
         if (response?.ok && (await response.json() as { status: string }).status === "pass") {
           return database + " " + url + " PID " + child.pid + "\n" + log;
@@ -541,22 +571,22 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run addon tests or reproduce a failure",
-    "Focus odoo_test with one selector. Omit for standard tests.",
+    "Focus odoo_test with one selector. Omit for standard tests. Use an empty selector for registry and suite.",
     "Run Python, browser or HOOT tests. Registry checks a fresh install. Suite upgrades populated data and runs addon, HOOT and visual tests. Standalone runs lifecycle tests on a disposable install.", {
     mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
       description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
     })),
     visual: flag("With mode=suite require a Test...Visual browser class to run."),
-    selector: option("Class, Class.test_method, hoot, tests/path.py or tags: followed by comma-separated native test specs scoped to the selected addons. For standalone use a bare tag. Omit for registry and suite."),
+    selector: option("Class, Class.test_method, hoot, tests/path.py or tags: followed by comma-separated native test specs scoped to the selected addons. For standalone use a bare tag. Leave empty for registry and suite."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
-    screenshots, port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
+    screenshots, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });
 
   operation("odoo_shell", "Inspect records, prepare fixtures or check access",
     "Pass a user XML ID to odoo_shell for access checks. Default is superuser.",
     "Run trusted Python in a fresh unsandboxed Odoo ORM shell. Use env and print results. Changes roll back on exit. Use env.cr.commit() only for intended fixtures. Avoid file changes and external effects.", {
     code: Type.String({ description: "Python script up to 32000 characters. Use print(), e.g. print(env.user.company_id.name)." }),
-    user: option("Non-superuser res.users XML ID for access checks. Omit to run as superuser."),
+    user: option("Non-superuser res.users XML ID for access checks. Omit or leave empty to run as superuser."),
     debug, log_handler: logHandler, log_level: logLevel,
   });
 
@@ -612,8 +642,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_server", "Start or stop a local server for manual UI checks",
     "Stop odoo_server before shell calls, tests, database changes or verification.",
-    "Start returns a loopback URL. Stop with the same addons and no start options. Avoid dev modes xml and all for translation checks.", {
-    port, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
+    "Start returns the automatically assigned loopback URL. Stop with the same addons and no start options. Avoid dev modes xml and all for translation checks.", {
+    debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
     max_cron_threads: Type.Optional(Type.Integer({ description: "Start only. Set zero to pause scheduled jobs." })),
     dev: Type.Optional(Type.Array(StringEnum(["access", "qweb", "reload", "xml", "replica", "all"]), {
       description: "Developer features for this server session.",

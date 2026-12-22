@@ -112,7 +112,7 @@ and workflow limits.
   for an upgrade conditional on a newer version. Use `uninstall` or
   `force-demo` on a disposable install. Only pass `--disposable=false` for an intentional uninstall or demo
   load on the populated QA database. An uninstall dry run previews the task DB.
-- **Interactive QA.** On `odoo_server start`, pass `--http-port=8069` to select a port,
+- **Interactive QA.** Use the loopback URL returned by `odoo_server start`. Pass
   `--dev=qweb` for QWeb debugging or `--max-cron-threads=0` to pause scheduled
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
@@ -264,8 +264,8 @@ changes against HEAD. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Screenshot inspection is optional.
 
-Tests and live QA try Odoo's default port (8069) and fall back to
-a free port if occupied. An explicit `port` must be free. The verifier drops only the random scratch
+Tests and live QA let Odoo bind a free loopback port with `--http-port=0`.
+Only `odoo_verify` accepts an explicit `port` override. The verifier drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
 The checker verifies installation and test execution. The `odoo-verification`
 skill covers business scenarios, populated upgrades and failure diagnosis.
