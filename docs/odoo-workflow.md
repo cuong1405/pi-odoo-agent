@@ -310,13 +310,20 @@ Saving the plan clears planning history. Each assignment contains one outcome,
 its checks, addon paths, exclusions, the previous handoff and any failure for
 that ID. Read AGENTS.md and applicable skills. Verify assumptions against source.
 
-Run focused checks, commit and reply `Handoff: <outcome and evidence>`.
-For existing correct behavior, reply `Verified: <evidence>` without an empty
-commit. Keep either reply within 500 characters after the prefix. Report
-blockers separately. Only a valid completion on clean addons advances work.
+Run focused checks and commit any changes. On success, start the final reply with
+`Handoff:` and summarize the outcome and check results in up to 500 characters.
+Use the same format when existing behavior already meets the requirement.
 
-Pi appends `{"id":"3","handoff":"Same-day loss isolation passed."}` to
-`changes` and saves the remaining IDs in session state. Old text notes remain
+```text
+Handoff: Each loss gets one survey. Rerunning the scheduled action left one activity and one note.
+```
+
+Use `Blocked: <reason>` to stop and keep the current assignment pending.
+A missing prefix, empty handoff or oversized reply triggers a correction prompt.
+
+On clean addons, Pi takes the ID from the assignment and labels the handoff
+`Committed` or `Verified` using the recorded commit state. It appends the ID
+and handoff to `changes` and saves the remaining IDs in session state. Old text notes remain
 readable. Each assignment and fresh review drops prior conversation entries
 without a model summary. Manual and overflow compaction remain available.
 

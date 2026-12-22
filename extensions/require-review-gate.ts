@@ -304,6 +304,11 @@ const numbered = (items: string[]) => items.map((p, i) => `${i + 1}. ${p}`).join
 const nextSteps = (steps: string[]) =>
   `Next steps, highest priority first:\n${numbered(steps)}`;
 
+const HANDOFF_FORMAT =
+  "Reply with one of these two lines:\n" +
+  "Handoff: <successful outcome and check results, max 500 characters>\n" +
+  "Blocked: <what prevents completion>";
+
 const MISSING_REQUIREMENTS =
   `Missing task contract (${LOG_DIR}/<task>_requirements.json). Stop work. ` +
   `Report what changed and what remains unverified.`;
@@ -853,8 +858,8 @@ export default function (pi: ExtensionAPI) {
       numbered(row.checks),
       failure && "Observed failure: " + failure,
       handoff && "Previous handoff (verify): " + handoff,
-      "Run focused checks. Commit. Pi updates the contract. Reply only Handoff: outcome and evidence (max 500 characters).",
-      "Already satisfied? Reply Verified: evidence. Blocked? Report the blocker and stop.",
+      "Run focused checks. Commit any changes. Existing correct behavior needs verification only. Pi updates the contract.",
+      HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");
   };
 
@@ -883,20 +888,17 @@ export default function (pi: ExtensionAPI) {
     }
     if (event.message?.role !== "assistant") return;
     const text = event.message.content.map(part => part.type === "text" ? part.text : "").join("\n").trim();
-    const match = /^(Handoff|Verified):\s*(\S.*)$/is.exec(text);
-    if (match && match[2].length > 500) {
-      const content = `Your ${match[1]}: message contains ${match[2].length} characters after the prefix. `
-        + `Rewrite it in 500 characters or fewer. Reply only with ${match[1]}: outcome and evidence.`;
+    if (event.toolResults.length && !committed) return;
+    if (/^Blocked\s*:/i.test(text)) return;
+    const handoff = /^Handoff\s*:\s*(.+)$/is.exec(text)?.[1];
+    const length = handoff ? [...handoff].length : 0;
+    if (!handoff || length > 500) {
+      const reason = handoff ? `Shorten your handoff from ${length} to 500 characters or fewer. `
+        : committed ? "Commit recorded. " : "";
+      const content = reason + HANDOFF_FORMAT;
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content, display: true }], continue: true };
     }
-    if (!match && committed) {
-      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
-        content: "Committed. Reply only Handoff: outcome and evidence (max 500 characters), or report blockers.", display: true }],
-        continue: true };
-    }
-    if (!match || (event.toolResults.length && !committed)) return;
-    if (!work.committed && match[1].toLowerCase() !== "verified") return;
     restoreFindings();
     const current = readTask(plan.file);
     if (!current || !acceptedPlan || contractDigest(current) !== plan.digest) return;
@@ -907,10 +909,10 @@ export default function (pi: ExtensionAPI) {
     const root = addonRoot(plan.addons, path.dirname(ODOO_SKILLS_DIR));
     if (git(root, ["status", "--porcelain", "--", ...plan.addons]) !== "") {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
-        content: "Uncommitted addon changes. Finish your work or report the blocker.", display: true }], continue: true };
+        content: "Uncommitted addon changes. Finish your work or report the blocker.\n" + HANDOFF_FORMAT, display: true }], continue: true };
     }
-    const handoff = match[2];
-    current.changes.push({ id: work.pending[0], handoff });
+    const label = work.committed ? "Committed" : "Verified";
+    current.changes.push({ id: work.pending[0], handoff: label + ": " + handoff });
     saveContract(plan.file, current);
     lastPlanRevision = fileRevision(plan.file);
     work.pending.shift();

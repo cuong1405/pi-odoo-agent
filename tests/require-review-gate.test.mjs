@@ -192,7 +192,7 @@ async function harness(t, {
         await h.turn();
         let step;
         for (const row of task.requirements) {
-            step = await h.turn("Verified: fixture outcome " + row.id);
+            step = await h.turn("Handoff: fixture outcome " + row.id);
         }
         task.changes = JSON.parse(readFileSync(file)).changes;
         return step;
@@ -289,7 +289,7 @@ test("repeated failed correction rounds stop even when the evidence changes", as
         await h.finish();
         if (i < 3) {
             assert.match(h.messages.at(-1).content, /Observed failure/);
-            await h.turn("Verified: fixture denied the edit");
+            await h.turn("Handoff: fixture denied the edit");
             await h.read(reviewSkill);
         }
     }
@@ -498,7 +498,7 @@ test("a passing suite cannot override a failed requirement", async t => {
     await h.saveReview(h.task.review);
     await h.finish();
     assert.match(h.messages.at(-1).content, /Observed failure/);
-    await h.turn("Verified: user was denied");
+    await h.turn("Handoff: user was denied");
     await h.read(reviewSkill);
     h.task.review.results[0].passes = true;
     await h.saveReview(h.task.review);
@@ -550,7 +550,7 @@ test("changing screenshot names cannot reset retries for a failed UI requirement
     const h = await addonFixture(t);
     h.task.review.results[0].passes = false;
     for (let i = 0; i < 4; i++) {
-        if (i) { await h.turn("Verified: user was denied"); await h.read(reviewSkill); }
+        if (i) { await h.turn("Handoff: user was denied"); await h.read(reviewSkill); }
         h.report.screenshots = [`/tmp/form_${i}.png`];
         await h.verify({ ...h.params, visual: true });
         await h.saveReview(h.task.review);
@@ -1080,7 +1080,7 @@ test("plain follow-ups resume a blocked assignment across reload without redispa
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "auto-recover" } });
     assert.match(h.rules.odoo_workflow, /Per requirement/);
-    assert.match((await h.turn("Verified: existing behavior confirmed")).entries[1].content, /Requirement #2/);
+    assert.match((await h.turn("Handoff: existing behavior confirmed")).entries[1].content, /Requirement #2/);
 });
 
 test("reinjection alone does not compact a pending assignment", async t => {
@@ -1482,7 +1482,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
             break;
         }
         assert.equal(h.messages.at(-1).customType, "task-resume");
-        await h.turn("Verified: fixture installed");
+        await h.turn("Handoff: fixture installed");
         h.task.changes = JSON.parse(readFileSync(h.file)).changes;
         await h.read(reviewSkill);
     }
@@ -1626,7 +1626,7 @@ test("assignment formats business fields and omits unrelated or empty sections",
     assert.match(first, /Excluded: Draft deletion/);
     assert.doesNotMatch(first, /## |Source: |Previous handoff|Observed failure|Original planning context|review-gate|odoo_verify/);
     assert.ok(!first.includes(h.task.task));
-    const second = (await h.turn("Verified: draft remained editable")).entries[1].content;
+    const second = (await h.turn("Handoff: draft remained editable")).entries[1].content;
     assert.doesNotMatch(second, /Source: |Original planning context/);
     assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
     assert.match(second, /Previous handoff \(verify\): draft remained editable/);
@@ -1648,24 +1648,24 @@ test("planning, commits and corrections isolate each outcome and keep only the l
     check(await h.turn("", [{}]), 1);
     assert.equal(await h.turn("Blocked: missing registry"), undefined);
     assert.equal(await h.finish(), undefined);
-    assert.equal(await h.turn("Handoff: no commit"), undefined);
+    assert.match((await h.turn("Handoff: ")).entries[0].content, /Handoff:/);
     const git = (...args) => execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args]);
     const shell = () => h.emit("tool_call", { toolName: "bash", toolCallId: "shell", input: { command: "script" } });
     await shell();
     git("checkout", "-qb", "feature");
     assert.equal(await h.turn("", [{}]), undefined);
     await h.write(path.join(h.repo, "model.py"), "test");
-    assert.match((await h.turn("Verified: looks good")).entries[0].content, /Uncommitted/);
+    assert.match((await h.turn("Handoff: looks good")).entries[0].content, /Uncommitted/);
     await shell();
     git("add", ".");
     git("commit", "-qm", "First increment");
-    assert.match(check(await h.turn("Handoff: denial tested", [{}]), 2), /denial tested/);
+    assert.match(check(await h.turn("Handoff: Blocked unauthorized writes, denial tested", [{}]), 2), /denial tested/);
     await h.reload();
-    const third = check(await h.turn("Verified: second passed"), 3);
+    const third = check(await h.turn("Handoff: second passed"), 3);
     assert.doesNotMatch(third, /denial tested/);
     assert.match(third, /second passed/);
-    check(await h.turn("Verified: third passed"), 4);
-    assert.equal((await h.turn("Verified: fourth passed")).entries[1].customType, "review-gate");
+    check(await h.turn("Handoff: third passed"), 4);
+    assert.equal((await h.turn("Handoff: fourth passed")).entries[1].customType, "review-gate");
     h.task.changes = JSON.parse(readFileSync(h.file)).changes;
     assert.deepEqual(h.task.changes.map(c => c.id), ["1","2","3","4"]);
     await h.read(reviewSkill);
@@ -1678,22 +1678,41 @@ test("planning, commits and corrections isolate each outcome and keep only the l
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, review: null })), /findings intact/);
     assert.doesNotMatch(fix, /Defect 3/);
     await h.reload();
-    assert.match(check(await h.turn("Verified: second fixed"), 4), /Defect 3/);
+    assert.match(check(await h.turn("Handoff: second fixed"), 4), /Defect 3/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)).review, failed);
-    assert.equal((await h.turn("Verified: fourth fixed")).entries[1].customType, "review-gate");
+    assert.equal((await h.turn("Handoff: fourth fixed")).entries[1].customType, "review-gate");
     await h.read(reviewSkill);
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
 
+test("one plain handoff advances verified work without a commit", async t => {
+    const h = await harness(t, { planning: true, count: 2 });
+    const prompt = (await h.turn()).entries[1].content;
+    assert.match(prompt, /Handoff:/);
+    assert.match(prompt, /Blocked:/);
+    assert.doesNotMatch(prompt, /Verified:|JSON/);
+    assert.equal(await h.turn("Investigating", [{}]), undefined);
+    assert.match((await h.turn("Tests passed")).entries[0].content, /Handoff:/);
+    assert.match((await h.turn("Verified: tests passed")).entries[0].content, /Handoff:/);
+    assert.equal(await h.turn("Blocked: missing database"), undefined);
+    assert.equal(await h.finish(), undefined);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, []);
+    const evidence = "Requirement #8 verified against the existing dedup implementation. " +
+        "Focused checks pass: TestLeoCsati 37/37 and TestCsatiInstallation 4/4. No code changes were needed.";
+    const next = await h.turn("Handoff: " + evidence);
+    assert.match(next.entries[1].content, /Requirement #2/);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, [{ id: "1", handoff: "Verified: " + evidence }]);
+});
+
 test("oversized verification requests a shorter reply without requiring a commit", async t => {
     const h = await harness(t, { planning: true, count: 2 });
     await h.turn();
-    const retry = await h.turn("Verified: first line\n" + "x".repeat(490));
+    const retry = await h.turn("Handoff: first line\n" + "x".repeat(490));
     assert.equal(retry?.continue, true);
-    assert.match(retry.entries[0].content, /Verified:.*501.*500/);
-    assert.match((await h.turn("Verified: access denied")).entries[1].content, /Requirement #2/);
+    assert.match(retry.entries[0].content, /501.*500/);
+    assert.match((await h.turn("Handoff: access denied")).entries[1].content, /Requirement #2/);
 });
 
 test("a bare commit waits for evidence across reload and technical revisions keep the cursor", async t => {
@@ -1715,12 +1734,12 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     const next = await h.turn("Handoff: " + evidence);
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
-    assert.deepEqual(current.changes.at(-1), { id: "1", handoff: evidence });
+    assert.deepEqual(current.changes.at(-1), { id: "1", handoff: "Committed: " + evidence });
     current.scope = [];
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
-    assert.equal((await h.turn("Verified: draft editable")).entries[1].customType, "review-gate");
+    assert.equal((await h.turn("Handoff: draft editable")).entries[1].customType, "review-gate");
 });
 
 test("the gate rejects superseded fields and does not require a commit plan", async t => {
@@ -1856,7 +1875,7 @@ test("implementation keeps the workspace and review skill available without fina
     assert.match(projected.messages[0].sections.skills, /odoo-git/);
     const read = () => h.emit("tool_call", { toolName: "read", input: { path: path.join(h.skills, reviewSkill) } });
     assert.equal(await read(), undefined);
-    await h.turn("Verified: portal edit denied");
+    await h.turn("Handoff: portal edit denied");
     assert.equal(await h.emit("context_with_system", { messages }), undefined);
     assert.equal(system.toolsAdded.length, 2);
     assert.equal(await read(), undefined);
@@ -1904,7 +1923,7 @@ test("a correction commit survives shell verdict edits and proceeds to a fresh r
     assert.equal(step.entries[1].customType, "review-gate");
     const saved = JSON.parse(readFileSync(h.file));
     assert.deepEqual(saved.review, failed);
-    assert.equal(saved.changes.at(-1).handoff, "portal edit denied");
+    assert.equal(saved.changes.at(-1).handoff, "Committed: portal edit denied");
     await h.read(reviewSkill);
     await h.scriptPlan({ ...saved, review: h.review() });
     await h.finish();
