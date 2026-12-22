@@ -41,7 +41,7 @@ for name in ACTIONS['odoo_source']:
     if name.endswith('-diff'):
         ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
-ACTIONS['odoo_test'] = '?selector ?tag ?test_tags ?file ?mode ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
+ACTIONS['odoo_test'] = '?selector ?test_tags ?file ?mode ?screencasts ?screenshots ?debug ?log_handler ?log_level ?limit_time_real'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -111,10 +111,6 @@ def validate(tool, params):
         if action not in spec:
             raise ValueError(f'Unsupported operation: {tool} {action}')
         schema = ['action', *spec[action].split()]
-    if tool == 'odoo_test' and params.get('mode') == 'registry':
-        schema.append('base')
-    if tool == 'odoo_test' and params.get('mode') == 'suite':
-        schema.append('?visual')
     required = {key for key in schema if not key.startswith('?') and '|' not in key}
     allowed = {key for field in schema for key in field.lstrip('?').split('|')}
     for field in schema:
@@ -221,27 +217,15 @@ def validate(tool, params):
             if key in params and not Path(params[key]).is_absolute():
                 raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
-        if params.get('mode') == 'standalone':
-            if params.keys() - {'mode', 'tag', 'log_handler', 'log_level'} or not params.get('tag', 'all').strip():
-                msg_0 = 'Standalone tests accept only a tag and logging options'
-                raise ValueError(msg_0)
-            return action
-        if params.get('mode') in ('registry', 'suite') and params.keys() & {'file', 'selector', 'tag', 'test_tags'}:
-            message = 'Registry and suite modes run without test filters'
-            raise ValueError(message)
-        if ('file' in params or 'test_tags' in params) and len(params.keys() & {'file', 'test_tags', 'selector', 'tag'}) > 1:
-            msg_0 = 'Choose file, test_tags, or selector with optional tag'
-            raise ValueError(msg_0)
+        if len(params.keys() & {'file', 'test_tags', 'selector'}) > 1:
+            raise ValueError('Choose file, test_tags, or selector')
         if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
             msg_0 = 'Use a Python file under tests/'
-            raise ValueError(msg_0)
-        if 'tag' in params and (params.get('selector') == 'hoot' or not re.fullmatch(r'\*|\w+', params['tag'])):
-            msg_0 = 'Expected a Python test tag or *'
             raise ValueError(msg_0)
         if 'selector' in params and not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
             message = 'Expected Class, Class.test_method or hoot'
             raise ValueError(message)
-        if params.get('mode', 'run') not in ('install', 'upgrade', 'run', 'registry', 'suite'):
+        if params.get('mode', 'run') not in ('install', 'upgrade', 'run'):
             message = 'Invalid test mode'
             raise ValueError(message)
     return action
@@ -261,7 +245,7 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 """
 
 
-def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=None, args=None):
+def lifecycle(run, module, database, mode, selector=None, *, params=None, args=None):
     params = params or {}
     options = [*debug_options(params), *server_options(params)]
     if mode == 'install':
@@ -274,7 +258,8 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
             options.extend(['-u', module])
         elif mode == 'reinit':
             options.extend(['--reinit', module])
-    if selector is None and tag is None:
+    # Module operations omit the selector. An empty selector runs standard addon tests.
+    if selector is None:
         options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
         if 'load_language' in params:
             options.append('--load-language=' + ','.join(many(params['load_language'])))
@@ -287,7 +272,7 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
         installed(database, module)
         return f'{module} {mode} succeeded'
     modules = module.split(',')
-    prefix = 'hoot' if selector == 'hoot' else tag or ''
+    prefix = 'hoot' if selector == 'hoot' else ''
     suffix = f':{selector}' if selector and selector != 'hoot' else ''
     tags = ','.join(f'{prefix}/{name}{suffix}' for name in modules)
     if 'file' in params:
@@ -319,7 +304,7 @@ def lifecycle(run, module, database, mode, selector=None, tag=None, *, params=No
     return '\n'.join([summary, *captures])
 
 
-def lifecycle_checks(run, module, action, tag=None):
+def lifecycle_checks(run, module, action):
     modules = module.split(',')
     scratch = 'test_pi_' + uuid.uuid4().hex
     prerequisites(scratch)
@@ -327,23 +312,11 @@ def lifecycle_checks(run, module, action, tag=None):
     try:
         run('fresh', scratch, '-i', module, '--no-http')
         installed(scratch, module)
-        if action == 'standalone':
-            return '\n'.join(run_standalone(run, scratch, name, tag) for name in modules)
         options = modules if action == 'uninstall' else []
         run(action, scratch, *options, command=('module', action))
         return f'{module} {action} passed on a disposable install'
     finally:
         db.drop(scratch)
-
-
-def run_standalone(run, database, module, tag):
-    # A separate process avoids sharing registries with the populated QA DB.
-    script = Path(__file__).with_name('lifecycle.py').read_text()
-    output = run('standalone', database, '--no-http', command=('shell',),
-                 script=f'module = {module!r}\ntag = {tag!r}\n' + script)
-    if not (result := re.search(r'^Standalone tests passed: [1-9]\d*$', output, re.MULTILINE)):
-        raise ValueError(f'No completed standalone tests for {module}')
-    return result[0]
 
 
 def dump_database(args, run, p):
@@ -408,8 +381,6 @@ def operate(tool, action, p, args, module, run):
     database = args.database
     # The server accepts comma-separated names. Subcommands take separate positional arguments.
     modules = module.split(',')
-    if tool == 'odoo_test' and p.get('mode') == 'standalone':
-        return lifecycle_checks(run, module, 'standalone', p.get('tag'))
     if tool == 'odoo_module' and action in ('uninstall', 'force-demo') and p.get('disposable', True) and not p.get('dry_run'):
         return lifecycle_checks(run, module, action)
     exists = db.exist(database)
@@ -487,7 +458,7 @@ def operate(tool, action, p, args, module, run):
             installed(database, module)
         return f'{module} {action} completed on {database}'
     if tool == 'odoo_test':
-        return lifecycle(run, module, database, mode, p.get('selector'), p.get('tag', ''), params=p, args=args)
+        return lifecycle(run, module, database, mode, p.get('selector', ''), params=p, args=args)
 
     installed(database, module)
     if tool == 'odoo_shell':
@@ -637,35 +608,25 @@ def main(tool, selection, logs, payload):
     report = {'checks': [], 'logs': [], 'screenshots': [], 'evidence': []}
     run = runner(args, module, report, BUILD)
     try:
-        verify = tool == 'odoo_verify'
-        registry = verify or (tool == 'odoo_test' and p.get('mode') == 'registry')
-        suite = verify or (tool == 'odoo_test' and p.get('mode') == 'suite')
-        if registry or suite:
-            options = debug_options(p) + server_options(p) + capture_options(p)
-            if registry:
-                from check_addon import check_targets, registry_cases  # noqa: PLC0415
+        if tool == 'odoo_verify':
+            from check_addon import check_targets, registry_cases  # noqa: PLC0415
 
-                targets = check_targets(addons, p['base'], static=verify)
-                if verify:
-                    report['checks'].append('static checks passed')
-            if suite:
-                if not db.exist(database):
-                    raise ValueError(f'{database} missing. Use odoo_module install first.')
-                prerequisites(database)
-                installed(database, module)
-            if registry:
-                registry_checks(run, targets, registry_cases(), report, options)
-            if suite:
-                paths = {addon.name: addon for addon in addons}
-                suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
-            if verify:
-                log = args.logs / f'{addons[0].name}_verify_{uuid.uuid4().hex}.json'
-                report['module'] = module
-                log.write_text(json.dumps(report, indent=2))
-                return json.dumps({'module': module, 'checks': report['checks'],
-                                   'screenshots': report['screenshots'], 'log': str(log),
-                                   'logs': report['logs'], 'evidence': report['evidence']})
-            return '\n'.join([*report['checks'], *report['screenshots'], *report['evidence'], *report['logs']])
+            options = debug_options(p) + server_options(p) + capture_options(p)
+            targets = check_targets(addons, p['base'], static=True)
+            report['checks'].append('static checks passed')
+            if not db.exist(database):
+                raise ValueError(f'{database} missing. Use odoo_module install first.')
+            prerequisites(database)
+            installed(database, module)
+            registry_checks(run, targets, registry_cases(), report, options)
+            paths = {addon.name: addon for addon in addons}
+            suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
+            log = args.logs / f'{addons[0].name}_verify_{uuid.uuid4().hex}.json'
+            report['module'] = module
+            log.write_text(json.dumps(report, indent=2))
+            return json.dumps({'module': module, 'checks': report['checks'],
+                               'screenshots': report['screenshots'], 'log': str(log),
+                               'logs': report['logs'], 'evidence': report['evidence']})
         if tool == 'odoo_migration':
             summary = rehearse(action, p, scope, args, module, run)
         else:

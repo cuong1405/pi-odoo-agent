@@ -20,7 +20,6 @@ from operations import (
     lifecycle,
     lifecycle_checks,
     operate,
-    run_standalone,
     scoped_tags,
     shell_script,
     validate,
@@ -189,13 +188,12 @@ class OperationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
             validate('odoo_server', {'action': 'stop'})
 
-    def test_development_checks(self):
-        for params in ({'mode': 'registry', 'base': 'abcdef0'}, {'mode': 'suite', 'visual': True}):
-            self.assertEqual(validate('odoo_test', params), 'test')
-            with self.assertRaisesRegex(ValueError, 'without test filters'):
-                validate('odoo_test', {**params, 'selector': 'hoot'})
-        with self.assertRaisesRegex(ValueError, 'requires base'):
-            validate('odoo_test', {'mode': 'registry'})
+    def test_native_test_modes(self):
+        for mode in ('run', 'install', 'upgrade'):
+            self.assertEqual(validate('odoo_test', {'mode': mode}), 'test')
+        for mode in ('registry', 'suite', 'standalone'):
+            with self.assertRaisesRegex(ValueError, 'Invalid test mode'):
+                validate('odoo_test', {'mode': mode})
 
     def test_native_tag_filters_stay_in_addon(self):
         self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
@@ -388,6 +386,9 @@ class OperationTest(unittest.TestCase):
         run.reset_mock()
         lifecycle(run, 'probe,storage', 'test_probe', 'install')
         run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
+        run = Mock(return_value=' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...')
+        operate('odoo_test', 'test', {}, args, 'probe', run)
+        run.assert_called_once_with('focused', 'test_probe', tags='/probe')
         self.assertEqual(scoped_tags('probe,storage', ['-slow']), '/probe,/storage,-slow/probe,-slow/storage')
         self.assertEqual(scoped_tags('probe,storage', ['*/storage:TestStorage']), '*/storage:TestStorage')
         with self.assertRaises(ValueError):
@@ -452,14 +453,6 @@ class OperationTest(unittest.TestCase):
         self.assertLess(script.index('self = env.user'), script.index(repr(code)))
         self.assertNotIn('env.cr.commit()', script)
 
-    def test_standalone_reports_only_positive_completion(self):
-        for output in ('', 'Standalone tests passed: 0'):
-            with self.assertRaisesRegex(ValueError, 'No completed standalone tests'):
-                run_standalone(Mock(return_value=output), 'test_probe', 'probe', None)
-        run = Mock(return_value='Log details\nStandalone tests passed: 2\n')
-        self.assertEqual(run_standalone(run, 'test_probe', 'probe', 'selected'), 'Standalone tests passed: 2')
-        self.assertIn("tag = 'selected'", run.call_args.kwargs['script'])
-
     @patch('operations.db.drop')
     @patch('operations.db._create_empty_database')
     @patch('operations.prerequisites')
@@ -467,15 +460,14 @@ class OperationTest(unittest.TestCase):
     def test_disposable_lifecycle_cleanup_on_failure(self, installed, prerequisites, create, drop):
         def run(stage, database, *args, **kwargs):
             create.assert_called_once_with(database)
-            if stage == 'standalone':
-                self.assertEqual(kwargs['command'], ('shell',))
-                self.assertIn('standalone_tests', kwargs['script'])
-                msg = 'failed script'
-                raise ValueError(msg)
+            if stage == 'uninstall':
+                self.assertEqual(kwargs['command'], ('module', 'uninstall'))
+                self.assertEqual(args, ('probe',))
+                raise ValueError('failed uninstall')
             self.assertEqual(args, ('-i', 'probe', '--no-http'))
 
-        with self.assertRaisesRegex(ValueError, 'failed script'):
-            lifecycle_checks(run, 'probe', 'standalone')
+        with self.assertRaisesRegex(ValueError, 'failed uninstall'):
+            lifecycle_checks(run, 'probe', 'uninstall')
         scratch = create.call_args.args[0]
         self.assertRegex(scratch, r'^test_pi_[a-f0-9]{32}$')
         installed.assert_called_once_with(scratch, 'probe')

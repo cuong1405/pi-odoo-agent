@@ -89,7 +89,7 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Modes include `run`, `install`, `upgrade`, `standalone`, `registry` and `suite`. | `{"selector":"TestLoan.test_confirm","mode":"upgrade"}` |
+| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Use `run` (default), `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan.test_confirm","mode":"upgrade"}` |
 | `odoo_verify` | Run final checks during each requested review. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -117,8 +117,9 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** Set `selector` to a class, method, `hoot`, a file such as `tests/test_loan.py`,
-  or native expressions such as `tags:standard:TestLoan,-slow`.
+- **Focused tests.** Set `selector` to `:TestLoan`, `:TestLoan.test_confirm`, `hoot`, a file such as `tests/test_loan.py`,
+  or a native `--test-tags` value such as `standard:TestLoan,-slow`.
+  For multiple methods, use `:TestLoan.test_confirm,:TestLoan.test_cancel`.
   Pi scopes unqualified expressions to the selected addons. Pass a directory in `screencasts` for browser
   diagnosis. For verbose logging on test or shell calls, pass
   `{"debug":["odoo.http","odoo.sql_db"]}`. For server calls use `--debug=odoo.http`.
@@ -130,14 +131,6 @@ and workflow limits.
 - **Failures.** `odoo_test` and `odoo_verify` report the failing test, source
   location and final exception or assertion diff when available. Follow the
   log path for the full traceback, omitted text or surrounding events.
-- **Module-changing tests.** Define a function taking `env` in an imported
-  `tests/test_*.py` file and decorate it with `@standalone('my_tag')` from
-  `odoo.tests`. Import helpers such as `install` and `uninstall` from
-  `odoo.tests.test_module_operations` in that test. Odoo forbids module changes
-  in ordinary transactional tests. Run `odoo_test` with
-  `{"mode":"standalone","selector":"my_tag"}` to execute the functions in a fresh
-  Odoo shell on a disposable install. Omit the tag for all standalone tests
-  in the addon. Check these separately before full verification.
 - **Volume tests.** Run `odoo_populate` with `{"action":"prepare"}` to install
   the Odoo `populate` dependency on the QA database or upgrade it to rescan
   installed modules after adding blueprints. Use
@@ -228,7 +221,7 @@ task database and loopback address. Pi supplies usage instructions inline.
 |---|---|
 | `odoo-bin` | Native CLI commands using per-call options and scoped targets |
 | `odoo/cli/upgrade_code.py` | Standalone CLI or migration API on private source copies |
-| `odoo/tests/test_module_operations.py` | Import lifecycle helpers in standalone addon tests |
+| `odoo/tests/test_module_operations.py` | Standalone module operations are outside the focused test tool |
 | `addons/mail/static/scripts/odoo-mailgate.py` | External mail adapter. Use the mail test helpers for addon routing |
 | `addons/web/tooling/enable.sh`, `refresh.sh` | Host setup in the private checks directory |
 
@@ -251,15 +244,14 @@ During implementation choose the relevant checks for the selected `addons`.
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"mode":"registry"}` | Disposable install with registry lint and applicable view, Hoot registration, asset, demo and translation checks |
-| `odoo_test` | `{"mode":"suite"}` | Upgrade the populated database and run addon tests, Hoot and visual tests. Add `"visual":true` to require a `Test...Visual` class. |
+| `odoo_test` | `{"selector":":TestLoan.test_confirm"}` | Run the selected tests on the task database. Add `"mode":"upgrade"` to update the addon first. |
 
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.
 When the gate requests `odoo-review`, review the diff against the business scope.
 Run `odoo_verify` on the integrated task with all contract
 addons in order.
-The verifier runs all three stages. Outside managed tasks it checks working
+The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. Outside managed tasks it checks working
 changes against HEAD. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Screenshot inspection is optional.

@@ -15,7 +15,7 @@ from odoo import sql_db, tools
 from odoo.modules import db
 from odoo.tests.common import _find_executable
 
-from diagnostics import check_log, diagnostic, log_evidence
+from diagnostics import check_log, log_evidence
 
 
 def installed(database, name):
@@ -147,8 +147,7 @@ def runner(args, module, report, build):
             raise ValueError(f'{stage} failed ({log})\n{exc}') from exc
         if result.returncode:
             output = (result.stdout or text).strip()
-            reason = diagnostic(output.splitlines()) if output and stage == 'standalone' else output[-1200:]
-            raise ValueError(f'{stage} exit {result.returncode} ({log}): {reason}')
+            raise ValueError(f'{stage} exit {result.returncode} ({log}): {output[-1200:]}')
         if upgrade:
             report.setdefault('evidence', []).append(f'{database} before {before} → after {versions(database, module)}')
         report.setdefault('evidence', []).extend(log_evidence(text))

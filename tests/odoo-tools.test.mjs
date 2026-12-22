@@ -150,26 +150,26 @@ test("odoo_test exposes one selector and ignores empty optional placeholders", (
     const parse = fields => validateToolArguments(tool, {
         name: tool.name, arguments: { addons: ["/srv/addons/loan"], ...fields },
     });
-    for (const key of ["tag", "file", "test_tags", "port"]) assert.ok(!(key in tool.parameters.properties));
+    for (const key of ["tag", "file", "test_tags", "port", "visual"]) assert.ok(!(key in tool.parameters.properties));
     assert.throws(() => parse({
-        mode: "run", visual: false, selector: "TestCrmProjectTask", tag: "standard",
+        mode: "run", selector: ":TestCrmProjectTask", tag: "standard",
         file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
     }), /Validation failed/);
     for (const [fields, expected] of [
-        [{ mode: "run", selector: "TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
-        [{ mode: "run", selector: "tags::TestLoan.test_confirm,:TestLoan.test_cancel", log_level: "info", limit_time_real: 120 },
+        [{ mode: "run", selector: ":TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
+        [{ mode: "run", selector: ":TestLoan.test_confirm,:TestLoan.test_cancel", log_level: "info", limit_time_real: 120 },
             { mode: "run", test_tags: [":TestLoan.test_confirm", ":TestLoan.test_cancel"], log_level: "info", limit_time_real: 120 }],
         [{ mode: "run", debug: ["odoo.http"], limit_time_real: 0 },
             { mode: "run", debug: ["odoo.http"], limit_time_real: 0 }],
-        [{ mode: "standalone", selector: "", limit_time_real: 0 }, { mode: "standalone" }],
-        [{ mode: "standalone", selector: "my-tag" }, { mode: "standalone", tag: "my-tag" }],
         [{ mode: "install", selector: "tests/test_loan.py" }, { mode: "install", file: "tests/test_loan.py" }],
-        [{ selector: "tags:*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
+        [{ selector: "*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
             { test_tags: ["*:TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"] }],
-        [{ mode: "registry" }, { mode: "registry" }],
-        [{ mode: "suite" }, { mode: "suite" }],
+        [{ selector: "standard:TestLoan,-slow" }, { test_tags: ["standard:TestLoan", "-slow"] }],
+        [{ mode: "upgrade", selector: ":TestLoan.test_confirm" }, { mode: "upgrade", selector: "TestLoan.test_confirm" }],
+        [{ selector: ":TestLoan,:TestPayment" }, { test_tags: [":TestLoan", ":TestPayment"] }],
+        [{}, {}],
     ]) {
-        const defaults = { visual: false, selector: "", screenshots: "", screencasts: "", debug: [], log_handler: [] };
+        const defaults = { selector: "", screenshots: "", screencasts: "", debug: [], log_handler: [] };
         for (const args of [fields, { ...defaults, ...fields }]) {
             assert.deepEqual(operationInput(tool.name, parse(args)), expected);
         }
@@ -201,8 +201,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            {}, { mode: "registry" }, { mode: "suite", visual: true }, { mode: "run", selector: "hoot" },
-            { mode: "upgrade", selector: "TestLoan.test_confirm" },
+            {}, { mode: "run", selector: "hoot" },
         ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
         odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],
@@ -223,11 +222,12 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_test: [
             { port: 8069 }, { debug: [""] }, { log_handler: [""] },
-            { mode: "run", visual: true }, { mode: "registry", selector: "hoot" }, { mode: "suite", selector: "TestLoan" },
-            { mode: "standalone", port: 8069 }, { mode: "standalone", debug: "odoo.http" },
+            { visual: true }, { mode: "registry" }, { mode: "suite" }, { mode: "standalone" },
             { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
             { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },
-            { selector: "tests/../test_loan.py" }, { selector: "tags:" }, { selector: "tags:bad/tag/path" }, { debug: ["invalid logger"] },
+            { selector: "tests/../test_loan.py" }, { selector: "tags::TestLoan.test_confirm" }, { selector: "bad/tag/path" },
+            { selector: "TestLoan" }, { selector: "TestLoan.test_confirm" }, { selector: ":TestLoan,TestPayment" },
+            { selector: "TestLoan.test_confirm,TestLoan.test_cancel" }, { selector: ":TestLoan," }, { debug: ["invalid logger"] },
         ],
         odoo_source: [
             { action: "upgrade_code" }, { action: "upgrade_code", script: "a.py", from: "19" },

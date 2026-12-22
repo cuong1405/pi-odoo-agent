@@ -176,30 +176,22 @@ function omitPlaceholders(name: string, input: Options) {
 // Pi's strict schema supports one scalar selector. Translate it into the
 // runner's mutually exclusive fields before applying their syntax checks.
 function normalizeTest(input: Options) {
-  if (input.visual === false) delete input.visual;
-  if (input.visual && input.mode !== "suite") throw new Error("Use visual only with mode=suite.");
-  const { selector, mode } = input;
-  if (mode === "standalone") {
-    if (input.limit_time_real === 0) delete input.limit_time_real;
-    if (Object.keys(input).some(key => !["mode", "selector", "log_level", "log_handler"].includes(key))) {
-      throw new Error("Standalone tests accept only a tag selector and logging options.");
-    }
-    if (typeof selector === "string") {
-      input.tag = selector;
-      delete input.selector;
-    }
-    return;
-  }
+  const { selector } = input;
   if (selector === undefined) return;
-  if (mode === "registry" || mode === "suite") throw new Error("Omit selector for registry and suite.");
   if (typeof selector !== "string") throw new Error("Supply one test selector.");
   if (selector.startsWith("tests/")) {
     if (!/^tests\/(?:\w+\/)*\w+\.py$/.test(selector)) throw new Error("Choose a Python file under tests/.");
     input.file = selector;
     delete input.selector;
-  } else if (selector.startsWith("tags:")) {
-    // A native parameter list can contain commas, e.g. TestLoan.test_case[a,b].
-    input.test_tags = selector.slice(5).split(/,(?![^\[\]]*\])/).map(spec => spec.trim());
+  } else if (/^:[A-Za-z_]\w*(?:\.test\w*)?$/.test(selector)) {
+    // The runner checks that this specific class or method executed.
+    input.selector = selector.slice(1);
+  } else if (selector !== "hoot") {
+    const specs = selector.split(/,(?![^\[\]]*\])/).map(spec => spec.trim());
+    if (specs.some(spec => /^[A-Z]\w*(?:\.\w+)?$/.test(spec))) {
+      throw new Error("Prefix every class with : even for one test, e.g. :TestLoan or :TestLoan.test_confirm.");
+    }
+    input.test_tags = specs;
     delete input.selector;
   }
 }
@@ -217,7 +209,6 @@ const syntax: Record<string, RegExp> = {
   country: /^[A-Z]{2}$/,
   archive: /\.zip$/,
   selector: /^[A-Za-z_]\w*(\.test\w*)?$/,
-  tag: /\S/,
   test_tags: /^[+-]?(?:\*|\w*)(?:\/\w+)?(?::\w*)?(?:\.\w*)?(?:\[[^\[\]\\\r\n]+\])?$/,
   models: /^[a-z][a-z0-9_.]*$/,
   blueprint: /\S/,
@@ -485,7 +476,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           }
           return [...launch(), helper("operations.py"), name, JSON.stringify(selection), logs, JSON.stringify(input)];
         };
-        if ((source && action.endsWith("-diff")) || (name === "odoo_test" && input.mode === "registry")) input.base = base;
+        if (source && action.endsWith("-diff")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
           if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
@@ -571,13 +562,12 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run addon tests or reproduce a failure",
-    "Focus odoo_test with one selector. Omit for standard tests. Use an empty selector for registry and suite.",
-    "Run Python, browser or HOOT tests. Registry checks a fresh install. Suite upgrades populated data and runs addon, HOOT and visual tests. Standalone runs lifecycle tests on a disposable install.", {
-    mode: Type.Optional(StringEnum(["run", "upgrade", "install", "standalone", "registry", "suite"], {
-      description: "Default run uses the installed schema. Choose upgrade after data changes or install for a new database.",
+    "Use native --test-tags syntax in the odoo_test selector. Omit for standard tests.",
+    "Run scoped Odoo tests using --test-tags or --test-file.", {
+    mode: Type.Optional(StringEnum(["run", "upgrade", "install"], {
+      description: "Default run tests installed addons. Upgrade adds -u to update them. Install adds -i to install them.",
     })),
-    visual: flag("With mode=suite require a Test...Visual browser class to run."),
-    selector: option("Class, Class.test_method, hoot, tests/path.py or tags: followed by comma-separated native test specs scoped to the selected addons. For standalone use a bare tag. Leave empty for registry and suite."),
+    selector: option("Native --test-tags value scoped to selected addons. Prefix every class with : even for one test, e.g. :TestLoan, :TestLoan.test_confirm or :TestLoan.test_confirm,:TestLoan.test_cancel. Also accepts hoot or tests/path.py."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });
