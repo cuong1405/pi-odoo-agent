@@ -214,40 +214,41 @@ async function harness(t, {
     return h;
 }
 
-test("managed tools can run on a clean checkout before a contract exists", async t => {
+test("planning survives steering, failed saves and reload until the contract is dispatched", async t => {
     const h = await harness(t, { beforeContract: true });
-    writeFileSync(path.join(h.repo, "__manifest__.py"), "{}");
-    await h.emit("tool_call", { toolName: "bash", input: { command: "git commit" } });
-    execFileSync("git", ["-C", h.repo, "add", "."]);
-    execFileSync("git", ["-C", h.repo, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "Fixture"]);
-    const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    const addons = [h.repo];
-    const database = "test_repo";
-    h.exec = (_cmd, args) => {
-        if (args.at(-4) === "odoo_verify") {
-            assert.equal(JSON.parse(args.at(-1)).base, head);
-            return { code: 0, stdout: JSON.stringify({ module: "repo", checks: ["suite"], log: "qa", screenshots: [] }) };
-        }
-        assert.deepEqual(JSON.parse(args.at(-3)), { addons, database });
-        if (args.at(-4) === "odoo_source") assert.equal(JSON.parse(args.at(-1)).base, head);
-        return { code: 0, stdout: "OK" };
-    };
-    await h.tools.odoo_module({ addons, action: "status" });
-    await h.tools.odoo_source({ addons, action: "check-diff" });
-    await h.tools.odoo_test({ addons });
-    await h.tools.odoo_shell({ addons, code: "print(env.user)" });
-    await h.tools.odoo_db({ addons, action: "dump" });
-    await h.tools.odoo_i18n({ addons, action: "export" });
-    await h.tools.odoo_populate({ addons, action: "prepare" });
-    await assert.rejects(h.tools.odoo_server({ addons, action: "stop" }), /No server owned/);
-    await h.verify({ addons });
-    assert.equal(existsSync(h.file), false);
+    const call = (toolName, input) => h.emit("tool_call", { toolName, input });
+    const blocked = async (name, input) => assert.equal((await call(name, input))?.block, true, name);
+    const addon = path.join(h.repo, "hooks.py");
+    const steering = { role: "user", content: "Read AGENTS.md as well" };
+    await blocked("write", { path: addon, content: "pass" });
+    h.entries.push({ type: "message", message: steering });
+    await h.emit("message_start", { message: steering });
+    assert.equal(await call("read", { path: addon }), undefined);
+    for (const command of ["git -C /repo rev-parse main", "git branch --show-current", "rg -n foo addons", "fd -e py . addons"]) {
+        assert.equal(await call("bash", { command }), undefined, command);
+    }
+    for (const command of ["rm -rf migrations", "git checkout -b impl", "git status && rm hooks.py",
+        "rg foo > hooks.py", "fd . -x rm", "rg --pre=script foo", "python -c 'open(1)'"]) {
+        await blocked("bash", { command });
+    }
+    await blocked("edit", { path: addon });
+    await blocked("write", { path: path.join(h.root, "scratch.py"), content: "pass" });
+    await blocked("odoo_source", { action: "python-format-all" });
+    await blocked("odoo_shell", { code: "pass" });
+    await blocked("odoo_test", {});
+    assert.match(await h.write(h.file, '{"base_commit":"HEAD"}'), /requirements JSON/);
+    await h.write(h.file, JSON.stringify(h.task), true);
+    await h.finish("aborted");
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Continue" });
+    await blocked("edit", { path: addon });
+    const link = path.join(path.dirname(h.file), "linked_requirements.json");
+    symlinkSync(addon, link);
+    await blocked("write", { path: link, content: JSON.stringify(h.task) });
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
-    h.exec = (_cmd, args) => {
-        assert.equal(JSON.parse(args.at(-1)).base, h.task.base.commit);
-        return { code: 0, stdout: "OK" };
-    };
-    await h.tools.odoo_source({ addons, action: "check-diff" });
+    await blocked("write", { path: addon, content: "pass" });
+    assert.match((await h.turn("", [{}])).entries[1].content, /Requirement #1/);
+    assert.equal(await h.write(addon, "pass"), undefined);
 });
 
 test("a results-only review needs no guideline or file inventory", async t => {
@@ -624,11 +625,12 @@ test("a normal prompt leaves the completed gate dormant until an injected revisi
     assert.equal(h.state().status, "complete");
 });
 
-test("an injected script can update the baseline before upgrade and verification", async t => {
+test("an injected contract write can update the baseline before upgrade and verification", async t => {
     const h = await harness(t, { planning: true });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     const updated = { ...h.task, changes: ["Installed baseline", "Verified CRM registry"] };
-    await h.scriptPlan(updated);
+    assert.equal(await h.write(h.file, JSON.stringify(updated)), undefined);
+    await h.turn();
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     const calls = [];
     h.exec = (_cmd, args) => {
@@ -644,21 +646,22 @@ test("an injected script can update the baseline before upgrade and verification
         { action: "upgrade" }, { action: "check-diff", base: h.task.base.commit },
         { mode: "registry", base: h.task.base.commit }, { mode: "suite" },
     ]);
-    assert.equal(h.messages.length, 0);
+    assert.equal(h.messages.length, 1);
 });
 
-test("an injected script can revise commitments once and cannot switch the target", async t => {
+test("an injected edit can revise commitments once and cannot switch the target", async t => {
     const h = await harness(t, { planning: true });
     const digest = () => h.entries.at(-1).data.plan.digest;
     const before = digest();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
-    await h.scriptPlan({ ...h.task, addons: [path.join(h.repo, "other")] });
+    assert.match(await h.write(h.file, JSON.stringify({ ...h.task, addons: [path.join(h.repo, "other")] })), /targets/);
     assert.equal(digest(), before);
+    await h.emit("message_start", { message: { role: "user", content: "Change the portal check" } });
+    assert.match(await h.write(path.join(h.repo, "hooks.py"), "pass"), /Planning only/);
     const revised = structuredClone(h.task);
     revised.requirements[0].description = "Show the refusal to the portal user.";
-    revised.requirements[0].checks = ["Check the refusal in the portal."];
-    revised.changes.push("User requested a portal check.");
-    await h.scriptPlan(revised);
+    assert.equal(await h.editPlan(h.task.requirements[0].description, revised.requirements[0].description), undefined);
+    await h.turn();
     const accepted = digest();
     assert.notEqual(accepted, before);
     await h.scriptPlan(h.task);
@@ -672,10 +675,11 @@ test("an injected script can revise commitments once and cannot switch the targe
     assert.match(h.messages.at(-1).content, /Restore the original contract/);
 });
 
-test("a stale or failed script requires a successful save under the injection", async t => {
+test("a stale or failed revision requires a successful contract save under the injection", async t => {
     const h = await harness(t, { planning: true });
     const revised = { ...h.task, task: "New user request" };
     const before = h.entries.at(-1).data.plan.digest;
+    await h.turn();
     await h.scriptPlan(revised);
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
@@ -683,13 +687,13 @@ test("a stale or failed script requires a successful save under the injection", 
     await h.emit("tool_call", readOnly);
     await h.emit("tool_result", { ...readOnly, isError: false });
     assert.equal(h.entries.at(-1).data.plan.digest, before);
-    await h.scriptPlan({ ...revised, addons: [path.join(h.repo, "another")] });
+    assert.match(await h.write(h.file, JSON.stringify({ ...revised, addons: [path.join(h.repo, "another")] })), /targets/);
     assert.equal(h.entries.at(-1).data.plan.digest, before, "Reload must preserve the original addon after a stale save");
-    await h.scriptPlan(revised, true);
+    await h.write(h.file, JSON.stringify(revised), true);
     await h.emit("tool_call", readOnly);
     await h.emit("tool_result", { ...readOnly, isError: false });
     assert.equal(h.entries.at(-1).data.plan.digest, before);
-    await h.scriptPlan(revised);
+    assert.equal(await h.write(h.file, JSON.stringify(revised)), undefined);
     assert.notEqual(h.entries.at(-1).data.plan.digest, before);
 });
 
@@ -773,6 +777,8 @@ test("overlapping plan edits cannot overwrite a newly accepted check", async t =
 
 test("failed writes do not bind a revision and script additions get the same protection", async t => {
     const h = await harness(t, { planning: true });
+    await h.turn();
+    assert.equal(await h.write(path.join(h.repo, "__manifest__.py"), "{}"), undefined);
     const updated = structuredClone(h.task);
     updated.requirements[0].checks.push("Reopen the form to check persisted values.");
     const before = h.entries.at(-1).data.plan.digest;
@@ -785,7 +791,6 @@ test("failed writes do not bind a revision and script additions get the same pro
     assert.match(await h.write(h.file, JSON.stringify(h.task)), /contract/);
     writeFileSync(h.file, JSON.stringify(h.task));
     await h.emit("tool_result", { toolName: "bash", input: { command: "replace task" }, isError: false });
-    await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     h.exec = () => ({ code: 0, stdout: "OK" });
     await h.tools.odoo_module({ addons: [h.repo], action: "status" });
     await h.finish();
@@ -819,9 +824,9 @@ test("the contract requires a usable target list and cannot switch it on resume"
     const h = await harness(t, { planning: true });
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     const alternate = path.join(path.dirname(h.file), "other_requirements.json");
+    assert.match(await h.write(alternate, JSON.stringify(h.task)), /current contract/);
     for (const addons of [undefined, [], [h.repo, h.repo], [h.repo + "/../repo"], "all", "base", "addons/other", "repo,other", ["repo", "other"]]) {
         const content = JSON.stringify({ ...h.task, addons });
-        assert.match(await h.write(alternate, content), /addon/);
         assert.match(await h.write(h.file, content), /addon/);
     }
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, addons: [path.join(h.repo, "other")] })), /targets.*repo/);
@@ -832,6 +837,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     const h = await harness(t, { planning: true, configureTask(task) {
         task.addons = ["fs_attachment", "fs_storage"].map(name => path.join(task.addons[0], name));
     } });
+    await h.turn();
     const { addons } = h.task;
     const database = "test_fs_attachment";
     const reviewedFiles = [];
@@ -890,6 +896,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
 
 test("managed tasks allow scratch writes and edits without opening paths outside /tmp", async t => {
     const h = await harness(t, { planning: true });
+    await h.turn();
     const file = path.join(h.root, "scratch", "update_req.py");
     assert.equal(await h.write(file, "# temporary script"), undefined);
     await h.finish();
@@ -928,6 +935,7 @@ test("managed verification is blocked until the gate requests review", async t =
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     const verify = () => h.emit("tool_call", { toolName: "odoo_verify", input: h.params });
     assert.equal((await verify()).block, true);
+    assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: null })), undefined);
     await h.finish();
     assert.match(h.messages.at(-1).content, /odoo-review\/SKILL\.md/);
     assert.equal(await verify(), undefined);
@@ -1127,6 +1135,7 @@ test("unmanaged verification uses only working changes and never submits task ev
     await h.finish();
     assert.equal(h.messages.length, count);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: null })), undefined);
     await h.finish();
     await h.read(reviewSkill);
     await h.read(guideline);
@@ -1755,6 +1764,7 @@ test("the gate rejects superseded fields and does not require a commit plan", as
 
 test("script corrections to progress cannot strand the gate on an earlier feature", async t => {
     const h = await harness(t, { planning: true });
+    await h.turn();
     h.task.changes = ["Verified, pending hash"];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const digest = h.entries.at(-1).data.plan.digest;

@@ -37,6 +37,20 @@ function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
 }
 
+// Planning needs source discovery and a pinned Git base. Only accept single
+// inspection commands with literal arguments; fd -x and rg --pre run programs.
+function planningInspection(command: string) {
+  const line = command.trim();
+  if (/^git (?:-C [\w./-]+ )?(?:rev-parse (?:--abbrev-ref )?[\w.][\w./-]*|branch --show-current|status(?: --short)?)$/.test(line)) return true;
+  if (!/^(?:ls|rg|fd)(?: +[\w./-]+)*$/.test(line)) return false;
+  const [tool, ...args] = line.split(/ +/);
+  const flags = { ls: /^-[alh]+$/, rg: /^(?:-[nilFw]+|--files|--hidden)$/, fd: /^(?:-[etHi]+|--hidden)$/ };
+  return args.every(arg => !arg.startsWith("-") || flags[tool as keyof typeof flags].test(arg));
+}
+
+const PLANNING_RULE = `Planning only. Use read, ls, rg, fd or git -C <repo> rev-parse HEAD for inspection. `
+  + `Use write or edit only on ${LOG_DIR}/<task>_requirements.json. Wait for the implementation assignment.`;
+
 // Scratch files are allowed even during review. A checkout under /tmp
 // still follows addon scope. Reject dangling links that canonical() cannot resolve.
 function isScratchFile(file: string, resolved: string): boolean {
@@ -329,6 +343,8 @@ interface Work {
 }
 
 interface GateState {
+  planning?: boolean;
+  dispatch?: boolean;
   work?: Work;
   codeEdited?: boolean;
   requirementsTouched?: boolean;
@@ -358,10 +374,11 @@ export default function (pi: ExtensionAPI) {
   let lastPlanRevision: string | undefined;
   let trackRequirementsWrites = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
-  const scriptStarts = new Map<string, string | undefined>();
 
   const persist = () =>
     pi.appendEntry<GateState>(STATE_ENTRY, {
+      planning: trackRequirementsWrites,
+      dispatch,
       codeEdited: lastEdit > 0,
       requirementsTouched,
       editedDirs: [...editedDirs],
@@ -390,7 +407,6 @@ export default function (pi: ExtensionAPI) {
   const clearSkillInvocation = () => {
     trackRequirementsWrites = false;
     plannedWrites.clear();
-    scriptStarts.clear();
   };
 
   const checkPlanWrite = (file: string, next: Task, authorized: boolean) => {
@@ -418,6 +434,7 @@ export default function (pi: ExtensionAPI) {
       dispatch = true;
       resetReview();
     }
+    if (trackRequirementsWrites && work.pending.length) dispatch = true;
     requirementsTouched = true;
     plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
     acceptedPlan = current;
@@ -452,20 +469,20 @@ export default function (pi: ExtensionAPI) {
     return true;
   };
 
-  // Only a successful script that saved this file during the injected turn
-  // may use the same one-time revision permission as edit/write.
-  const syncPlan = (authorized = false) => {
+  // Outside planning, scripts can only make ordinary in-scope updates.
+  const syncPlan = () => {
+    if (trackRequirementsWrites) return;
     if (!plan || task.status === "complete") return;
     const revision = fileRevision(plan.file);
     if (revision === lastPlanRevision) return;
     const current = readTask(plan.file);
     if (!current || current.review !== null) return;
-    if (!authorized && acceptedPlan && contractDigest(current) === plan.digest) {
+    if (acceptedPlan && contractDigest(current) === plan.digest) {
       lastPlanRevision = revision;
       return;
     }
     try {
-      checkPlanWrite(plan.file, current, authorized);
+      checkPlanWrite(plan.file, current, false);
     } catch (error) {
       return errorMessage(error);
     }
@@ -496,7 +513,8 @@ export default function (pi: ExtensionAPI) {
     task = saved?.task ?? { status: "open" };
     plan = saved?.plan;
     work = structuredClone(saved?.work);
-    dispatch = false;
+    trackRequirementsWrites = saved?.planning === true;
+    dispatch = saved?.dispatch === true;
     const restored = plan && readPlan(plan.file);
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
@@ -505,7 +523,7 @@ export default function (pi: ExtensionAPI) {
   const { active: inTask } = trackTask(pi, {
     reset: restore,
     user(planning) {
-      clearSkillInvocation();
+      if (trackRequirementsWrites) return;
       if (work && (planning || stalledReported)) work.failures = 0;
       if (!planning) {
         // Steering keeps the current assignment, commit tracking and review evidence.
@@ -518,9 +536,10 @@ export default function (pi: ExtensionAPI) {
       resetReview();
       if (task.status === "complete") {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
-        persist();
       }
       trackRequirementsWrites = true;
+      dispatch = false;
+      persist();
     },
   });
 
@@ -550,17 +569,28 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    if (!inTask()) return;
     const raw = inputPath(event.input as Record<string, unknown>);
+    if (trackRequirementsWrites || dispatch) {
+      if (["read", "ls", "grep", "find"].includes(event.toolName)) return;
+      if (event.toolName === "bash" && typeof event.input.command === "string" && planningInspection(event.input.command)) return;
+      if (!inTask() || !raw || (event.toolName !== "write" && event.toolName !== "edit")) {
+        return { block: true, reason: PLANNING_RULE };
+      }
+      const file = expand(raw, ctx.cwd);
+      const existing = lstatSync(file, { throwIfNoEntry: false });
+      if (!isRequirementsFile(file) || path.dirname(file) !== LOG_DIR ||
+          (existing && (!existing.isFile() || existing.nlink !== 1))) {
+        return { block: true, reason: PLANNING_RULE };
+      }
+      if (plan && file !== plan.file) return { block: true, reason: `Revise only the current contract at ${plan.file}.` };
+    }
+    if (!inTask()) return;
     if (!reviewRequested && event.toolName === "odoo_verify") {
       return { block: true, reason: "Focus on the assigned outcome. Run targeted checks and hand off." };
     }
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
       const dir = plan.addons[0];
       feature.begin(existsSync(dir) ? dir : path.dirname(dir));
-    }
-    if (event.toolName === "bash" && plan && trackRequirementsWrites) {
-      scriptStarts.set(event.toolCallId, fileRevision(plan.file));
     }
     if (event.toolName !== "edit" && event.toolName !== "write") return;
     if (!raw) return;
@@ -621,8 +651,6 @@ export default function (pi: ExtensionAPI) {
       ctx.ui?.notify?.("Restored protected contract results.", "warning");
     }
     if (event.toolName === "bash") {
-      const started = scriptStarts.get(event.toolCallId);
-      const tracked = scriptStarts.delete(event.toolCallId);
       if (!plan) return;
       const revision = fileRevision(plan.file);
       if (event.isError) {
@@ -630,7 +658,7 @@ export default function (pi: ExtensionAPI) {
         lastPlanRevision = revision;
         return;
       }
-      const problem = syncPlan(tracked && started !== revision);
+      const problem = syncPlan();
       if (problem) ctx.ui?.notify?.(problem, "warning");
       return;
     }
@@ -749,6 +777,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (!inTask() || task.status === "complete") return undefined;
+    if (trackRequirementsWrites) return;
     if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
     if (event.outcome !== "completed") return undefined; // errors/aborts are hard exits (provider errors: auto-recover.ts)
@@ -833,7 +862,7 @@ export default function (pi: ExtensionAPI) {
     };
   });
 
-  pi.on("agent_settled", clearSkillInvocation);
+  pi.on("agent_settled", () => plannedWrites.clear());
 
   // Old handoffs can include instructions from a previous stage.
   const assignmentEvidence = (text: string) => text
@@ -866,6 +895,7 @@ export default function (pi: ExtensionAPI) {
   function assign(entries: SessionBoundaryDraft[]) {
     dispatch = false;
     clearSkillInvocation();
+    persist();
     return { entries: [...entries,
       { type: "compaction" as const, firstKeptEntryId: null, summary: "Work on the assigned business outcome." },
       { type: "custom_message" as const, customType: "task-resume", content: resumeText(), display: true },
@@ -873,7 +903,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("turn_end", (event, ctx) => {
-    if (!inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
+    if (trackRequirementsWrites || !inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
     const committed = feature.finish();
     if (committed && !dispatch) {
       work.committed = true;
@@ -929,7 +959,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
-    const message = reviewRequested && plan
+    const message = trackRequirementsWrites
+      ? { customType: "task-resume", content: PLANNING_RULE }
+      : reviewRequested && plan
       ? { customType: "review-gate", content: reviewRequest(plan.file) }
       : { customType: "task-resume", content: resumeText() };
     pi.sendMessage({ ...message, display: true }, { deliverAs: "steer" });

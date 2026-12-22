@@ -15,4 +15,6 @@ Inspect the addons. Resolve business ambiguity with the user.
 - Start with empty `changes` and null `review`. On revision preserve history and stable IDs.
   Change commitments only as directed. Reset `review` to null.
 
-Use `write` for /home/ubuntu/src/odoo/log/<task>_requirements.json. Stop.
+Inspect sources read-only. Use `read` or simple `ls`, `rg`, `fd` and Git inspection commands.
+Use `write` or `edit` only on `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
+Revise the same file. Stop after saving.

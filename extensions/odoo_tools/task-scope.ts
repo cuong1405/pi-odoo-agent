@@ -13,8 +13,8 @@ export const STATE_ENTRY = "review-gate-state";
 function unfinished(ctx: ExtensionContext) {
   const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === STATE_ENTRY);
   if (entry?.type !== "custom") return false;
-  const saved = entry.data as { plan?: { file: string }; task?: { status: string } } | undefined;
-  return !!saved?.plan?.file && (saved.task?.status === "open" || saved.task?.status === "reopened");
+  const saved = entry.data as { planning?: boolean; plan?: { file: string }; task?: { status: string } } | undefined;
+  return saved?.planning === true || (!!saved?.plan?.file && (saved.task?.status === "open" || saved.task?.status === "reopened"));
 }
 
 interface TaskTool {
