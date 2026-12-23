@@ -89,7 +89,7 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run addon tests, focus on a class or method, select a Python tag, or use `selector: "hoot"` for JS. Use `run`, `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan.test_confirm","mode":"upgrade"}` |
+| `odoo_test` | Run one Python class, its methods or a focused HOOT selection. Use `run`, `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan","mode":"upgrade"}` |
 | `odoo_verify` | Run final checks during each requested review. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -117,11 +117,12 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** Set `selector` to `:TestLoan`, `:TestLoan.test_confirm`, `hoot`, a file such as `tests/test_loan.py`,
-  or a native `--test-tags` value such as `standard:TestLoan,-slow`.
-  For multiple methods, use `:TestLoan.test_confirm,:TestLoan.test_cancel`.
-  Pi scopes unqualified expressions to the selected addons.
-  Include a focused selector. Full suites run only through `odoo_verify` during managed review. Use `run` for installed
+- **Focused tests.** For Python, HTTP routes and tours select one class
+  (`:TestLoan`) or its methods (`:TestLoan.test_confirm,:TestLoan.test_cancel`).
+  Pi qualifies Python selectors with the supplied addons. For JavaScript, use a
+  HOOT suite, a test or sibling paths in one selected addon, e.g.
+  `hoot/loan[@loan/form]` or `hoot/loan[@loan/form/save,@loan/form/cancel]`.
+  Full suites run through `odoo_verify` during managed review. Use `run` for installed
   addons, `upgrade` to apply changes and `install` only for uninstalled addons.
 - **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
   For server calls use `--debug=odoo.http`. Full verification accepts
@@ -245,7 +246,7 @@ During implementation choose the relevant checks for the selected `addons`.
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"selector":":TestLoan.test_confirm","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
+| `odoo_test` | `{"selector":":TestLoan","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
 
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.

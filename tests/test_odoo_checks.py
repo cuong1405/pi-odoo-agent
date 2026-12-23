@@ -13,24 +13,81 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
-from check_addon import BUILD, CHECKOUT, lint_cases, python_format, python_lint
+from check_addon import (
+    BUILD,
+    CHECKOUT,
+    check_test_code,
+    lint_cases,
+    python_format,
+    python_lint,
+)
+from odoo import models, tools
+from odoo.addons.test_lint.tests import test_override_signatures
 from operations import (
     ACTIONS,
     JS_ACTIONS,
+    focused_tags,
     lifecycle,
     lifecycle_checks,
     operate,
-    scoped_tags,
     shell_script,
     validate,
 )
 from previews import javascript, source, upgrade_scripts
 from run_odoo import check_log, hoot_result, runner, suite_checks
-from scoped_lint import AddonRegistry, scoped_method
+from scoped_lint import AddonRegistry, check_test_imports, scoped_method
 
-from odoo import models, tools
 
-from odoo.addons.test_lint.tests import test_override_signatures
+class TestAuthoringChecks(unittest.TestCase):
+    def test_loader_must_discover_test_files_but_can_skip_helpers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory)
+            (addon / 'tests').mkdir()
+            (addon / 'tests/test_helpers.py').write_text('class Factory: pass')
+            path = addon / 'tests/test_offer.py'
+            path.write_text('class TestOffer(BaseCommon):\n    def test_accept(self): pass')
+            with self.assertRaisesRegex(ValueError, 'test_offer.py.*__init__.py'):
+                check_test_imports(addon, [])
+            check_test_imports(addon, [SimpleNamespace(__file__=str(path))])
+
+    @patch('check_addon.changed_line', return_value=True)
+    def test_assertions_require_explicit_messages_where_supported(self, changed):
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory)
+            path = addon / 'test_offer.py'
+            for call in ('self.assertEqual(a, b)', 'self.assertTrue(ok, "reason")',
+                         'self.assertFalse(ok, msg="  ")', 'self.assertIn(a, b, msg=None)',
+                         'with self.assertRaises(AccessError): pass'):
+                path.write_text(call)
+                with self.subTest(call=call), self.assertRaisesRegex(ValueError, 'requires msg='):
+                    check_test_code(addon, 'base', path)
+            path.write_text("""
+self.assertEqual(a, b, msg=f"Offer {offer} must set the buyer. Check action_accept.")
+with self.assertRaises(AccessError, msg=reason): pass
+self.assertRaises(AccessError, tag.unlink)
+self.assertRecordValues(records, expected)
+self.assertQueryCount(1)
+""")
+            check_test_code(addon, 'base', path)
+            changed.return_value = False
+            path.write_text('self.assertEqual(a, b)')
+            check_test_code(addon, 'base', path)
+
+    @patch('check_addon.changed_line')
+    def test_only_changed_direct_test_cursor_commits_are_blocked(self, changed):
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory)
+            path = addon / 'test_offer.py'
+            changed.return_value = True
+            for cursor in ('self.cr', 'cls.cr', 'self.env.cr', 'cls.env.cr'):
+                path.write_text(f'{cursor}.commit()')
+                with self.subTest(cursor=cursor), self.assertRaisesRegex(ValueError, 'test_offer.py:1'):
+                    check_test_code(addon, 'base', path)
+            changed.return_value = False
+            check_test_code(addon, 'base', path)
+            changed.return_value = True
+            path.write_text('self.env.cr.postcommit.run()\nother.commit()\n# self.cr.commit()')
+            check_test_code(addon, 'base', path)
 
 
 class CheckoutCoverageTest(unittest.TestCase):
@@ -195,13 +252,16 @@ class OperationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Invalid test mode'):
                 validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'})
 
-    def test_native_tag_filters_stay_in_addon(self):
-        self.assertEqual(scoped_tags('probe', '-slow'), '/probe,-slow/probe')
-        self.assertEqual(scoped_tags('probe', [':TestA.test_case', '-slow', '*/probe.test_other[a,b]']),
-                         '/probe:TestA.test_case,-slow/probe,*/probe.test_other[a,b]')
-        for spec in ('', '/base', '/probe,/base', 'standard[abc],/base[def]', '/other/tests/test_a.py'):
-            with self.subTest(spec=spec), self.assertRaises(ValueError):
-                scoped_tags('probe', spec)
+    def test_focused_selection_requires_one_class_or_hoot(self):
+        for fields in ({'test_tags': ['standard']}, {'file': 'tests/test_loan.py'}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                validate('odoo_test', {'mode': 'run', **fields})
+        for selector in ('TestLoan,TestPayment', 'TestA.test_a,TestB.test_b', 'hoot/probe[@other/suite]',
+                         'hoot/probe[@probe/a/x,@probe/b/y]', 'hoot/probe[@probe/a,-@other/b]'):
+            with self.subTest(selector=selector), self.assertRaises(ValueError):
+                focused_tags('probe', selector)
+        batch = 'hoot/probe[@probe/form/save,@probe/form/cancel]'
+        self.assertEqual(focused_tags('probe', batch), batch)
 
     @patch('operations.installed')
     def test_lifecycle_server_options(self, _installed):
@@ -366,14 +426,20 @@ class OperationTest(unittest.TestCase):
     @patch('operations.installed')
     def test_focused_execution_needs_the_requested_test(self, _installed):
         started = ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...'
-        for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('test_send', 'test_read'),
+        for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('TestLoan', 'TestLoanOther'),
                      started + '\n INFO test_probe odoo.addons.probe.tests.test_loan: skipped TestLoan.test_send : disabled'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'did not execute'):
-                lifecycle(Mock(return_value=text), 'probe', 'test_probe', 'run', 'TestLoan.test_send')
+                lifecycle(Mock(return_value=text), 'probe', 'test_probe', 'run', 'TestLoan')
+        batch = 'TestLoan.test_send,TestLoan.test_read'
+        with self.assertRaisesRegex(ValueError, 'TestLoan.test_read did not execute'):
+            lifecycle(Mock(return_value=started), 'probe', 'test_probe', 'run', batch)
+        run = Mock(return_value=started + '\n' + started.replace('test_send', 'test_read'))
+        self.assertIn('2 executed', lifecycle(run, 'probe', 'test_probe', 'run', batch))
+        run.assert_called_once_with('focused', 'test_probe', tags='/probe:TestLoan.test_send,/probe:TestLoan.test_read')
         for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
             run = Mock(return_value=started)
-            self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan.test_send'))
-            run.assert_called_once_with('focused', 'test_probe', *options, tags='/probe:TestLoan.test_send')
+            self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan'))
+            run.assert_called_once_with('focused', 'test_probe', *options, tags='/probe:TestLoan')
 
     @patch('operations.installed')
     @patch('operations.prerequisites')
@@ -386,13 +452,9 @@ class OperationTest(unittest.TestCase):
         run.reset_mock()
         lifecycle(run, 'probe,storage', 'test_probe', 'install')
         run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
-        run = Mock(return_value=' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...')
-        operate('odoo_test', 'test', {'mode': 'run', 'test_tags': ['standard']}, args, 'probe', run)
-        run.assert_called_once_with('focused', 'test_probe', tags='standard/probe')
-        self.assertEqual(scoped_tags('probe,storage', ['-slow']), '/probe,/storage,-slow/probe,-slow/storage')
-        self.assertEqual(scoped_tags('probe,storage', ['*/storage:TestStorage']), '*/storage:TestStorage')
-        with self.assertRaises(ValueError):
-            scoped_tags('probe,storage', ['/other'])
+        run = Mock(return_value='[HOOT] Passed 3 tests (5 assertions)')
+        operate('odoo_test', 'test', {'mode': 'run', 'selector': 'hoot/probe[@probe/form]'}, args, 'probe', run)
+        run.assert_called_once_with('focused', 'test_probe', tags='hoot/probe[@probe/form]')
 
     @patch('operations.installed')
     def test_same_named_skipped_test_in_another_addon(self, _installed):
@@ -400,10 +462,10 @@ class OperationTest(unittest.TestCase):
             ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...\n'
             ' INFO test_probe odoo.addons.storage.tests.test_loan: skipped TestLoan.test_send : disabled'
         ))
-        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', 'TestLoan.test_send')
+        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', 'TestLoan')
         self.assertIn('1 executed, 1 skipped', summary)
         run.assert_called_once_with('focused', 'test_probe', '-u', 'probe,storage',
-                                    tags='/probe:TestLoan.test_send,/storage:TestLoan.test_send')
+                                    tags='/probe:TestLoan,/storage:TestLoan')
         check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
 
     @patch('run_odoo.installed')

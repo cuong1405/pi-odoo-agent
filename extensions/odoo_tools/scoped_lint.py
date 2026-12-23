@@ -1,5 +1,6 @@
 """Run Odoo's install checks with the target addon's declarations as inputs."""
 
+import ast
 import inspect
 import sys
 from collections import defaultdict
@@ -144,8 +145,28 @@ def scoped_modules(case, modules, method):
             scoped_method(case, module, method)
 
 
+def check_test_imports(addon, sources):
+    """Check discovery before Odoo filters cases by tags and install phase."""
+    loaded = {Path(source.__file__).resolve() for source in sources if getattr(source, '__file__', None)}
+    for path in sorted((addon / 'tests').glob('test_*.py')):
+        if path.resolve() in loaded:
+            continue
+        tree = ast.parse(path.read_bytes(), str(path))
+        if any(isinstance(method, ast.FunctionDef) and method.name.startswith('test')
+               for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.bases
+               for method in cls.body):
+            raise ValueError(f'Odoo did not discover {path}. Check {addon}/tests/__init__.py for its import.')
+
+
 def main(modules):
     discover = loader.get_module_test_cases
+    get_modules = loader.get_test_modules
+
+    def checked_modules(module):
+        sources = get_modules(module)
+        if module in modules:
+            check_test_imports(Path(Manifest.for_addon(module).path), sources)
+        return sources
 
     def scoped_cases(source):
         for case in discover(source):
@@ -159,7 +180,8 @@ def main(modules):
 
     # This process only runs the install checks. Odoo owns the test lifecycle,
     # assertion results, logs and exit status. The addon suite uses odoo-bin.
-    with patch.object(loader, 'get_module_test_cases', scoped_cases):
+    with patch.object(loader, 'get_test_modules', checked_modules), \
+            patch.object(loader, 'get_module_test_cases', scoped_cases):
         odoo.cli.main()
 
 

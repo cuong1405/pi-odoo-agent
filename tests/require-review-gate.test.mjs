@@ -859,7 +859,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     assert.match(await h.write(path.join(h.repo, "misc.py"), ""), /Edit only/);
     await assert.rejects(h.tools.odoo_module({ addons: [duplicate], action: "status" }), /declared addon/);
     await assert.rejects(h.tools.odoo_module({ addons: [addons[0], duplicate], action: "status" }), /one Git/);
-    await assert.rejects(h.tools.odoo_test({ addons, mode: "run", selector: "tests/test_example.py" }), /one addon/);
+    await assert.rejects(h.tools.odoo_test({ addons, mode: "run", selector: "tests/test_example.py" }), /one Python class/);
     for (const invalid of [[], ["fs_storage"], [addons[1], addons[1]], [addons[1], duplicate]]) {
         await assert.rejects(h.tools.odoo_module({ addons: invalid, action: "status" }), /addon/);
     }
@@ -1179,7 +1179,7 @@ test("Pi tool arguments reach the runner in native form", async t => {
     await h.tools.odoo_i18n({ addons: [addon], action: "import", args: ["--language=vi", "--file=i18n/vi.po"] });
     await h.tools.odoo_db({ addons: [addon], action: "load", args: ["--archive=/tmp/QA archive.zip", "--neutralize"] });
     await h.tools.odoo_source({ addons: [addon], action: "upgrade_code", args: ["--from=19.0", "--glob=**/*.xml"] });
-    await h.tools.odoo_test({ addons: [addon], mode: "run", selector: "slow" });
+    await h.tools.odoo_test({ addons: [addon], mode: "run", selector: ":TestLoan" });
     for (const jobs of ["2", "auto"]) {
         await h.tools.odoo_populate({ addons: [addon], action: "generate", args: ["--blueprint=loan.demo", "--seed=0", "--jobs=" + jobs] });
     }
@@ -1192,7 +1192,7 @@ test("Pi tool arguments reach the runner in native form", async t => {
         { action: "import", language: "vi", file: ["i18n/vi.po"] },
         { action: "load", archive: "/tmp/QA archive.zip", neutralize: true },
         { action: "upgrade_code", from: "19.0", glob: "**/*.xml" },
-        { mode: "run", test_tags: ["slow"] },
+        { mode: "run", selector: "TestLoan" },
         ...[2, "auto"].map(jobs => ({ action: "generate", blueprint: "loan.demo", seed: 0, jobs })),
     ]);
 });
@@ -1242,14 +1242,14 @@ test("a fixture change requires updated review evidence", async t => {
         };
         return h.tools[tool]({ addons: [addon], ...input });
     };
-    await run("odoo_test", { mode: "run", selector: ":TestLoan.test_read" }, { mode: "run", selector: "TestLoan.test_read" });
+    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: "TestLoan" });
     h.exec = verify;
     const result = await h.verify(h.params);
     assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
     await run("odoo_shell", { code: "env['res.partner'].create({'name': 'Fixture'})\nenv.cr.commit()" });
     h.exec = verify;
     await h.verify(h.params);
-    await run("odoo_test", { mode: "run", selector: ":TestLoan.test_read" }, { mode: "run", selector: "TestLoan.test_read" });
+    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: "TestLoan" });
     h.task.review.results[0].evidence = "TestLoan.test_read verified the partner name after upgrade.";
     await h.saveReview(h.task.review);
     await h.finish();
@@ -1363,7 +1363,7 @@ test("focused replay errors are returned directly to the reviewer", async t => {
     const h = await addonFixture(t);
     await h.verify(h.params);
     h.exec = () => ({ code: 1, stderr: "TestLoan.test_read failed" });
-    await assert.rejects(h.tools.odoo_test({ addons: [h.repo], mode: "run", selector: ":TestLoan.test_read" }), /test_read failed/);
+    await assert.rejects(h.tools.odoo_test({ addons: [h.repo], mode: "run", selector: ":TestLoan" }), /test_read failed/);
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
@@ -1489,7 +1489,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     await h.tools.odoo_module({ ...target, action: "install" });
     if (multi) {
         await h.tools.odoo_module({ ...target, action: "upgrade" });
-        const focused = await h.tools.odoo_test({ addons: [target.addons[1]], mode: "run", selector: ":TestStorage.test_category" });
+        const focused = await h.tools.odoo_test({ addons: [target.addons[1]], mode: "run", selector: ":TestStorage" });
         assert.match(focused.content[0].text, /1 executed/);
     }
     // A stale rc file must not change the connection or paths after install.

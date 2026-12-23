@@ -1,26 +1,52 @@
 ---
 name: odoo-browser-tests
-description: Select and verify critical Odoo user journeys end to end.
+description: Capture a successful Odoo tour at a specific business outcome and inspect the screenshot.
 ---
 
-# Verify the user journey
+# Capture the business outcome
 
-- Extend existing tours for critical browser-to-server flows.
-  Use HOOT for isolated JS or Owl behavior. Use Python for backend variations.
-- During implementation, run browser tests only for UI diagnosis.
-- Use the intended user and identifiable records. Name each action and visible outcome.
-- Check the view and record. Wait for observable changes with bounded timeouts.
-  Assert results and actionable errors. Reload to verify persistence.
-- Report the first failing step, expected target and observed state.
-  Include relevant warnings or failed RPCs. Use built-in diagnostics first.
-  Skip page dumps, fixed sleeps and blind timeout increases.
+Choose the actor, action and visible result. End the tour when that result is
+visible. For example, have a buyer submit a 90,000 offer and wait for the
+property name, amount and confirmation to appear together.
 
-## Visual checks
+Use a `Test...Visual` HttpCase. Scope the capture to that tour. Call the original
+wait first so a failed tour stays failed. Request the screenshot before browser
+cleanup. Never induce an error to get a screenshot.
 
-- Always assert behavior. Never force failures to capture evidence.
-- Screenshots only for visual judgments. Use an absolute output path.
-- End the `Test...Visual` HttpCase tour at the target state.
-  Wrap `ChromeBrowser._wait_code_ok` for this test only. Call the original first.
-  On success, call `browser.take_screenshot().result(timeout=10)` before cleanup.
-- Check the PNG with `describe_screenshot`. If inspection fails, report the
-  visual criterion as unverified.
+```python
+from unittest.mock import patch
+
+from odoo.tests.common import ChromeBrowser, HttpCase
+
+
+class TestOfferVisual(HttpCase):
+    def test_buyer_sees_offer_confirmation(self):
+        wait = ChromeBrowser._wait_code_ok
+
+        def capture(browser, *args, **kwargs):
+            result = wait(browser, *args, **kwargs)
+            browser.take_screenshot(prefix="offer_confirmed_").result(timeout=10)
+            return result
+
+        with patch.object(ChromeBrowser, "_wait_code_ok", capture):
+            self.start_tour("/estate", "buyer_confirms_offer", login=self.buyer.login)
+```
+
+Supply the scenario's buyer fixture and registered tour. Give `odoo_test` an
+absolute `screenshots` directory. Use the exact PNG path reported for that method.
+
+# Inspect the screenshot
+
+Call `describe_screenshot` once per image. Include the scenario and visible
+acceptance criteria in `question`.
+
+```json
+{
+  "path": "<absolute PNG path from Screenshot in>",
+  "question": "After the buyer submits an offer, does the confirmation show Garden House and 90,000 together, with neither value clipped or obscured?"
+}
+```
+
+Check the visible facts against the requested outcome. Investigate NO.
+Mark missing images, UNCLEAR or inspection errors as visually unverified.
+Keep browser assertions independent of the visual verdict.

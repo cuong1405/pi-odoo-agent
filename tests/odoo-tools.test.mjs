@@ -161,23 +161,24 @@ test("odoo_test requires addons, selector and mode", () => {
         mode: "run", selector: ":TestCrmProjectTask", tag: "standard",
         file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
     }), /Validation failed/);
-    for (const selector of ["standard", " +standard ", "*", "/loan", "standard/loan", "*/loan", "-slow",
-        ":TestLoan,standard", "standard,-slow", "*[x]"]) {
-        assert.throws(() => operationInput(tool.name, parse({ mode: "run", selector })), /Full suites/);
+    for (const selector of ["standard", "*", "/loan", "slow", "tests/test_loan.py", "standard:TestLoan",
+        ":TestLoan.test_confirm,:TestPayment.test_fee", ":TestLoan,:TestPayment",
+        ":TestLoan,:TestPayment.test_fee", ":TestLoan,-slow", ":hoot", "TestLoan"]) {
+        assert.throws(() => operationInput(tool.name, parse({ mode: "run", selector })), /one Python class/);
     }
-    for (const [fields, expected] of [
-        [{ mode: "run", selector: ":TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
-        [{ mode: "run", selector: ":TestLoan.test_confirm,:TestLoan.test_cancel" },
-            { mode: "run", test_tags: [":TestLoan.test_confirm", ":TestLoan.test_cancel"] }],
-        [{ mode: "install", selector: "tests/test_loan.py" }, { mode: "install", file: "tests/test_loan.py" }],
-        [{ selector: "*:TestLoan.test_confirm,-slow,*/loan.test_other[a,b]" },
-            { test_tags: ["*:TestLoan.test_confirm", "-slow", "*/loan.test_other[a,b]"] }],
-        [{ selector: "standard:TestLoan,-slow" }, { test_tags: ["standard:TestLoan", "-slow"] }],
-        [{ mode: "upgrade", selector: ":TestLoan.test_confirm" }, { mode: "upgrade", selector: "TestLoan.test_confirm" }],
-        [{ selector: ":TestLoan,:TestPayment" }, { test_tags: [":TestLoan", ":TestPayment"] }],
-        [{ selector: ":TestLoan" }, { selector: "TestLoan" }],
-    ]) {
-        assert.deepEqual(operationInput(tool.name, parse({ mode: "run", ...fields })), { mode: "run", ...expected });
+    for (const mode of ["run", "install", "upgrade"]) {
+        assert.deepEqual(operationInput(tool.name, parse({ mode, selector: ":TestLoan" })), { mode, selector: "TestLoan" });
+        for (const selector of [":TestLoan.test_confirm", ":TestLoan.test_confirm,:TestLoan.test_cancel",
+            ":TestRoutes.test_home", ":TestTour.test_checkout"]) {
+            assert.deepEqual(operationInput(tool.name, parse({ mode, selector })), { mode, selector: selector.replaceAll(":", "") });
+        }
+        for (const selector of ["hoot/loan[@loan/form]", "hoot/loan[@loan/form/submit,@loan/form/cancel]"]) {
+            assert.deepEqual(operationInput(tool.name, parse({ mode, selector })), { mode, selector });
+        }
+    }
+    for (const selector of ["hoot", "hoot/loan", "hoot/loan[@loan]", "hoot/web[@web/core]",
+        "hoot/loan[@web/core]", "hoot/loan[@loan/form/save,@loan/list/open]", "hoot/loan[@loan/form,-@web]"]) {
+        assert.throws(() => operationInput(tool.name, parse({ mode: "run", selector })), /HOOT/);
     }
 });
 
@@ -206,7 +207,7 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
         odoo_test: [
-            { mode: "run", selector: "hoot" },
+            { mode: "run", selector: "hoot/loan[@loan/form]" },
         ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
         odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],

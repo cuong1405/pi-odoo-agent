@@ -172,31 +172,27 @@ function omitPlaceholders(name: string, input: Options) {
   }
 }
 
-// Pi's strict schema supports one scalar selector. Translate it into the
-// runner's mutually exclusive fields before applying their syntax checks.
-function normalizeTest(input: Options) {
-  const { selector } = input;
-  if (typeof selector !== "string" || !selector.trim() || selector === "null") throw new Error("Supply a test selector, e.g. :TestLoan.test_confirm.");
-  if (selector.startsWith("tests/")) {
-    if (!/^tests\/(?:\w+\/)*\w+\.py$/.test(selector)) throw new Error("Choose a Python file under tests/.");
-    input.file = selector;
-    delete input.selector;
-  } else if (/^:[A-Za-z_]\w*(?:\.test\w*)?$/.test(selector)) {
-    // The runner checks that this specific class or method executed.
-    input.selector = selector.slice(1);
-  } else if (selector !== "hoot") {
-    const specs = selector.split(/,(?![^\[\]]*\])/).map(spec => spec.trim());
-    if (specs.some(spec => /^[A-Z]\w*(?:\.\w+)?$/.test(spec))) {
-      throw new Error("Prefix every class with : even for one test, e.g. :TestLoan or :TestLoan.test_confirm.");
+function normalizeTest(input: Options, addons: unknown) {
+  const selector = String(input.selector ?? "").trim();
+  const hoot = /^hoot\/(\w+)\[([^\[\]\\\r\n]+)\]$/.exec(selector);
+  if (hoot) {
+    const [, addon, filters] = hoot;
+    const paths = filters.split(/,(?=-?@)/);
+    const parent = path.posix.dirname(paths[0]);
+    if (!Array.isArray(addons) || !addons.some(dir => path.basename(dir) === addon)
+        || paths.some(item => !item.startsWith(`@${addon}/`) || item.endsWith("/") || path.posix.dirname(item) !== parent)) {
+      throw new Error("Use HOOT paths from one suite in a selected addon, e.g. hoot/web[@web/core].");
     }
-    // Exclusions alone implicitly include every standard test in the addon.
-    const includes = specs.filter(spec => !spec.startsWith("-"));
-    if (!includes.length || includes.some(spec => /^\+?(?:standard|\*)?(?:\/\w+)?(?:\[.*\])?$/.test(spec))) {
-      throw new Error("Select a specific test, class, file or tag. Full suites run during managed review.");
-    }
-    input.test_tags = specs;
-    delete input.selector;
+    input.selector = selector;
+    return;
   }
+  const specs = selector.split(",").map(spec => spec.trim());
+  const cls = specs[0].split(".")[0];
+  if (!/^:[A-Za-z_]\w*$/.test(cls) || cls === ":hoot"
+      || (selector !== cls && specs.some(spec => spec.split(".")[0] !== cls || !/^:\w+\.test\w+$/.test(spec)))) {
+    throw new Error("Select one Python class (:TestLoan), methods from it (:TestLoan.test_a,:TestLoan.test_b), or a HOOT path (hoot/web[@web/core]).");
+  }
+  input.selector = specs.map(spec => spec.slice(1)).join(",");
 }
 
 // Keep Odoo-specific syntax local. The provider only needs the field types
@@ -211,8 +207,6 @@ const syntax: Record<string, RegExp> = {
   load_language: locale,
   country: /^[A-Z]{2}$/,
   archive: /\.zip$/,
-  selector: /^[A-Za-z_]\w*(\.test\w*)?$/,
-  test_tags: /^[+-]?(?:\*|\w*)(?:\/\w+)?(?::\w*)?(?:\.\w*)?(?:\[[^\[\]\\\r\n]+\])?$/,
   models: /^[a-z][a-z0-9_.]*$/,
   blueprint: /\S/,
   sep: /^[\s\S]$/u,
@@ -273,7 +267,7 @@ export function operationInput(name: string, params: Options) {
   }
   if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
   if (["odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
-  if (name === "odoo_test") normalizeTest(input);
+  if (name === "odoo_test") normalizeTest(input, addons);
   validateFields(name, { addons, ...input });
   switch (name) {
     case "odoo_server":
@@ -564,10 +558,10 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run Odoo addon tests",
-    "Use odoo_test for affected methods. Batch them with commas, e.g. :TestLoan.test_confirm,:TestLoan.test_cancel.",
+    "Use odoo_test for one affected test or class. Batch related methods from the same class.",
     "Run focused tests on the task database. Stop odoo_server first.", {
-    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository. Select one addon for a test file." }),
-    selector: Type.String({ minLength: 1, description: "Focused --test-tags filter (e.g. :TestLoan.test_confirm), hoot, or tests/path.py. No full suites." }),
+    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository." }),
+    selector: Type.String({ minLength: 1, description: "Python, HTTP or tours: :TestLoan or :TestLoan.test_a,:TestLoan.test_b. HOOT: hoot/web[@web/core] or sibling test paths in brackets." }),
     mode: StringEnum(["run", "upgrade", "install"], {
       description: "Use run for installed addons, upgrade (-u) to apply changes, or install (-i) for uninstalled addons only.",
     }),

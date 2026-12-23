@@ -28,7 +28,6 @@ from run_odoo import (
 
 from odoo import sql_db, tools
 from odoo.modules import Manifest, db
-from odoo.tests.tag_selector import TagsSelector
 
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
@@ -41,7 +40,7 @@ for name in ACTIONS['odoo_source']:
     if name.endswith('-diff'):
         ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
-ACTIONS['odoo_test'] = 'selector|test_tags|file mode'
+ACTIONS['odoo_test'] = 'selector mode'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -63,36 +62,6 @@ def debug_options(params):
     return [f'--log-handler={logger}:DEBUG' for logger in many(params['debug'])] if 'debug' in params else []
 
 
-def scoped_tags(module, specs):
-    """Qualify each native spec before Odoo adds an implicit global include."""
-    modules = module.split(',')
-    scoped = []
-    for spec in many(specs):
-        match = TagsSelector.filter_spec_re.fullmatch(spec)
-        if not match or not spec:
-            msg = 'Pass each test tag expression separately'
-            raise ValueError(msg)
-        sign, tag, path, name, cls, method, params = match.groups()
-        if path or (name and name not in modules):
-            msg = 'Use selected modules only, or file for a local test file'
-            raise ValueError(msg)
-        value = ''
-        if cls is not None:
-            value += ':' + cls
-        if method is not None:
-            value += '.' + method
-        if params is not None:
-            if not re.fullmatch(r'[^\[\]\\\r\n]+', params):
-                msg = 'Use simple bracketed test parameters'
-                raise ValueError(msg)
-            value += f'[{params}]'
-        for target in [name] if name else modules:
-            scoped.append(f'{sign}{tag}/{target}{value}')
-    if all(s.startswith('-') for s in scoped):
-        scoped[:0] = ['/' + target for target in modules]
-    return ','.join(scoped)
-
-
 def addon_script(addon, name):
     path = addon / name
     if (Path(name).is_absolute() or path.resolve() != path or not path.is_file()
@@ -100,6 +69,24 @@ def addon_script(addon, name):
         msg = 'Expected a Python file inside the addon'
         raise ValueError(msg)
     return str(path)
+
+
+def focused_tags(module, selector):
+    """Scope Python methods to the selected addons and HOOT paths to their owner."""
+    if match := re.fullmatch(r'hoot/(\w+)\[([^\[\]\\\r\n]+)\]', selector):
+        addon, filters = match.groups()
+        paths = re.split(r',(?=-?@)', filters)
+        if addon not in module.split(',') or any(
+            not item.startswith(f'@{addon}/') or item.endswith('/')
+            or item.rpartition('/')[0] != paths[0].rpartition('/')[0] for item in paths
+        ):
+            raise ValueError('Select HOOT paths from one suite in a selected addon.')
+        return selector
+    if not re.fullmatch(r'[A-Za-z_]\w*', selector) and not re.fullmatch(
+        r'([A-Za-z_]\w*)\.test\w+(?:,\1\.test\w+)*', selector,
+    ):
+        raise ValueError('Select one Python class or its methods.')
+    return ','.join(f'/{name}:{spec}' for name in module.split(',') for spec in selector.split(','))
 
 
 def validate(tool, params):
@@ -217,12 +204,8 @@ def validate(tool, params):
             if key in params and not Path(params[key]).is_absolute():
                 raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
-        if 'file' in params and not re.fullmatch(r'tests/(?:\w+/)*\w+\.py', params['file']):
-            msg_0 = 'Use a Python file under tests/'
-            raise ValueError(msg_0)
-        if 'selector' in params and not re.fullmatch(r'[A-Za-z_]\w*(?:\.test\w*)?', params['selector']):
-            message = 'Expected Class, Class.test_method or hoot'
-            raise ValueError(message)
+        if not isinstance(params['selector'], str) or not params['selector']:
+            raise ValueError('Supply a test selector.')
         if params['mode'] not in ('install', 'upgrade', 'run'):
             message = 'Invalid test mode'
             raise ValueError(message)
@@ -246,6 +229,7 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 def lifecycle(run, module, database, mode, selector=None, *, params=None, args=None):
     params = params or {}
     options = [*debug_options(params), *server_options(params)]
+    tags = focused_tags(module, selector) if selector is not None else None
     if mode == 'install':
         options.extend(['-i', module])
         if 'with_demo' in params:
@@ -256,8 +240,7 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
             options.extend(['-u', module])
         elif mode == 'reinit':
             options.extend(['--reinit', module])
-    # Files and native tag expressions are passed separately in params.
-    if selector is None and 'file' not in params and 'test_tags' not in params:
+    if selector is None:
         options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
         if 'load_language' in params:
             options.append('--load-language=' + ','.join(many(params['load_language'])))
@@ -269,33 +252,25 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
         run(mode, database, *options, '--no-http', **run_kwargs)
         installed(database, module)
         return f'{module} {mode} succeeded'
-    modules = module.split(',')
-    prefix = 'hoot' if selector == 'hoot' else ''
-    suffix = f':{selector}' if selector and selector != 'hoot' else ''
-    tags = ','.join(f'{prefix}/{name}{suffix}' for name in modules)
-    if 'file' in params:
-        path = addon_script(args.addon, params['file'])
-        if not re.fullmatch(r'/[\w/.-]+\.py', path):
-            msg = 'The test file path must match Odoo’s tag parser'
-            raise ValueError(msg)
-        options.extend(['--test-file', path])
-        tags = None
-    elif 'test_tags' in params:
-        tags = scoped_tags(module, params['test_tags'])
     text = run('focused', database, *options, tags=tags)
     installed(database, module)
-    if selector == 'hoot' or tags == ','.join('hoot/' + name for name in modules):
+    if selector.startswith('hoot/'):
         summary = hoot_result(text)
     else:
         matching = []
         skipped = []
-        for target in modules:
+        methods = set(selector.split(',')) if '.' in selector else set()
+        for target in module.split(','):
             ran, omitted = executed(text, target)
             skipped.extend(omitted)
-            matching.extend(name for name in ran if not selector or name == selector or name.startswith(selector + '.'))
-        selector = selector or params.get('file') or tags
-        if not matching:
-            raise ValueError(f'{selector} did not execute in {module}. Check imports, tags and skips.')
+            if methods:
+                matching.extend(ran & methods)
+            else:
+                matching.extend(name for name in ran if name.startswith(selector + '.'))
+        missing = methods.difference(matching)
+        if missing or not matching:
+            names = ', '.join(sorted(missing)) or selector
+            raise ValueError(f'{names} did not execute in {module}. Check imports, tags and skips.')
         summary = f'{selector}: {len(matching)} executed, {len(skipped)} skipped'
     captures = re.findall(r'(?:Screenshot|Screencast(?: frames)?) in: (.+)$', text, re.MULTILINE)
     return '\n'.join([summary, *captures])

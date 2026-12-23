@@ -1,6 +1,8 @@
 """Run repository-local checks using the Odoo 20 checkout on PYTHONPATH."""
 
+import ast
 import fnmatch
+import inspect
 import json
 import os
 import py_compile
@@ -13,17 +15,15 @@ from functools import cache
 from pathlib import Path
 from unittest.mock import patch
 
-from lxml import etree
-
-from odoo import tools
-from odoo.modules import Manifest
-from odoo.tests import loader
-
 import odoo.addons
+from lxml import etree
+from odoo import tools
 from odoo.addons.test_lint.tests.common import LintCase, RegistryLintCase
 from odoo.addons.test_lint.tests.test_manifests import DATA_DIRS, ManifestLinter
 from odoo.addons.test_lint.tests.test_markers import EXTENSIONS, TestConflictMarkers
 from odoo.addons.test_lint.tests.test_sql_injection import SQLInjectionLinter
+from odoo.modules import Manifest
+from odoo.tests import loader
 
 CHECKOUT = Path(tools.config.root_path).parent
 LINT = CHECKOUT / 'odoo/addons/test_lint/tests'
@@ -74,6 +74,36 @@ def changed_line(addon, base, path, first, last):
     )
 
 
+MESSAGE_ASSERTIONS = {
+    name for name, method in inspect.getmembers(unittest.TestCase, inspect.isfunction)
+    if name.startswith('assert') and 'msg' in inspect.signature(method).parameters
+} | {'assertTreesEqual'}
+CONTEXT_ASSERTIONS = {'assertRaises', 'assertRaisesRegex', 'assertWarns', 'assertWarnsRegex'}
+
+
+def check_test_code(addon, base, path):
+    """Check changed test calls without passing msg to unsupported helpers or callbacks."""
+    tree = ast.parse(path.read_bytes(), str(path))
+    contexts = {item.context_expr for stmt in ast.walk(tree) if isinstance(stmt, ast.With) for item in stmt.items}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        method = node.func.attr
+        if method == 'commit' and ast.unparse(node.func.value) in {'self.cr', 'cls.cr', 'self.env.cr', 'cls.env.cr'}:
+            error = 'Never commit the test transaction. Run hooks directly.'
+        elif (isinstance(node.func.value, ast.Name) and node.func.value.id == 'self'
+              and (method in MESSAGE_ASSERTIONS or (method in CONTEXT_ASSERTIONS and node in contexts))):
+            msg = next((kw.value for kw in node.keywords if kw.arg == 'msg'), None)
+            if msg is not None and (not isinstance(msg, ast.Constant)
+                                    or (isinstance(msg.value, str) and msg.value.strip())):
+                continue
+            error = f'{method} requires msg= explaining the scenario, business rule and where to investigate.'
+        else:
+            continue
+        if changed_line(addon, base, path, node.lineno, node.end_lineno):
+            raise ValueError(f'{path}:{node.lineno}: {error}')
+
+
 def compile_and_lint(addon, base, files):
     python_files = sorted(path for path in files if path.suffix == '.py')
     if not python_files:
@@ -81,6 +111,8 @@ def compile_and_lint(addon, base, files):
     with tempfile.TemporaryDirectory() as directory:
         for index, path in enumerate(python_files):
             py_compile.compile(str(path), cfile=f'{directory}/{index}.pyc', doraise=True)
+            if path.relative_to(addon).parts[0] == 'tests':
+                check_test_code(addon, base, path)
 
     ruff = Path(sys.executable).with_name('ruff')
     config = CHECKOUT / 'ruff.toml'
