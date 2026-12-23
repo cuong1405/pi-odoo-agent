@@ -290,7 +290,7 @@ assignment and review progress. Use a separate session for unrelated work.
 Save the contract in
 `/home/ubuntu/src/odoo/log/<task>_requirements.json`. Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
-guideline maps, handoffs, technical choices and test methods as revisable.
+scope references, handoffs, technical choices and test methods as revisable.
 
 List canonical addon directories in one repository. The first selects the QA
 database. Other addons are read-only. Keep scratch files under `/tmp` outside
@@ -299,8 +299,11 @@ Git checkouts.
 ### One outcome per context
 
 Saving the plan clears planning history. Each assignment contains one outcome,
-its checks, addon paths, exclusions, the previous handoff and any failure for
-that ID. Read AGENTS.md and applicable skills. Verify assumptions against source.
+its scope, checks, addon paths, exclusions, the previous handoff and any failure
+for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
+sections and `community` files. Pi includes only that requirement’s map in
+`task-resume`. Read AGENTS.md, applicable skills and the listed references.
+Trace additional callers and overrides as needed.
 
 Run focused checks and commit any changes. On success, start the final reply with
 `Handoff:` and summarize the outcome and check results in up to 500 characters.

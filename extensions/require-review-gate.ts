@@ -79,6 +79,7 @@ interface Requirement {
   priority: "must" | "should";
   description: string;
   source: string;
+  scope: { area: string; guidelines: string[]; community: string[] }[];
   checks: string[];
 }
 
@@ -92,7 +93,6 @@ interface Task {
   addons: string[];
   base: { branch: string; commit: string };
   outOfScope: string[];
-  scope: { area: string; guidelines: string[] }[];
   requirements: Requirement[];
   changes: (string | { id: string; handoff: string })[];
   review: Review | null;
@@ -202,16 +202,18 @@ function saveContract(file: string, data: Task) {
   renameSync(temp, file);
 }
 
-function contractDigest(task: Task) {
+function contractDigest(task: Task, includeScope = true) {
   // Handoffs and verdicts are evidence, never acceptance criteria.
-  const { task: title, addons, base, scope, requirements, outOfScope } = task;
-  return jsonDigest({ task: title, addons, base, scope, requirements, outOfScope });
+  const { task: title, addons, base, requirements, outOfScope } = task;
+  const rows = includeScope ? requirements : requirements.map(({ scope, ...business }) => business);
+  return jsonDigest({ task: title, addons, base, requirements: rows, outOfScope });
 }
 
 // A reference to a dependency in prose does not authorize another target.
 function checkScope(task: Task, previous?: Task): void {
-  for (const { area } of task.scope) {
-    if (previous?.scope.some(row => row.area === area)) continue;
+  const known = new Set(previous?.requirements.flatMap(row => row.scope.map(item => item.area)));
+  for (const { area } of task.requirements.flatMap(row => row.scope)) {
+    if (known.has(area)) continue;
     if (/(?:^|[\s/])\.\.(?:\/|$)/.test(area)) throw new Error("Keep scope paths inside the task addon.");
     for (const match of area.matchAll(/\baddons\/([a-z_][a-z0-9_]*)/g)) {
       if (!task.addons.some(dir => path.basename(dir) === match[1])) {
@@ -429,7 +431,7 @@ export default function (pi: ExtensionAPI) {
   const pinPlan = (file: string, current: Task) => {
     // A new guideline map or technical note does not reopen completed outcomes.
     if (!work || !acceptedPlan || plan?.file !== file ||
-        contractDigest({ ...current, scope: acceptedPlan.scope }) !== plan.digest) {
+        contractDigest(current, false) !== contractDigest(acceptedPlan, false)) {
       work = { pending: current.requirements.map(row => row.id), failures: 0 };
       dispatch = true;
       resetReview();
@@ -885,6 +887,12 @@ export default function (pi: ExtensionAPI) {
       "Addons: " + acceptedPlan.addons.join(", "),
       acceptedPlan.outOfScope.length && "Excluded: " + acceptedPlan.outOfScope.join("; "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
+      "Before editing, use read for the listed guideline sections and inspect the Community files.",
+      ...row.scope.flatMap(({ area, guidelines, community }) => [
+        "Area: " + area,
+        "Guidelines: " + guidelines.join(", "),
+        "Community: " + community.join(", "),
+      ]),
       "Acceptance checks:",
       numbered(row.checks),
       failure && "Observed failure: " + failure,

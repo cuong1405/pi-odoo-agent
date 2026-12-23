@@ -701,8 +701,8 @@ test("new checks and requirements survive revision, compaction and reload and ne
     const extra = { ...h.task.requirements[0], id: "2", description: "Batch send skips leads without a user ID." };
     h.task.requirements.push(extra);
     h.task.requirements[0].checks.push("Verify the original values are preserved.");
-    h.task.scope[0].guidelines.push("odoo-guidelines/guidelines/tests.md");
-    h.task.scope = [{ ...h.task.scope[0], area: "addons/repo/tests/test_batch.py" }];
+    h.task.requirements[0].scope[0].guidelines.push("odoo-guidelines/guidelines/tests.md");
+    h.task.requirements[0].scope = [{ ...h.task.requirements[0].scope[0], area: "addons/repo/tests/test_batch.py" }];
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.emit("session_compact");
@@ -746,7 +746,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         plan => plan.requirements[0].description = "A portal user can write.",
         plan => plan.requirements[0].priority = "should",
         plan => plan.requirements[0].source = "Other requirement",
-        plan => plan.scope[0].area = "addons/other/models/lead.py",
+        plan => plan.requirements[0].scope[0].area = "addons/other/models/lead.py",
     ]) {
         const changed = structuredClone(h.task);
         changed.changes.push("New information");
@@ -972,7 +972,7 @@ test("technical plans can change across reloads while business checks stay pinne
     h.task.changes.push("1: Test the denied write via the ORM.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.reload();
-    h.task.scope = [{ area: "controllers/portal.py", guidelines: ["odoo-security/SKILL.md#access-control"] }];
+    h.task.requirements[0].scope = [{ area: "controllers/portal.py", community: ["community/odoo/http.py"], guidelines: ["odoo-security/SKILL.md#access-control"] }];
     h.task.changes.push("1: Exercise the portal route instead and verify the saved value.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const changed = structuredClone(h.task);
@@ -1387,9 +1387,9 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
             task.task = requirement;
             task.requirements[0] = {
                 id: "1", priority: "must", description: requirement, source: requirement,
+                scope: [{ area: "tests/test_upgrade.py", guidelines: [guideline], community: ["community/odoo/tests/common.py"] }],
                 checks: ["TestUpgrade.test_partner_survives finds the committed QA partner."],
             };
-            task.scope = [{ area: "tests/test_upgrade.py", guidelines: [guideline] }];
         },
     });
     const env = { ...process.env, PGHOST: socket };
@@ -1650,6 +1650,7 @@ test("reloading a compacted task does not block contract writes", async t => {
 test("assignment formats business fields and omits unrelated or empty sections", async t => {
     const h = await harness(t, { planning: true, count: 2, configureTask(task) {
         task.requirements[1].source = "Original planning context.";
+        task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"], community: ["community/odoo/http.py"] }];
         task.outOfScope = ["Draft deletion"];
     } });
     const first = (await h.turn()).entries[1].content;
@@ -1657,10 +1658,15 @@ test("assignment formats business fields and omits unrelated or empty sections",
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
     assert.match(first, /Excluded: Draft deletion/);
+    assert.match(first, /Area: models\/library_loan.py/);
+    assert.ok(first.includes("odoo-guidelines/guidelines/orm.md#methods-and-extension-points"));
+    assert.ok(first.includes("community/odoo/orm/models.py"));
+    assert.doesNotMatch(first, /form.xml|http.py/);
     assert.doesNotMatch(first, /## |Source: |Previous handoff|Observed failure|Original planning context|review-gate|odoo_verify/);
     assert.ok(!first.includes(h.task.task));
     const second = (await h.turn("Handoff: draft remained editable")).entries[1].content;
-    assert.doesNotMatch(second, /Source: |Original planning context/);
+    assert.doesNotMatch(second, /Source: |Original planning context|library_loan|orm.md|models.py/);
+    assert.ok(second.includes("community/odoo/http.py"));
     assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
     assert.match(second, /Previous handoff \(verify\): draft remained editable/);
 });
@@ -1768,11 +1774,23 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
     assert.deepEqual(current.changes.at(-1), { id: "1", handoff: "Committed: " + evidence });
-    current.scope = [];
+    current.requirements[1].scope[0].community = ["community/odoo/http.py"];
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
+    assert.ok(h.messages.at(-1).content.includes("community/odoo/http.py"));
     assert.equal((await h.turn("Handoff: draft editable")).entries[1].customType, "review-gate");
+});
+
+test("each requirement needs scoped guidance and workspace-relative Community files", async t => {
+    const h = await harness(t, { planning: true });
+    const row = h.task.requirements[0];
+    const area = row.scope[0];
+    for (const scope of [[], [{ ...area, guidelines: [] }], [{ ...area, community: [] }],
+        [{ ...area, community: ["community/../custom/models.py"] }]]) {
+        const task = { ...h.task, requirements: [{ ...row, scope }] };
+        assert.match(await h.write(h.file, JSON.stringify(task)), /requirements.*scope/);
+    }
 });
 
 test("the gate rejects superseded fields and does not require a commit plan", async t => {
@@ -1780,7 +1798,7 @@ test("the gate rejects superseded fields and does not require a commit plan", as
     for (const key of ["schemaVersion", "acceptance", "planningReads", "assumptions", "commitPlan"]) {
         assert.match(await h.write(h.file, JSON.stringify({ ...h.task, [key]: [] })), /unknown field/);
     }
-    const oldScope = [{ ...h.task.scope[0], examples: [] }];
+    const oldScope = [{ ...h.task.requirements[0].scope[0], examples: [] }];
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, scope: oldScope })), /unknown field/);
     const row = { ...h.task.requirements[0], feature: "Extra grouping" };
     assert.match(await h.write(h.file, JSON.stringify({ ...h.task, requirements: [row] })), /unknown field/);

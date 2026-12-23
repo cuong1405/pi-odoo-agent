@@ -11,7 +11,11 @@ Inspect the addons. Resolve business ambiguity with the user.
 - Cite the user's words or `implied: <reason>`. Write checks as state, action, observable result.
   Keep designs, APIs and test methods out of commitments.
 - Pin base branch and commit. List absolute canonical addon paths in one repo.
-  First addon selects QA database. Map relevant guideline sections in `scope` as hints.
+  First addon selects QA database.
+- For each requirement, map each affected `area` in its `scope` to the exact `guidelines`
+  sections and `community/` files to inspect. Read them first. Trace definitions and callers.
+  Use skill-relative guidelines and workspace-relative Community paths. Keep these references
+  separate from business checks.
 - Start with empty `changes` and null `review`. On revision preserve history and stable IDs.
   Change commitments only as directed. Reset `review` to null.
 
