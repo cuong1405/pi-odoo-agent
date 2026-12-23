@@ -14,8 +14,24 @@ description: Choose focused Odoo checks for each requirement and diagnose failur
 - Bound loops, waits and retries before reproducing a hang. Fail on stalled progress.
 - When practical, confirm the same test fails for the intended reason before the fix
   and passes afterward.
-- Show the decisive input, failed step, expected and actual results, and rule to inspect.
-  Preserve diffs and tracebacks. Omit secrets.
+- Show expected and actual results. Add only missing context and where to inspect.
+- Preserve diffs and tracebacks. Omit secrets and full responses.
+
+```python
+def test_english_page_preserves_embed_language(self):
+    page = "/en/giai-phap-erp-bat-dong-san"
+    expected = "/en/stacking-plan-3d?embed=1"
+    actual = self._embed_src(page)
+    self.assertEqual(
+        actual, expected,
+        msg=(
+            f"GET {page} returned iframe src {actual!r}, expected {expected!r}.\n"
+            "The embedded stacking plan must preserve the visitor's language.\n"
+            "Check the iframe t-att-src in views/pages/giai_phap_erp_bat_dong_san.xml "
+            "and confirm that /en is the English prefix on the test website."
+        ),
+    )
+```
 
 # Verify each requirement
 
