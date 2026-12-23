@@ -19,6 +19,7 @@ Inspect the addons. Resolve business ambiguity with the user.
 - Start with empty `changes` and null `review`. On revision preserve history and stable IDs.
   Change commitments only as directed. Reset `review` to null.
 
-Inspect sources read-only. Use `read` or simple `ls`, `rg`, `fd` and Git inspection commands.
+Inspect with `read` or read-only Bash commands. Quote regexes and globs.
+Example: `rg -n 'def (create|write)' community/addons/website -g '*.py' | head -40`.
 Use `write` or `edit` only on `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
 Revise the same file. Stop after saving.
