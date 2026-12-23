@@ -224,26 +224,18 @@ test("planning survives steering, failed saves and reload until the contract is 
     h.entries.push({ type: "message", message: steering });
     await h.emit("message_start", { message: steering });
     assert.equal(await call("read", { path: addon }), undefined);
-    for (const command of ["git -C /repo rev-parse main", "git branch --show-current", "rg -n foo addons", "fd -e py . addons",
-        "rg -n 'def |301' community/addons/website/models/website_rewrite.py",
-        "rg -n 'website_form_input_filter|def website_form|def insert_record' community/addons/website/controllers/form.py",
-        "rg -n 'def (index|change_lang|sitemap)|post_init_hook' community/addons/website -g '*.py' | head -40",
-        'rg -n "^(class | *def test_)" tests', "rg -n 'def ' community/addons/website",
-        "fd -e py 'website.*' community | rg 'form|page'", "cat 'a file' && git -C /repo diff --stat",
-        "sed -n '25,80p' models/mail_mail.py | rg -n 'form|filter'", "ls -la; tail -20 log/test.log"]) {
+    for (const command of [
+        "git -C /repo status --short --branch; git -C /repo show -s --format='%H %s' HEAD",
+        "ls -t log/*focused* | head -5",
+        "rg -n 'def (index|change_lang|sitemap)' community/addons/website -g '*.py' | head -40",
+    ]) {
         assert.equal(await call("bash", { command }), undefined, command);
-    }
-    for (const command of ["rm -rf migrations", "git checkout -b impl", "git status && rm hooks.py",
-        "rg foo | tee hooks.py", "cat foo; rm hooks.py", "sed -i 's/a/b/' hooks.py",
-        "sed -n '1w hooks.py' other.py", "git diff --output=hooks.py", "fd --exec rm", "fd -Hx rm",
-        'rg "foo$(rm hooks.py)"', "rg foo | bash", "rg --'pre'=script foo", "rg foo > hooks.py", "fd . -x rm", "rg --pre=script foo", "python -c 'open(1)'"]) {
-        await blocked("bash", { command });
     }
     await blocked("edit", { path: addon });
     await blocked("write", { path: path.join(h.root, "scratch.py"), content: "pass" });
-    await blocked("odoo_source", { action: "python-format-all" });
-    await blocked("odoo_shell", { code: "pass" });
-    await blocked("odoo_test", {});
+    assert.equal(await call("odoo_source", { action: "python-lint-diff" }), undefined);
+    assert.equal(await call("odoo_shell", { code: "print(env.user.id)" }), undefined);
+    await blocked("odoo_verify", {});
     assert.match(await h.write(h.file, '{"base_commit":"HEAD"}'), /requirements JSON/);
     await h.write(h.file, JSON.stringify(h.task), true);
     await h.finish("aborted");

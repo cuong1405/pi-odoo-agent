@@ -17,7 +17,7 @@ Inspect the addons. Resolve business ambiguity with the user.
 - Start with empty `changes` and null `review`. On revision preserve history and stable IDs.
   Change commitments only as directed. Reset `review` to null.
 
-Inspect with `read` or read-only Bash commands. Quote regexes and globs.
-Example: `rg -n 'def (create|write)' addons/library -g '*.py' | head -40`.
+Use Bash and Pi’s Odoo tools for read-only inspection. Use only Odoo tools for Odoo operations.
+Leave addon files, Git state, databases and running services unchanged.
 Use `write` or `edit` only on `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
 Revise the same file. Stop after saving.

@@ -37,52 +37,7 @@ function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
 }
 
-// Check each pipeline stage separately. Quoted regex operators are data.
-function inspectionStage([tool, ...args]: string[]) {
-  if (["ls", "cat", "head", "tail", "wc", "pwd", "stat", "du", "cut", "nl"].includes(tool)) return true;
-  if (tool === "rg") return !args.some(arg => /^--pre(?:=|$)/.test(arg));
-  if (tool === "fd") return !args.some(arg => /^--exec|^-[^-]*[xX]/.test(arg));
-  if (tool === "sed") return args[0] === "-n" && /^\d+(?:,(?:\d+|\$))?p$/.test(args[1])
-    && args.slice(2).every(arg => !arg.startsWith("-"));
-  if (tool !== "git") return false;
-  if (args[0] === "-C") args.splice(0, 2);
-  const [subcommand, ...rest] = args;
-  if (subcommand === "branch") return rest.join(" ") === "--show-current";
-  return ["rev-parse", "status", "log", "diff", "show", "ls-files"].includes(subcommand)
-    && rest.every(arg => !arg.startsWith("-") || /^(?:-[nU]?\d+|-[psb]+|--(?:short|abbrev-ref|oneline|stat|name-only|name-status|cached|staged|porcelain|no-color|no-ext-diff|no-textconv)?)$/.test(arg));
-}
-
-function planningInspection(command: string) {
-  const tokens = /[ \t]+|&&|\|\||[;|\n]|'(?:[^']*)'|"(?:[^"\\$\x60]|\\.)*"|\\.|[^\s'"\\$\x60;&|<>()#*?\[\]{}]+/gy;
-  const args: string[] = [];
-  let word = "";
-  let started = false;
-  const flush = () => {
-    if (started) args.push(word);
-    started = false;
-    word = "";
-  };
-  const line = command.trim();
-  while (tokens.lastIndex < line.length) {
-    const token = tokens.exec(line)?.[0];
-    if (!token) return false;
-    if (/^[ \t]/.test(token)) flush();
-    else if (/^[;&|\n]/.test(token)) {
-      flush();
-      if (!inspectionStage(args)) return false;
-      args.length = 0;
-    } else {
-      started = true;
-      if (token.startsWith("'")) word += token.slice(1, -1);
-      else if (token.startsWith('"')) word += token.slice(1, -1).replace(/\\(["\\$\x60])/g, "$1");
-      else word += token.startsWith("\\") ? token.slice(1) : token;
-    }
-  }
-  flush();
-  return inspectionStage(args);
-}
-
-const PLANNING_RULE = `Planning only. Use read or read-only Bash searches and inspection. `
+const PLANNING_RULE = `Planning only. Use Bash and Odoo tools for read-only inspection. `
   + `Use write or edit only on ${LOG_DIR}/<task>_requirements.json.`;
 
 // Scratch files are allowed even during review. A checkout under /tmp
@@ -609,12 +564,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (trackRequirementsWrites || dispatch) {
-      if (["read", "ls", "grep", "find"].includes(event.toolName)) return;
-      if (event.toolName === "bash" && typeof event.input.command === "string") {
-        if (planningInspection(event.input.command)) return;
-        return { block: true, reason: "Planning only. Use rg, fd, cat, sed -n '1,80p', head, tail or Git inspection. "
-          + "Quote regexes and globs. Avoid redirects, shell expansions and commands that write or execute programs." };
-      }
+      if (["read", "ls", "grep", "find", "bash"].includes(event.toolName)) return;
+      if (event.toolName.startsWith("odoo_") && event.toolName !== "odoo_verify") return;
       if (!inTask() || !raw || (event.toolName !== "write" && event.toolName !== "edit")) {
         return { block: true, reason: PLANNING_RULE };
       }
