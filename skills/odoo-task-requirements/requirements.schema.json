@@ -54,13 +54,9 @@
       "type": "object",
       "properties": {
         "area": {"$ref": "#/$defs/nonblank"},
-        "guidelines": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/nonblank"}},
-        "community": {
-          "type": "array", "minItems": 1,
-          "items": {"type": "string", "pattern": "^community/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*[.][A-Za-z0-9]+$"}
-        }
+        "guidelines": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/nonblank"}}
       },
-      "required": ["area", "guidelines", "community"],
+      "required": ["area", "guidelines"],
       "additionalProperties": false
     },
     "result": {

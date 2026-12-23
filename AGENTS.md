@@ -1,9 +1,10 @@
 # Odoo 20.0 workspace rules
 
-- **Never base any decision on memory.** Check the relevant sources first.
-  Challenge your assumptions against them. Use summaries only to locate evidence.
-- Only business requirements and workspace rules are authoritative. Challenge designs, test methods and handoffs.
-- Don't play it safe. Challenge the design and your own decisions. Experiment. Rewrite when flawed.
+- **Never base any decision on memory.** Check the relevant sources in `/home/ubuntu/src/odoo/community/` first.
+  Use summaries only to locate evidence.
+- Only business requirements and workspace rules are authoritative.
+- Test assumptions behind designs, test methods and handoffs, including your own.
+  Experiment when uncertain. Rewrite flawed approaches.
 - Fix root causes. Delete obsolete code, workarounds and tests.
 - Prefer current Odoo APIs. Preserve data, access controls and unrelated work.
 - Use `rg`, never `grep`. Use `fd`, never `find`.

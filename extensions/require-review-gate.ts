@@ -113,7 +113,7 @@ interface Requirement {
   priority: "must" | "should";
   description: string;
   source: string;
-  scope: { area: string; guidelines: string[]; community: string[] }[];
+  scope: { area: string; guidelines: string[] }[];
   checks: string[];
 }
 
@@ -925,11 +925,10 @@ export default function (pi: ExtensionAPI) {
       "Addons: " + acceptedPlan.addons.join(", "),
       acceptedPlan.outOfScope.length && "Excluded: " + acceptedPlan.outOfScope.join("; "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
-      "Before editing, use read for the listed guideline sections and inspect the Community files.",
-      ...row.scope.flatMap(({ area, guidelines, community }) => [
+      "Before editing, use read for the listed guideline sections.",
+      ...row.scope.flatMap(({ area, guidelines }) => [
         "Area: " + area,
         "Guidelines: " + guidelines.join(", "),
-        "Community: " + community.join(", "),
       ]),
       "Acceptance checks:",
       numbered(row.checks),

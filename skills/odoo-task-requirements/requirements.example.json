@@ -19,9 +19,6 @@
           "guidelines": [
             "odoo-guidelines/guidelines/python.md#imports",
             "odoo-guidelines/guidelines/orm.md#methods-and-extension-points"
-          ],
-          "community": [
-            "community/odoo/orm/models.py"
           ]
         }
       ],

@@ -12,14 +12,12 @@ Inspect the addons. Resolve business ambiguity with the user.
   Keep designs, APIs and test methods out of commitments.
 - Pin base branch and commit. List absolute canonical addon paths in one repo.
   First addon selects QA database.
-- For each requirement, map each affected `area` in its `scope` to the exact `guidelines`
-  sections and `community/` files to inspect. Read them first. Trace definitions and callers.
-  Use skill-relative guidelines and workspace-relative Community paths. Keep these references
-  separate from business checks.
+- In each requirement’s `scope`, map each affected `area` to the exact `guidelines`
+  sections you read. Use skill-relative paths with section anchors.
 - Start with empty `changes` and null `review`. On revision preserve history and stable IDs.
   Change commitments only as directed. Reset `review` to null.
 
 Inspect with `read` or read-only Bash commands. Quote regexes and globs.
-Example: `rg -n 'def (create|write)' community/addons/website -g '*.py' | head -40`.
+Example: `rg -n 'def (create|write)' addons/library -g '*.py' | head -40`.
 Use `write` or `edit` only on `/home/ubuntu/src/odoo/log/<task>_requirements.json`.
 Revise the same file. Stop after saving.

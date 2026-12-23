@@ -980,7 +980,7 @@ test("technical plans can change across reloads while business checks stay pinne
     h.task.changes.push("1: Test the denied write via the ORM.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.reload();
-    h.task.requirements[0].scope = [{ area: "controllers/portal.py", community: ["community/odoo/http.py"], guidelines: ["odoo-security/SKILL.md#access-control"] }];
+    h.task.requirements[0].scope = [{ area: "controllers/portal.py", guidelines: ["odoo-security/SKILL.md#access-control"] }];
     h.task.changes.push("1: Exercise the portal route instead and verify the saved value.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const changed = structuredClone(h.task);
@@ -1395,7 +1395,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
             task.task = requirement;
             task.requirements[0] = {
                 id: "1", priority: "must", description: requirement, source: requirement,
-                scope: [{ area: "tests/test_upgrade.py", guidelines: [guideline], community: ["community/odoo/tests/common.py"] }],
+                scope: [{ area: "tests/test_upgrade.py", guidelines: [guideline] }],
                 checks: ["TestUpgrade.test_partner_survives finds the committed QA partner."],
             };
         },
@@ -1658,7 +1658,7 @@ test("reloading a compacted task does not block contract writes", async t => {
 test("assignment formats business fields and omits unrelated or empty sections", async t => {
     const h = await harness(t, { planning: true, count: 2, configureTask(task) {
         task.requirements[1].source = "Original planning context.";
-        task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"], community: ["community/odoo/http.py"] }];
+        task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"] }];
         task.outOfScope = ["Draft deletion"];
     } });
     const first = (await h.turn()).entries[1].content;
@@ -1668,13 +1668,13 @@ test("assignment formats business fields and omits unrelated or empty sections",
     assert.match(first, /Excluded: Draft deletion/);
     assert.match(first, /Area: models\/library_loan.py/);
     assert.ok(first.includes("odoo-guidelines/guidelines/orm.md#methods-and-extension-points"));
-    assert.ok(first.includes("community/odoo/orm/models.py"));
-    assert.doesNotMatch(first, /form.xml|http.py/);
+    assert.doesNotMatch(first, /Community:|xml.md/);
+    assert.doesNotMatch(first, /form.xml/);
     assert.doesNotMatch(first, /## |Source: |Previous handoff|Observed failure|Original planning context|review-gate|odoo_verify/);
     assert.ok(!first.includes(h.task.task));
     const second = (await h.turn("Handoff: draft remained editable")).entries[1].content;
-    assert.doesNotMatch(second, /Source: |Original planning context|library_loan|orm.md|models.py/);
-    assert.ok(second.includes("community/odoo/http.py"));
+    assert.doesNotMatch(second, /Source: |Original planning context|library_loan|orm.md|Community:/);
+    assert.ok(second.includes("odoo-guidelines/guidelines/xml.md"));
     assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
     assert.match(second, /Previous handoff \(verify\): draft remained editable/);
 });
@@ -1782,20 +1782,19 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
     assert.deepEqual(current.changes.at(-1), { id: "1", handoff: "Committed: " + evidence });
-    current.requirements[1].scope[0].community = ["community/odoo/http.py"];
+    current.requirements[1].scope[0].guidelines = ["odoo-guidelines/guidelines/tests.md"];
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
-    assert.ok(h.messages.at(-1).content.includes("community/odoo/http.py"));
+    assert.ok(h.messages.at(-1).content.includes("odoo-guidelines/guidelines/tests.md"));
     assert.equal((await h.turn("Handoff: draft editable")).entries[1].customType, "review-gate");
 });
 
-test("each requirement needs scoped guidance and workspace-relative Community files", async t => {
+test("each requirement needs scoped guidelines and rejects obsolete Community references", async t => {
     const h = await harness(t, { planning: true });
     const row = h.task.requirements[0];
     const area = row.scope[0];
-    for (const scope of [[], [{ ...area, guidelines: [] }], [{ ...area, community: [] }],
-        [{ ...area, community: ["community/../custom/models.py"] }]]) {
+    for (const scope of [[], [{ ...area, guidelines: [] }], [{ ...area, community: ["community/odoo/orm/models.py"] }]]) {
         const task = { ...h.task, requirements: [{ ...row, scope }] };
         assert.match(await h.write(h.file, JSON.stringify(task)), /requirements.*scope/);
     }
