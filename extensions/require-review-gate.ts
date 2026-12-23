@@ -543,10 +543,12 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  const canVerify = () => inTask() && reviewRequested && task.status !== "complete";
+
   // Pi can compact and continue within one run. Project each request separately
   // so the next assignment and the final reviewer get the right declarations.
   pi.on("context_with_system", ({ messages }) => {
-    if (!inTask() || reviewRequested) return;
+    if (canVerify()) return;
     return { messages: messages.map(message => {
       if (message.role !== "system") return message;
       const sections = { ...message.sections };
@@ -584,10 +586,10 @@ export default function (pi: ExtensionAPI) {
       }
       if (plan && file !== plan.file) return { block: true, reason: `Revise only the current contract at ${plan.file}.` };
     }
-    if (!inTask()) return;
-    if (!reviewRequested && event.toolName === "odoo_verify") {
-      return { block: true, reason: "Focus on the assigned outcome. Run targeted checks and hand off." };
+    if (event.toolName === "odoo_verify" && !canVerify()) {
+      return { block: true, reason: "Full verification is available only during managed review. Use odoo_test for focused checks." };
     }
+    if (!inTask()) return;
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
       const dir = plan.addons[0];
       feature.begin(existsSync(dir) ? dir : path.dirname(dir));
@@ -724,7 +726,7 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      return { addons, base, roots: reposEdited(cwd) };
+      return { addons, base, roots: reposEdited(cwd), canVerify: canVerify() };
     };
   });
 

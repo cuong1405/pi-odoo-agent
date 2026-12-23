@@ -79,7 +79,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
 function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
-        const defaults = name === "odoo_test" ? { mode: "run", selector: "standard" } : {};
+        const defaults = name === "odoo_test" ? { mode: "run", selector: ":TestLoan" } : {};
         const args = { addons: ["/srv/addons/loan"], ...defaults, ...fields };
         const tool = tools.get(name);
         const grouped = tool.parameters.properties.args;
@@ -155,12 +155,16 @@ test("odoo_test requires addons, selector and mode", () => {
     assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ["addons", "mode", "selector"]);
     for (const invalid of [{ addons: undefined }, { addons: [] }, { selector: undefined }, { selector: "" },
         { selector: " " }, { mode: undefined }, { mode: null }, { selector: null }]) {
-        assert.throws(() => operationInput(tool.name, parse({ selector: "standard", mode: "run", ...invalid })), JSON.stringify(invalid));
+        assert.throws(() => operationInput(tool.name, parse({ selector: ":TestLoan", mode: "run", ...invalid })), JSON.stringify(invalid));
     }
     assert.throws(() => parse({
         mode: "run", selector: ":TestCrmProjectTask", tag: "standard",
         file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
     }), /Validation failed/);
+    for (const selector of ["standard", " +standard ", "*", "/loan", "standard/loan", "*/loan", "-slow",
+        ":TestLoan,standard", "standard,-slow", "*[x]"]) {
+        assert.throws(() => operationInput(tool.name, parse({ mode: "run", selector })), /Full suites/);
+    }
     for (const [fields, expected] of [
         [{ mode: "run", selector: ":TestCrmProjectTask" }, { mode: "run", selector: "TestCrmProjectTask" }],
         [{ mode: "run", selector: ":TestLoan.test_confirm,:TestLoan.test_cancel" },
@@ -171,7 +175,7 @@ test("odoo_test requires addons, selector and mode", () => {
         [{ selector: "standard:TestLoan,-slow" }, { test_tags: ["standard:TestLoan", "-slow"] }],
         [{ mode: "upgrade", selector: ":TestLoan.test_confirm" }, { mode: "upgrade", selector: "TestLoan.test_confirm" }],
         [{ selector: ":TestLoan,:TestPayment" }, { test_tags: [":TestLoan", ":TestPayment"] }],
-        [{ selector: "standard" }, { test_tags: ["standard"] }],
+        [{ selector: ":TestLoan" }, { selector: "TestLoan" }],
     ]) {
         assert.deepEqual(operationInput(tool.name, parse({ mode: "run", ...fields })), { mode: "run", ...expected });
     }

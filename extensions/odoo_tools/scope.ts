@@ -7,6 +7,7 @@ import path from "node:path";
 // event bus, never via model inputs, persisted tool messages or module globals.
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
+  canVerify: boolean;
   addons: string[];
   base: string | undefined;
   roots: Set<string>;

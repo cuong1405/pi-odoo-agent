@@ -189,6 +189,11 @@ function normalizeTest(input: Options) {
     if (specs.some(spec => /^[A-Z]\w*(?:\.\w+)?$/.test(spec))) {
       throw new Error("Prefix every class with : even for one test, e.g. :TestLoan or :TestLoan.test_confirm.");
     }
+    // Exclusions alone implicitly include every standard test in the addon.
+    const includes = specs.filter(spec => !spec.startsWith("-"));
+    if (!includes.length || includes.some(spec => /^\+?(?:standard|\*)?(?:\/\w+)?(?:\[.*\])?$/.test(spec))) {
+      throw new Error("Select a specific test, class, file or tag. Full suites run during managed review.");
+    }
     input.test_tags = specs;
     delete input.selector;
   }
@@ -477,7 +482,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (source && action.endsWith("-diff")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
-          if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
+          if (!review?.canVerify) throw new Error("Full verification is available only during managed review.");
+          if (JSON.stringify(value) !== JSON.stringify(review.addons)) {
             throw new Error("Full verification requires all contract addons in order.");
           }
           input.base = base;
@@ -530,7 +536,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   operation("odoo_verify", "Verify final addon changes",
-    "Run odoo_verify only when explicitly requested.",
+    "Run odoo_verify only during managed review.",
     "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
     visual: flag("Require a Test...Visual browser class to run."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
@@ -559,9 +565,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_test", "Run Odoo addon tests",
     "Use odoo_test for affected methods. Batch them with commas, e.g. :TestLoan.test_confirm,:TestLoan.test_cancel.",
-    "Run tests on the task database. Stop odoo_server first.", {
+    "Run focused tests on the task database. Stop odoo_server first.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository. Select one addon for a test file." }),
-    selector: Type.String({ minLength: 1, description: "Native --test-tags filter (e.g. :TestLoan.test_confirm), hoot, or tests/path.py. Use standard for all standard tests." }),
+    selector: Type.String({ minLength: 1, description: "Focused --test-tags filter (e.g. :TestLoan.test_confirm), hoot, or tests/path.py. No full suites." }),
     mode: StringEnum(["run", "upgrade", "install"], {
       description: "Use run for installed addons, upgrade (-u) to apply changes, or install (-i) for uninstalled addons only.",
     }),

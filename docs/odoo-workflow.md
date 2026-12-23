@@ -121,7 +121,7 @@ and workflow limits.
   or a native `--test-tags` value such as `standard:TestLoan,-slow`.
   For multiple methods, use `:TestLoan.test_confirm,:TestLoan.test_cancel`.
   Pi scopes unqualified expressions to the selected addons.
-  Use `standard` to run all standard tests. Use `run` for installed
+  Include a focused selector. Full suites run only through `odoo_verify` during managed review. Use `run` for installed
   addons, `upgrade` to apply changes and `install` only for uninstalled addons.
 - **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
   For server calls use `--debug=odoo.http`. Full verification accepts
@@ -252,8 +252,7 @@ Defer browser tests to final review unless needed to diagnose a UI defect.
 When the gate requests `odoo-review`, review the diff against the business scope.
 Run `odoo_verify` on the integrated task with all contract
 addons in order.
-The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. Outside managed tasks it checks working
-changes against HEAD. Use the
+The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. It is unavailable outside managed review. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Screenshot inspection is optional.
 

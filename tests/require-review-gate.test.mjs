@@ -640,10 +640,10 @@ test("an injected contract write can update the baseline before upgrade and veri
     await h.tools.odoo_module({ addons: [h.repo], action: "upgrade" });
     await h.reload();
     await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
-    await h.tools.odoo_test({ addons: [h.repo], mode: "upgrade", selector: "standard" });
+    await h.tools.odoo_test({ addons: [h.repo], mode: "upgrade", selector: ":TestLoan" });
     assert.deepEqual(calls, [
         { action: "upgrade" }, { action: "check-diff", base: h.task.base.commit },
-        { mode: "upgrade", test_tags: ["standard"] },
+        { mode: "upgrade", selector: "TestLoan" },
     ]);
     assert.equal(h.messages.length, 1);
 });
@@ -1115,24 +1115,21 @@ test("plain steering preserves the active review and its skill read", async t =>
     assert.equal(h.state().status, "complete");
 });
 
-test("unmanaged verification uses only working changes and never submits task evidence", async t => {
+test("verification closes after review and stays unavailable outside managed tasks", async t => {
     const h = await addonFixture(t);
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(h.state().status, "complete");
-    await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
-    assert.equal(await h.emit("tool_call", { toolName: "odoo_verify", input: h.params }), undefined);
-    const head = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    assert.notEqual(head, h.task.base.commit);
-    await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
-    h.exec = (_cmd, args) => {
-        assert.equal(JSON.parse(args.at(-1)).base, head);
-        return { code: 0, stdout: JSON.stringify(h.report) };
+    const blocked = async () => {
+        assert.equal((await h.emit("tool_call", { toolName: "odoo_verify", input: h.params })).block, true);
+        await assert.rejects(h.verify(h.params), /only during managed review/);
+        const messages = [{ role: "system", toolsAdded: [{ name: "odoo_verify" }] }];
+        assert.deepEqual((await h.emit("context_with_system", { messages })).messages[0].toolsAdded, []);
     };
-    const count = h.messages.length;
-    await h.verify(h.params);
-    await h.finish();
-    assert.equal(h.messages.length, count);
+    await blocked();
+    await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
+    await blocked();
+    await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: null })), undefined);
     await h.finish();
