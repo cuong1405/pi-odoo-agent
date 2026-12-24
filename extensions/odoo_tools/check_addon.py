@@ -100,7 +100,7 @@ def check_test_code(addon, base, path):
             error = f'{method} requires msg= explaining the scenario, business rule and where to investigate.'
         else:
             continue
-        if changed_line(addon, base, path, node.lineno, node.end_lineno):
+        if base is None or changed_line(addon, base, path, node.lineno, node.end_lineno):
             raise ValueError(f'{path}:{node.lineno}: {error}')
 
 

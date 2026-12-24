@@ -39,6 +39,20 @@ from scoped_lint import AddonRegistry, check_test_imports, scoped_method
 
 
 class TestAuthoringChecks(unittest.TestCase):
+    @patch('check_addon.changed_line')
+    def test_python_lint_all_reports_test_violations_without_a_diff(self, changed):
+        with tempfile.TemporaryDirectory() as directory:
+            addon = Path(directory).resolve()
+            subprocess.run(['git', 'init', '-q', addon], check=True)
+            (addon / 'tests').mkdir()
+            path = addon / 'tests/test_offer.py'
+            for call, error in [('self.assertEqual(a, b)', 'requires msg='),
+                                ('self.env.cr.commit()', 'Never commit')]:
+                path.write_text(call)
+                with self.subTest(call=call), self.assertRaisesRegex(ValueError, error):
+                    python_lint(addon)
+            changed.assert_not_called()
+
     def test_loader_must_discover_test_files_but_can_skip_helpers(self):
         with tempfile.TemporaryDirectory() as directory:
             addon = Path(directory)
