@@ -321,7 +321,8 @@ On clean addons, Pi takes the ID from the assignment and labels the handoff
 `Committed` or `Verified` using the recorded commit state. It appends the ID
 and handoff to `changes` and saves the remaining IDs in session state. Old text notes remain
 readable. Each assignment and fresh review drops prior conversation entries
-without a model summary. Manual and overflow compaction remain available.
+without a model summary. Pi handles automatic compaction at its normal threshold during tasks.
+Manual and overflow compaction remain available.
 
 ### Review and corrections
 

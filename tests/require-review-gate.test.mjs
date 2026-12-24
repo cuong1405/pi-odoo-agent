@@ -1630,14 +1630,14 @@ test("compaction reminds without blocking edits or weakening review protections"
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: h.review() })), undefined);
 });
 
-test("managed tasks suppress native thresholds but allow manual and overflow recovery", async t => {
+test("managed tasks allow native threshold, manual and overflow compaction", async t => {
     const h = await harness(t, { planning: true });
     const compact = reason => h.emit("session_before_compact", { reason });
-    assert.deepEqual(await compact("threshold"), { cancel: true });
+    assert.equal(await compact("threshold"), undefined);
     assert.equal(await compact("manual"), undefined);
     assert.equal(await compact("overflow"), undefined);
     await h.emit("message_start", { message: { role: "user", content: "Ordinary prompt" } });
-    assert.deepEqual(await compact("threshold"), { cancel: true });
+    assert.equal(await compact("threshold"), undefined);
 });
 
 test("reloading a compacted task does not block contract writes", async t => {

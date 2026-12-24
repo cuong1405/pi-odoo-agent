@@ -950,10 +950,6 @@ export default function (pi: ExtensionAPI) {
     return work.pending.length ? assign(event.entries) : startReview(event.entries, plan.file);
   });
 
-  pi.on("session_before_compact", event => {
-    if (inTask() && task.status !== "complete" && event.reason === "threshold") return { cancel: true };
-  });
-
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
