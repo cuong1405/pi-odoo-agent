@@ -358,6 +358,14 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["uv run ruff check example.py", "odoo_source"],
         ["python -m pylint example.py", "odoo_source"],
         ["ruff format example.py", "odoo_source"],
+        ["cd /home/ubuntu/src/odoo && .venv/bin/ruff check tests/test_pages.py 2>&1 | head -20", "odoo_source"],
+        ["cd ~/src/odoo && python -m pylint example.py", "odoo_source"],
+        ["cd ~/src/odoo && bash -lc 'community/odoo-bin module list'", "odoo_module"],
+        ["cd ~/src/odoo && community/odoo-bin shell", "odoo_shell"],
+        ["cd ~/src/odoo && community/odoo-bin db list", "odoo_db"],
+        ["printf 'odoo-bin shell' | eslint app.js", "odoo_source"],
+        ["odoo-bin server && echo --test-tags", "odoo_server"],
+        ["ruff check file.py && odoo-bin --help", "odoo_source"],
         ["dropdb test_demo", "odoo_db"],
     ]) {
         const result = h.bash(command);
@@ -388,6 +396,7 @@ test("source inspection and unrelated scripts have no discovery prerequisite", (
         "rg 'test_.*' ~/src/odoo/log/suite.log",
         "cat addons/web/tooling/refresh.sh",
         "cd ~/src/odoo/community && git status --short",
+        "cd ~/src/odoo && rg 'ruff|odoo-bin' tests",
         "python3 /tmp/task_report.py",
         "python3 -c 'import json; print(json.loads(\"1\"))'",
     ]) assert.equal(h.bash(command), undefined, command);

@@ -13,20 +13,41 @@ const workflow = [
   "Per requirement, verify the affected behavior with focused unit or integration tests. Defer browser tests unless needed for diagnosis.",
 ].join("\n");
 
+const separator = /^[;&|()\n]$/;
+
+function odooCliTool(tokens: string[], start: number) {
+  const args: string[] = [];
+  for (let i = start; i < tokens.length && !separator.test(tokens[i]); i++) {
+    args.push(tokens[i].replace(/['"]/g, ""));
+  }
+  if (args.some(arg => ["--help", "--version", "-h"].includes(arg))) return "unknown";
+  if (args[0]?.startsWith("--addons-path=")) args.shift();
+  const name = args[0]?.match(/^\w+/)?.[0] ?? "server";
+  if (name === "db" && ["duplicate", "rename"].includes(args[1])) return "unknown";
+  if (["db", "i18n", "module", "shell", "populate"].includes(name)) return "odoo_" + name;
+  if (name === "neutralize") return "odoo_db";
+  if (name === "duplicate") return "odoo_populate";
+  if (["cloc", "scaffold", "upgrade_code"].includes(name)) return "odoo_source";
+  if (name !== "server" && name !== "start") return "unknown";
+  if (args.some(arg => /^(?:--test-|-t)/.test(arg))) return "odoo_test";
+  if (args.some(arg => /^(?:-[iu]|--init\b|--update\b|--reinit\b)/.test(arg))) return "odoo_module";
+  return "odoo_server";
+}
+
 // Check executable positions only. Reading a script or searching for an example is fine.
-function nativeInvocation(command: string, cwd: string): boolean {
+function nativeInvocation(command: string, cwd: string): string | undefined {
   const tokens = command.replace(/\\\n/g, "").match(/(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|()])+|[;&|()\n]/g) ?? [];
   let executable = "";
   let module = false;
   for (const [index, token] of tokens.entries()) {
-    if (/^[;&|()\n]$/.test(token)) {
+    if (separator.test(token)) {
       executable = "";
       module = false;
       continue;
     }
     const word = token.replace(/['"]/g, "");
     const name = path.basename(word);
-    if (/^(npm|pnpm|yarn)$/.test(executable) && /^(?:lint|format)-(?:diff|all|web|staged)$/.test(word)) return true;
+    if (/^(npm|pnpm|yarn)$/.test(executable) && /^(?:lint|format)-(?:diff|all|web|staged)$/.test(word)) return "odoo_source";
     if (executable === "cd" && !word.startsWith("-")) {
       cwd = resolvePath(word, cwd);
       executable = "program";
@@ -37,47 +58,34 @@ function nativeInvocation(command: string, cwd: string): boolean {
     if (word === "-m") { module = true; continue; }
     if (executable && /^-[a-z]*c$/.test(word)) {
       const nested = tokens[index + 1] ?? "";
-      if (/^(?:bash|dash|sh|ksh|zsh)$/.test(executable) && nativeInvocation(nested.slice(1, -1), cwd)) return true;
-      if (/\bodoo-bin\b|\bodoo\.cli\.main\(/.test(nested)) return true;
+      if (/^(?:bash|dash|sh|ksh|zsh)$/.test(executable)) {
+        const tool = nativeInvocation(nested.replace(/^(['"])(.*)\1$/s, "$2"), cwd);
+        if (tool) return tool;
+      }
+      if (/\bodoo-bin\b|\bodoo\.cli\.main\(/.test(nested)) return "unknown";
       executable = "inline";
       continue;
     }
     if (word.startsWith("-")) continue;
-    if (module && /^(?:odoo(?:\.|$)|pylint$|ruff$)/.test(word)) return true;
-    if (/^(?:odoo-bin|odoo|odoo-bin\.py|odoo-mailgate\.py|check_addon\.py|operations\.py|scoped_lint\.py|test_module_operations\.py|plot_distributions\.py|setup_odoo(?:_checks)?\.sh|setup_checks\.sh|eslint|ruff|pylint|createdb|dropdb)$/.test(name) ||
-        /(?:^|\/)(?:addons\/web\/tooling|odoo\/(?:upgrade_code|cli))\//.test(word) ||
-        /^(?:enable|refresh|reload|disable)\.sh$/.test(name)) return true;
+    if (/^(?:odoo-bin|odoo|odoo-bin\.py)$/.test(name)) return odooCliTool(tokens, index + 1);
+    if (module && word.startsWith("odoo.")) return "unknown";
+    if (/^(?:enable|refresh|reload|setup_odoo(?:_checks)?|setup_checks)\.sh$/.test(name)) return "setup";
+    if (/^(?:ruff|pylint|eslint|check_addon\.py|scoped_lint\.py)$/.test(name) ||
+        /(?:^|\/)addons\/web\/tooling\/hooks\/pre-commit$/.test(word)) return "odoo_source";
+    if (/^(?:createdb|dropdb)$/.test(name)) return "odoo_db";
+    if (/^(?:test_module_operations|odoo-mailgate)\.py$/.test(name)) return "odoo_test";
     // A bare command such as git in the checkout is resolved through PATH.
-    if ((executable || word.includes("/")) && resolvePath(word, cwd).startsWith(checkout + path.sep)) return true;
+    if (/^(?:operations\.py|plot_distributions\.py|disable\.sh)$/.test(name) ||
+        /(?:^|\/)(?:addons\/web\/tooling|odoo\/(?:upgrade_code|cli))\//.test(word) ||
+        ((executable || word.includes("/")) && resolvePath(word, cwd).startsWith(checkout + path.sep))) {
+      return name === "upgrade_code.py" ? "odoo_source" : "unknown";
+    }
     executable = executable ? "program" : name;
   }
-  return false;
 }
 
 function resolvePath(word: string, cwd: string) {
   return path.resolve(cwd, word.replace(/^(?:~|\$HOME|\$\{HOME\})\//, os.homedir() + "/"));
-}
-
-function nativeHint(command: string) {
-  if (/(?:^|\s)(?:--help|--version|-h)\b/.test(command)) return;
-  // Match the command position. An addon, blueprint or filename can itself be named "populate" or "db".
-  const cli = command.match(/(?:^|[\s/'"])(?:odoo-bin(?:\.py)?|odoo)(?=$|[\s'";|&])['"]?(?:\s+--addons-path=\S+)?(?:\s+(\w+))?/);
-  if (cli) {
-    const name = cli[1] ?? "server";
-    if (name === "db" && /\bdb\s+(?:duplicate|rename)\b/.test(command)) return;
-    if (["db", "i18n", "module", "shell", "populate"].includes(name)) return "odoo_" + name;
-    if (name === "neutralize") return "odoo_db";
-    if (name === "duplicate") return "odoo_populate";
-    if (["cloc", "scaffold", "upgrade_code"].includes(name)) return "odoo_source";
-    if (name !== "server" && name !== "start") return;
-    if (/--test-|\s-t/.test(command)) return "odoo_test";
-    if (/\s(?:-[iu]|--init\b|--update\b|--reinit\b)/.test(command)) return "odoo_module";
-    return "odoo_server";
-  }
-  if (/\b(?:test_module_operations|odoo-mailgate\.py)\b/.test(command)) return "odoo_test";
-  if (/\b(?:lint|format)-(?:all|diff|staged)\b|tooling\/hooks\/pre-commit\b/.test(command)) return "odoo_source";
-  if (/\b(?:ruff|pylint|eslint|check_addon|scoped_lint|upgrade_code\.py)\b/.test(command)) return "odoo_source";
-  if (/\b(?:createdb|dropdb)\b/.test(command)) return "odoo_db";
 }
 
 export default function (pi: ExtensionAPI) {
@@ -86,14 +94,14 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", (event, ctx) => {
     if (!task.active() || !task.enabled() || !isToolCallEventType("bash", event)) return;
-    if (!nativeInvocation(event.input.command, ctx.cwd)) return;
-    if (/\b(?:enable|refresh|reload|setup_odoo(?:_checks)?|setup_checks)\.sh\b/.test(event.input.command)) {
+    const tool = nativeInvocation(event.input.command, ctx.cwd);
+    if (!tool) return;
+    if (tool === "setup") {
       return { block: true, reason: "Verification setup runs outside Pi. See the README prerequisites for bash tools/setup_odoo.sh." };
     }
-    const tool = nativeHint(event.input.command);
     return {
       block: true,
-      reason: tool ? "Use " + tool + " for this operation." : "No matching addon operation. Use the tool descriptions or inspect the checkout with read.",
+      reason: tool !== "unknown" ? "Use " + tool + " for this operation." : "No matching addon operation. Use the tool descriptions or inspect the checkout with read.",
     };
   });
 }
