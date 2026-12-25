@@ -17,7 +17,6 @@
       "additionalProperties": false
     },
     "requirements": {"type": "array", "items": {"$ref": "#/$defs/requirement"}, "minItems": 1},
-    "outOfScope": {"$ref": "#/$defs/strings"},
     "changes": {
       "type": "array",
       "items": {
@@ -30,13 +29,12 @@
     },
     "review": {"$ref": "#/$defs/review"}
   },
-  "required": ["task", "addons", "base", "requirements", "outOfScope", "changes", "review"],
+  "required": ["task", "addons", "base", "requirements", "changes", "review"],
   "additionalProperties": false,
   "title": "Pi Odoo task requirements and review",
   "$defs": {
     "nonblank": {"type": "string", "pattern": "\\S"},
     "commitHash": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
-    "strings": {"type": "array", "items": {"$ref": "#/$defs/nonblank"}},
     "requirement": {
       "type": "object",
       "properties": {

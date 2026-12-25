@@ -81,7 +81,6 @@ interface Task {
   task: string;
   addons: string[];
   base: { branch: string; commit: string };
-  outOfScope: string[];
   requirements: Requirement[];
   changes: (string | { id: string; handoff: string })[];
   review: Review | null;
@@ -193,9 +192,9 @@ function saveContract(file: string, data: Task) {
 
 function contractDigest(task: Task, includeScope = true) {
   // Handoffs and verdicts are evidence, never acceptance criteria.
-  const { task: title, addons, base, requirements, outOfScope } = task;
+  const { task: title, addons, base, requirements } = task;
   const rows = includeScope ? requirements : requirements.map(({ scope, ...business }) => business);
-  return jsonDigest({ task: title, addons, base, requirements: rows, outOfScope });
+  return jsonDigest({ task: title, addons, base, requirements: rows });
 }
 
 // A reference to a dependency in prose does not authorize another target.
@@ -213,7 +212,7 @@ function checkScope(task: Task, previous?: Task): void {
 }
 
 function checkPlanUpdate(previous: Task, next: Task): void {
-  for (const field of ["task", "base", "addons", "outOfScope"] as const) {
+  for (const field of ["task", "base", "addons"] as const) {
     if (jsonDigest({ value: previous[field] }) !== jsonDigest({ value: next[field] })) {
       throw new Error(`Keep contract field ${field} unchanged. Record discoveries in changes.`);
     }
@@ -874,7 +873,6 @@ export default function (pi: ExtensionAPI) {
       "Read AGENTS.md and applicable skills. Check Git, source and logs.",
       "Implement only this business outcome. Challenge designs and test methods.",
       "Addons: " + acceptedPlan.addons.join(", "),
-      acceptedPlan.outOfScope.length && "Excluded: " + acceptedPlan.outOfScope.join("; "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       "Before editing, use read for the listed guideline sections.",
       ...row.scope.flatMap(({ area, guidelines }) => [

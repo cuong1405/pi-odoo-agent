@@ -300,7 +300,7 @@ Git checkouts.
 ### One outcome per context
 
 Saving the plan clears planning history. Each assignment contains one outcome,
-its scope, checks, addon paths, exclusions, the previous handoff and any failure
+its scope, checks, addon paths, the previous handoff and any failure
 for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
 sections. Pi includes only that requirement’s map in
 `task-resume`. Read AGENTS.md, applicable skills and the listed guideline sections.

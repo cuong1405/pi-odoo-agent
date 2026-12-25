@@ -741,7 +741,6 @@ test("adaptive writes protect the contract against replacement and mixed edits",
         plan => plan.base.commit = "abcdef0",
         plan => plan.addons = [path.join(h.repo, "other")],
         plan => plan.requirements[0].checks = ["A weaker check"],
-        plan => plan.outOfScope.push("Portal checks"),
         plan => plan.requirements[0].id = "replaced",
         plan => plan.requirements[0].description = "A portal user can write.",
         plan => plan.requirements[0].priority = "should",
@@ -1651,13 +1650,11 @@ test("assignment formats business fields and omits unrelated or empty sections",
     const h = await harness(t, { planning: true, count: 2, configureTask(task) {
         task.requirements[1].source = "Original planning context.";
         task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"] }];
-        task.outOfScope = ["Draft deletion"];
     } });
     const first = (await h.turn()).entries[1].content;
     assert.ok(first.includes("Requirement #1 (MUST): " + h.task.requirements[0].description));
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
-    assert.match(first, /Excluded: Draft deletion/);
     assert.match(first, /Area: models\/library_loan.py/);
     assert.ok(first.includes("odoo-guidelines/guidelines/orm.md#methods-and-extension-points"));
     assert.doesNotMatch(first, /Community:|xml.md/);

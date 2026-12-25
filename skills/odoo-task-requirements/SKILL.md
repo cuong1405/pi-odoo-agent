@@ -7,7 +7,7 @@ Read AGENTS.md, the [schema](requirements.schema.json) and [example](requirement
 Inspect the addons. Resolve business ambiguity with the user.
 
 - One business outcome per ID, dependency order. Preserve explicit user constraints.
-  MUST for required outcomes. SHOULD for preferences. Exclude only what the user excludes.
+  MUST for required outcomes. SHOULD for preferences.
 - Cite the user's words or `implied: <reason>`. Write checks as state, action, observable result.
   Keep designs, APIs and test methods out of commitments.
 - Pin base branch and commit. List absolute canonical addon paths in one repo.
