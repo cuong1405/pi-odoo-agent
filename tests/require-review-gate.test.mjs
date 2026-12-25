@@ -1745,9 +1745,9 @@ test("one plain handoff advances verified work without a commit", async t => {
 test("oversized verification requests a shorter reply without requiring a commit", async t => {
     const h = await harness(t, { planning: true, count: 2 });
     await h.turn();
-    const retry = await h.turn("Handoff: first line\n" + "x".repeat(490));
+    const retry = await h.turn("Handoff: first line\n" + "x".repeat(990));
     assert.equal(retry?.continue, true);
-    assert.match(retry.entries[0].content, /501.*500/);
+    assert.match(retry.entries[0].content, /1001.*1000/);
     assert.match((await h.turn("Handoff: access denied")).entries[1].content, /Requirement #2/);
 });
 
@@ -1760,13 +1760,13 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Fix"]);
     const reminder = await h.turn("", [{}]);
     assert.match(reminder.entries[0].content, /Handoff:/);
-    const retry = await h.turn("Handoff: " + "x".repeat(501));
+    const retry = await h.turn("Handoff: " + "x".repeat(1001));
     assert.equal(retry?.continue, true);
-    assert.match(retry.entries[0].content, /501.*500/);
+    assert.match(retry.entries[0].content, /1001.*1000/);
     assert.equal(await h.turn("Blocked: missing registry"), undefined);
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "user", prompt: "Resume with the existing commit" });
-    const evidence = "portal access denied in regression test".padEnd(500, "x");
+    const evidence = "portal access denied in regression test".padEnd(1000, "x");
     const next = await h.turn("Handoff: " + evidence);
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));

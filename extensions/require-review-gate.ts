@@ -308,9 +308,10 @@ const numbered = (items: string[]) => items.map((p, i) => `${i + 1}. ${p}`).join
 const nextSteps = (steps: string[]) =>
   `Next steps, highest priority first:\n${numbered(steps)}`;
 
+const HANDOFF_MAX_LENGTH = 1000;
 const HANDOFF_FORMAT =
   "Reply with one of these two lines:\n" +
-  "Handoff: <successful outcome and check results, max 500 characters>\n" +
+  `Handoff: <successful outcome and check results, max ${HANDOFF_MAX_LENGTH} characters>\n` +
   "Blocked: <what prevents completion>";
 
 const MISSING_REQUIREMENTS =
@@ -918,8 +919,8 @@ export default function (pi: ExtensionAPI) {
     if (/^Blocked\s*:/i.test(text)) return;
     const handoff = /^Handoff\s*:\s*(.+)$/is.exec(text)?.[1];
     const length = handoff ? [...handoff].length : 0;
-    if (!handoff || length > 500) {
-      const reason = handoff ? `Shorten your handoff from ${length} to 500 characters or fewer. `
+    if (!handoff || length > HANDOFF_MAX_LENGTH) {
+      const reason = handoff ? `Shorten your handoff from ${length} to ${HANDOFF_MAX_LENGTH} characters or fewer. `
         : committed ? "Commit recorded. " : "";
       const content = reason + HANDOFF_FORMAT;
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",

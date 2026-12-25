@@ -307,7 +307,7 @@ sections. Pi includes only that requirement’s map in
 Trace additional callers and overrides as needed.
 
 Run focused checks and commit any changes. On success, start the final reply with
-`Handoff:` and summarize the outcome and check results in up to 500 characters.
+`Handoff:` and summarize the outcome and check results in up to 1,000 characters.
 Use the same format when existing behavior already meets the requirement.
 
 ```text
