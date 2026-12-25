@@ -116,8 +116,8 @@ export default function (pi: ExtensionAPI) {
 
   const nudge = (attempt: number, max: number, error: string | undefined) =>
     `Auto-recover: Kilo retries exhausted${error ? ` (${clip(error, 200)})` : ""} ` +
-    `(recovery ${attempt} of ${max}). Check the active contract if present and run git status. ` +
-    `Resume the next unfinished step. If done, end the turn.`;
+    `(recovery ${attempt} of ${max}). Check active contract. Run git status. ` +
+    `Resume unfinished work. Stop if complete.`;
 
   const recover = (mine: Pending, attempt: number, max: number, error: string | undefined) => {
     if (pending !== mine) return;

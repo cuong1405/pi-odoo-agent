@@ -538,8 +538,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_migration", "Rehearse an addon upgrade on isolated data",
-    "Use odoo_migration for upgrade rehearsals. Keep the same addons in order.",
-    "Within this Odoo version, prepare installs the pinned task base on a clean upgrade database, commits your fixtures and snapshots it. Upgrade restores that snapshot and runs current code. Check asserts outcomes on the upgraded database. After fixes repeat upgrade and check. Prepare again only to change fixtures.", {
+    "Rehearse upgrades with odoo_migration. Preserve addon order.",
+    "Same Odoo version only. Prepare installs pinned base and snapshots fixtures. Upgrade restores snapshot and applies current code. Check asserts results. After fixes repeat upgrade and check. Prepare again only for new fixtures.", {
     action: StringEnum(["prepare", "upgrade", "check"], { description: "Run prepare, upgrade, then check." }),
     code: option("Required for prepare and check. Omit for upgrade. Trusted ORM Python with env as superuser. Seed records in prepare. Assert and print results in check. No explicit commits or external effects. Up to 32000 characters."),
   });
@@ -558,7 +558,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_test", "Run Odoo addon tests",
-    "Use odoo_test for one affected test or class. Batch related methods from the same class.",
+    "Target one class with odoo_test. Batch related methods.",
     "Run focused tests on the task database. Stop odoo_server first.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository." }),
     selector: Type.String({ minLength: 1, description: "Python, HTTP or tours: :TestLoan or :TestLoan.test_a,:TestLoan.test_b. HOOT: hoot/web[@web/core] or sibling test paths in brackets." }),
@@ -568,8 +568,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   });
 
   operation("odoo_shell", "Inspect records, prepare fixtures or check access",
-    "Pass a user XML ID to odoo_shell for access checks. Default is superuser.",
-    "Run trusted Python in a fresh unsandboxed Odoo ORM shell. Use env and print results. Changes roll back on exit. Use env.cr.commit() only for intended fixtures. Avoid file changes and external effects.", {
+    "Access checks require a user XML ID in odoo_shell. Default superuser.",
+    "Unsandboxed Odoo ORM shell. Trusted Python only. Use env and print. Changes roll back on exit. Commit only intended fixtures. Never change files or trigger external effects.", {
     code: Type.String({ description: "Python script up to 32000 characters. Use print(), e.g. print(env.user.company_id.name)." }),
     user: option("Non-superuser res.users XML ID for access checks. Omit or leave empty to run as superuser."),
     debug, log_handler: logHandler, log_level: logLevel,
@@ -627,7 +627,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_server", "Start or stop a local server for manual UI checks",
     "Stop odoo_server before shell calls, tests, database changes or verification.",
-    "Start returns the automatically assigned loopback URL. Stop with the same addons and no start options. Avoid dev modes xml and all for translation checks.", {
+    "Start returns loopback URL. Stop with same addons only. Never use xml or all dev modes for translation checks.", {
     debug, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
     max_cron_threads: Type.Optional(Type.Integer({ description: "Start only. Set zero to pause scheduled jobs." })),
     dev: Type.Optional(Type.Array(StringEnum(["access", "qweb", "reload", "xml", "replica", "all"]), {

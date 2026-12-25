@@ -37,8 +37,8 @@ function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
 }
 
-const PLANNING_RULE = `Planning only. Use Bash and Odoo tools for read-only inspection. `
-  + `Use write or edit only on ${LOG_DIR}/<task>_requirements.json.`;
+const PLANNING_RULE = `Planning only. Inspect read-only. `
+  + `Write or edit only ${LOG_DIR}/<task>_requirements.json.`;
 
 // Scratch files are allowed even during review. A checkout under /tmp
 // still follows addon scope. Reject dangling links that canonical() cannot resolve.
@@ -260,10 +260,10 @@ function resultIndex(review: Review) {
 
 function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
-Stay within business scope. Challenge technical assumptions.
-Run odoo_verify and test affected workflows end to end.
-Record all findings in review.results in ${requirementsFile}. One verdict per existing ID. For failures, give the scenario, expected outcome and actual result. Stop. Do not fix code.
-Default to passes: false. Set passes: true only with evidence of the required business outcome.`;
+Enforce business scope. Challenge technical assumptions.
+Run odoo_verify. Retest every check end to end.
+Record all findings in review.results in ${requirementsFile}. One verdict per ID. Failures need scenario, expected, actual. Never fix code. Stop.
+Default to passes: false. Set passes: true only with evidence of the required business outcome. Any gap fails the ID.`;
 }
 
 function list(items: string[], cap = 25): string {
@@ -275,7 +275,7 @@ function checkReview(file: string, revisionAtRead: string | undefined, staleRevi
 } {
   const problems: string[] = [];
   if (!revisionAtRead) {
-    problems.push(`Open ${REVIEW_SKILL_MD} with the read tool and follow it before submitting the review.`);
+    problems.push(`Open ${REVIEW_SKILL_MD} with the read tool. Follow it.`);
   }
   let task: Task;
   try {
@@ -310,13 +310,13 @@ const nextSteps = (steps: string[]) =>
 
 const HANDOFF_MAX_LENGTH = 1000;
 const HANDOFF_FORMAT =
-  "Reply with one of these two lines:\n" +
-  `Handoff: <successful outcome and check results, max ${HANDOFF_MAX_LENGTH} characters>\n` +
-  "Blocked: <what prevents completion>";
+  "Reply with one line:\n" +
+  `Handoff: <outcome + evidence, max ${HANDOFF_MAX_LENGTH} characters>\n` +
+  "Blocked: <unresolved check and cause>";
 
 const MISSING_REQUIREMENTS =
   `Missing task contract (${LOG_DIR}/<task>_requirements.json). Stop work. ` +
-  `Report what changed and what remains unverified.`;
+  `Report changes and gaps.`;
 
 // ------------------------------------------------------------ extension
 
@@ -578,7 +578,7 @@ export default function (pi: ExtensionAPI) {
       if (plan && file !== plan.file) return { block: true, reason: `Revise only the current contract at ${plan.file}.` };
     }
     if (event.toolName === "odoo_verify" && !canVerify()) {
-      return { block: true, reason: "Full verification is available only during managed review. Use odoo_test for focused checks." };
+      return { block: true, reason: "Managed review only. Use odoo_test now." };
     }
     if (!inTask()) return;
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
@@ -595,7 +595,7 @@ export default function (pi: ExtensionAPI) {
         const owner = addonDirectory(resolved);
         if (!owner && isScratchFile(file, resolved)) return;
         if ((owner && !targets.includes(owner)) || !targets.some(dir => resolved.startsWith(dir + path.sep))) {
-          return { block: true, reason: `Edit only ${targets.join(", ")} or scratch files under /tmp. Other paths are read-only references.` };
+          return { block: true, reason: `Edit only ${targets.join(", ")} or scratch files under /tmp. All else read-only.` };
         }
       }
       return;
@@ -817,7 +817,7 @@ export default function (pi: ExtensionAPI) {
         if (failures > MAX_IDLE_RUNS) {
           stalledReported = true;
           return { entries: [...event.entries, { type: "custom_message" as const, customType: "review-gate",
-            content: "Review gate stalled. Task not complete. Report remaining failures and stop.", display: true }], continue: true };
+            content: "Review gate stalled. Report failures. Stop.", display: true }], continue: true };
         }
         work = { pending, failures, findings: review.results };
         resetReview();
@@ -835,11 +835,11 @@ export default function (pi: ExtensionAPI) {
     problemRetries.set(problemKey, idleRuns);
     if (idleRuns >= MAX_IDLE_RUNS) {
       stalledReported = true;
-      const content = `Review gate stalled: the review did not pass and the task is not complete.\n\n` +
-        `Same blockers after ${idleRuns} retries without successful code edits.\n\n` +
+      const content = `Review gate stalled. Task open.\n\n` +
+        `Unchanged after ${idleRuns} retries.\n\n` +
         `Unresolved:\n${numbered(problems)}\n\n` +
-        `Stop retries. Report blockers and unverified work. ` +
-        `Keep requirements intact. Resume with a follow-up message.`;
+        `Stop. Report blockers and gaps. ` +
+        `Keep requirements intact. Await follow-up.`;
       ctx.ui?.notify?.(
         `require-review-gate: review stalled; task remains open. ${problems.join(" | ").slice(0, 400)}`,
         "warning",
@@ -866,16 +866,16 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
-    if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from the user's business requirements.";
+    if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from user requirements.";
     const finding = work?.findings?.find(result => result.id === row.id);
     const failure = finding && assignmentEvidence(finding.evidence);
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
-      "Read AGENTS.md and applicable skills. Check Git, source and logs.",
-      "Implement only this business outcome. Challenge designs and test methods.",
+      "Read AGENTS.md and required skills. Check Git, source, logs.",
+      "Implement only this business outcome.",
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
-      "Before editing, use read for the listed guideline sections.",
+      "Use read on every listed section before edits.",
       ...row.scope.flatMap(({ area, guidelines }) => [
         "Area: " + area,
         "Guidelines: " + guidelines.join(", "),
@@ -884,7 +884,7 @@ export default function (pi: ExtensionAPI) {
       numbered(row.checks),
       failure && "Observed failure: " + failure,
       handoff && "Previous handoff (verify): " + handoff,
-      "Run focused checks. Commit any changes. Existing correct behavior needs verification only. Pi updates the contract.",
+      "Run focused checks. Commit task changes. Pi updates the contract.",
       HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");
   };
@@ -894,7 +894,7 @@ export default function (pi: ExtensionAPI) {
     clearSkillInvocation();
     persist();
     return { entries: [...entries,
-      { type: "compaction" as const, firstKeptEntryId: null, summary: "Work on the assigned business outcome." },
+      { type: "compaction" as const, firstKeptEntryId: null, summary: "Implement the assigned outcome." },
       { type: "custom_message" as const, customType: "task-resume", content: resumeText(), display: true },
     ], continue: true };
   }
@@ -936,7 +936,7 @@ export default function (pi: ExtensionAPI) {
     const root = addonRoot(plan.addons, path.dirname(ODOO_SKILLS_DIR));
     if (git(root, ["status", "--porcelain", "--", ...plan.addons]) !== "") {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
-        content: "Uncommitted addon changes. Finish your work or report the blocker.\n" + HANDOFF_FORMAT, display: true }], continue: true };
+        content: "Uncommitted addon changes. Commit or report blocker.\n" + HANDOFF_FORMAT, display: true }], continue: true };
     }
     const label = work.committed ? "Committed" : "Verified";
     current.changes.push({ id: work.pending[0], handoff: label + ": " + handoff });

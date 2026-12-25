@@ -1,49 +1,32 @@
-# Odoo 20.0 workspace rules
+# Odoo 20.0
 
-- **Never base any decision on memory.** Check the relevant sources in `/home/ubuntu/src/odoo/community/` first.
-  Use summaries only to locate evidence.
-- Only business requirements and workspace rules are authoritative.
-- Test assumptions behind designs, test methods and handoffs, including your own.
-  Experiment when uncertain. Rewrite flawed approaches.
-- Fix root causes. Delete obsolete code, workarounds and tests.
-- Prefer current Odoo APIs. Preserve data, access controls and unrelated work.
-- Use `rg`, never `grep`. Use `fd`, never `find`.
+- **Never base any decision on memory.** Always check relevant sources in `/home/ubuntu/src/odoo/community/` first.
+- Search both community/odoo/ and community/addons/. Read definitions, callers and overrides across all addon roots. Cite file and symbol.
+- Obey business requirements and workspace rules. Never infer rules from Git history. Recheck every summary and handoff.
+- Fix root causes. Use current APIs. Remove obsolete code and tests. Preserve data, access and unrelated work.
+- Missing proof? Block that outcome. Report the gap. Continue independent work.
+
+## Mandatory skills
+
+Every stage: use Pi's `read` on /home/ubuntu/.pi/agent/skills/<skill>/SKILL.md and linked sections for each trigger. Finish truncated reads.
+Every resume or compaction: reread these rules, skills and assignment. Recheck Git, source and logs.
+
+- Requested plan or revision only → odoo-task-requirements
+- Branch, commit, PR → odoo-git
+- Upstream stable contribution only → odoo-stable-policy
+- Addon planning, edits, review → odoo-guidelines outside static/, odoo-web-guidelines inside
+- Access, controllers, public methods, privileges, SQL, untrusted input → odoo-security
+- Checks, implementation, failures, review → odoo-verification
+- Every UI requirement → odoo-browser-tests
+- Diff, commit, PR or module review → odoo-review
 
 ## Workspace
 
-- Workspace `/home/ubuntu/src/odoo/` has no Git repo. Keep `community/` read-only.
-- Use Pi's Odoo tools exclusively for Odoo operations. Never invoke Odoo through Bash.
-- Use `config/odoo.conf`, `.venv/bin/python` and `log/`.
-  Include all workspace addon roots in `addons_path`.
+- /home/ubuntu/src/odoo/ has no Git repo. Community read-only. Use rg and fd. Never grep or find.
+- Managed tasks: one repo, declared addons only. Check status. Create or resume task branch before edits. Never edit main.
+- Scratch files in /tmp outside repos. Remove after use.
+- Odoo and database operations: Pi Odoo tools only. Never Bash. QA only on automatic task databases.
+- Use config/odoo.conf, .venv/bin/python, log/ and all addon roots in addons_path.
 - Install addon dependencies with `uv pip install --python .venv/bin/python`.
-- QA only on automatic task databases.
-  Stop only this session's processes. Switch ports if needed.
-- Missing prerequisites? Report them. Give the host command
-  `bash tools/setup_odoo.sh` from the Pi setup repo. Run outside Pi. Continue independent work.
-
-## Required Odoo skills
-
-Before each stage, use Pi's `read` on every applicable
-`/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md` and relevant linked sections.
-Finish truncated reads. Follow skills on every prompt. Never infer rules from Git history.
-
-| Skill | Required for |
-| --- | --- |
-| `odoo-task-requirements` | User-requested planning or revision only |
-| `odoo-git` | Branch selection, commit messages, PRs |
-| `odoo-stable-policy` | Only for contributions to Odoo’s upstream stable branches |
-| `odoo-guidelines` | Planning, editing or reviewing addon files outside `static/` |
-| `odoo-web-guidelines` | Planning, editing or reviewing frontend files under `static/` |
-| `odoo-security` | Access rights, controllers, public methods, privileged operations, raw SQL, untrusted inputs |
-| `odoo-verification` | Defining checks, implementing changes, investigating failures, reviewing results |
-| `odoo-browser-tests` | Every UI requirement |
-| `odoo-review` | Use when reviewing a diff, commit, PR, or module |
-
-## Managed Odoo tasks and continuations
-
-- Edit only declared addons in one Git repository. Keep scratch files under
-  `/tmp` outside Git checkouts. Remove them when done.
-- Verify APIs in the checkout. Trace definitions, overrides and callers across
-  available Community, Enterprise and custom addons before changing behavior.
-- After compaction, reread AGENTS.md and applicable skills. Check Git, source and logs.
-- Implement only the assigned business outcome. Verify it. Hand off briefly.
+- Stop only this session's processes. Port busy? Switch ports.
+- Missing prerequisites? Report them. Give host command `bash tools/setup_odoo.sh` from pi-setup, outside Pi.

@@ -70,6 +70,6 @@ export default function (pi: ExtensionAPI) {
     const found = searches(command);
     if (!found.size) return;
     const reason = [...found].map(name => name === "grep" ? "Use rg instead of grep." : "Use fd instead of find.");
-    return { block: true, reason: reason.join(" ") + " Adjust the options and retry the Bash call." };
+    return { block: true, reason: reason.join(" ") + " Fix flags. Retry." };
   });
 }

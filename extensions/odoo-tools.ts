@@ -9,8 +9,8 @@ const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(c
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
   "Pass absolute addon directories in addons.",
-  "Pass only the selected action's options in args. Omit empty args.",
-  "Per requirement, verify the affected behavior with focused unit or integration tests. Defer browser tests unless needed for diagnosis.",
+  "Only selected options in args. Omit empty args.",
+  "Per requirement, verify the affected behavior with focused unit or integration tests. UI requires odoo-browser-tests.",
 ].join("\n");
 
 const separator = /^[;&|()\n]$/;
@@ -97,11 +97,11 @@ export default function (pi: ExtensionAPI) {
     const tool = nativeInvocation(event.input.command, ctx.cwd);
     if (!tool) return;
     if (tool === "setup") {
-      return { block: true, reason: "Verification setup runs outside Pi. See the README prerequisites for bash tools/setup_odoo.sh." };
+      return { block: true, reason: "Run bash tools/setup_odoo.sh on host, outside Pi." };
     }
     return {
       block: true,
-      reason: tool !== "unknown" ? "Use " + tool + " for this operation." : "No matching addon operation. Use the tool descriptions or inspect the checkout with read.",
+      reason: tool !== "unknown" ? "Use " + tool + " for this operation." : "No matching addon operation. Inspect source with read.",
     };
   });
 }
