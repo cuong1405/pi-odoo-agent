@@ -2021,7 +2021,7 @@ test("host revision reopens changed IDs, preserves pin and rejects stale migrati
     assert.deepEqual(h.entries.at(-1).data.work.pending,["2","3"]);
     assert.match(h.messages.at(-1).content,/Requirement #2/);
     await h.emit("before_agent_start",{messageType:"custom",message:h.messages.at(-1)});
-    const tool = (toolName,action,isError=false,code="assert env.company.active") =>
+    const tool = (toolName,action,isError=false,code=action==="prepare" ? "env['res.partner'].create({'name':'Fixture'})" : "assert env.company.active") =>
         h.emit("tool_result",{toolName,input:{addons:h.task.addons,action,code},isError});
     const migration = (...args)=>tool("odoo_migration", ...args);
     const done = ()=>h.turn("Handoff: passed");
@@ -2063,4 +2063,25 @@ test("Gemini gets one correction for a fabricated search budget", async t => {
     assert.equal(await h.turn("Blocked: HTTP 429 quota exhausted"),undefined);
     assert.match((await h.turn(claim)).entries[0].content,/Gemini search limits/);
     assert.equal(await h.turn(claim),undefined);
+});
+
+test("Gemini formatting failures never advance a pinned upgrade or validate a printed marker", async t => {
+    const h=await harness(t,{planning:true,configureTask:task=>{task.requirements[0].proof="pinned-upgrade";}});
+    h.ctx.model={provider:"gemini-web"};
+    await h.turn();
+    const input={addons:h.task.addons,action:"prepare",code:"env = env\nprint('prepare_fixture_20_0_1_0_0_ready')"};
+    assert.match((await h.emit("tool_call",{toolName:"odoo_migration",input})).reason,/Empty fixture/);
+    const result=(action,code,isError=false)=>h.emit("tool_result",{toolName:"odoo_migration",input:{...input,action,code},isError});
+    await result("prepare",input.code);
+    await result("upgrade");
+    await result("check","assert env.company.active");
+    assert.match((await h.turn("Handoff: ready")).entries[0].content,/rejected/);
+    const claim="Blocked: Previous assistant response was not a valid Pi JSON object (it contained plain prose), and the Pi migration workflow was not completed before the turn ended.";
+    assert.match((await h.turn(claim)).entries[0].content,/prepare/);
+    await result("prepare","env['res.partner'].create({'name':'Fixture'})");
+    assert.match((await h.turn(claim)).entries[0].content,/upgrade on the prepared snapshot/);
+    assert.equal(await h.turn(claim),undefined);
+    await result("upgrade",undefined,true);
+    assert.equal(await h.turn("Blocked: snapshot restore failed"),undefined);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes,[]);
 });

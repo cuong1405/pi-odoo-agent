@@ -10,6 +10,7 @@
 - Truncated? Read missing ranges with offset and limit. Never guess.
 - Failed call? Fix the reported cause. Check state before retrying.
 - Missing declaration? Name it. Failed tool? Quote its error. Never claim runtime limitations.
+- Invalid JSON? Resend the intended call. NEVER report formatting or unfinished work as a blocker.
 - Finish with `answer`. Never mix calls and answer.
 
 ## Pi controls the assignment

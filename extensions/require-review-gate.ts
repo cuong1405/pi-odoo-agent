@@ -326,6 +326,14 @@ type TaskLifecycle =
   | { status: "complete"; file: string; reviewDigest: string }
   | { status: "reopened"; file: string; staleReviews: string[] };
 
+// A printed readiness marker cannot establish a populated upgrade fixture.
+function hasFixtureCode(code = "") {
+  return code.split("\n").some(line => {
+    const statement = line.trim();
+    return statement && !/^(?:#|pass\b|env\s*=\s*env\b|print\s*\(|assert\b)/.test(statement);
+  });
+}
+
 interface Work {
   pending: string[];
   handoff?: string;
@@ -356,12 +364,15 @@ export default function (pi: ExtensionAPI) {
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let challengedRuntime = false;
+  let blockerRetries = 0;
+  let failedTool = false;
   // Accept only live tool results. Never derive proof from Gemini's text or a log path.
   let proof: { prepared?: boolean; upgraded?: string; checked?: string; tested?: string; verified?: string } = {};
   let proofRetries = 0;
   const clearProof = () => {
     proof = {};
-    proofRetries = 0;
+    proofRetries = blockerRetries = 0;
+    failedTool = false;
     challengedRuntime = false;
   };
   const evidenceRule = (row: Requirement) => {
@@ -631,6 +642,14 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason: "Managed review only. Use odoo_test now." };
     }
     if (!inTask()) return;
+    if (event.toolName === "odoo_migration" && !dispatch && !trackRequirementsWrites) {
+      const input = event.input as { action?: string; code?: string };
+      const pinned = acceptedPlan?.requirements.some(row => row.proof === "pinned-upgrade" &&
+        (reviewRequested || row.id === work?.pending[0]));
+      if (pinned && input.action === "prepare" && !hasFixtureCode(input.code)) {
+        return { block: true, reason: "Empty fixture. Seed real records with ORM. Print IDs and expected values. Retry prepare." };
+      }
+    }
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
       const dir = plan.addons[0];
       feature.begin(existsSync(dir) ? dir : path.dirname(dir));
@@ -692,6 +711,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", async (event, ctx) => {
     if (!inTask()) return;
+    failedTool = event.isError === true;
     if (plan?.base && acceptedPlan && !dispatch && !trackRequirementsWrites &&
         ["odoo_migration", "odoo_test", "odoo_verify"].includes(event.toolName)) {
       const input = event.input as { addons?: string[]; action?: string; code?: string };
@@ -701,7 +721,7 @@ export default function (pi: ExtensionAPI) {
         if (event.toolName === "odoo_migration") {
           proof.checked = undefined;
           if (input.action === "prepare") {
-            proof.prepared = !event.isError;
+            proof.prepared = !event.isError && hasFixtureCode(input.code);
             proof.upgraded = undefined;
           } else if (input.action === "upgrade") {
             proof.upgraded = proof.prepared && !event.isError ? revision() : undefined;
@@ -1000,7 +1020,24 @@ export default function (pi: ExtensionAPI) {
     if (event.message?.role !== "assistant") return;
     const text = event.message.content.map(part => part.type === "text" ? part.text : "").join("\n").trim();
     if (event.toolResults.length && !committed) return;
+    const row = acceptedPlan?.requirements.find(item => item.id === work?.pending[0]);
     if (/^Blocked\s*:/i.test(text)) {
+      const protocol = /(?:assistant response|Pi JSON|plain prose|response format|turn ended)/i.test(text);
+      const incomplete = row?.proof === "pinned-upgrade" ? proof.checked !== revision()
+        : row?.proof === "focused-test" && proof.tested !== revision();
+      if (ctx.model?.provider === "gemini-web" && !failedTool && (protocol || incomplete) &&
+          !/\b(?:EACCES|ENOENT|permission denied|exit code|traceback|HTTP \d{3}|missing declaration|user decision)\b/i.test(text)) {
+        if (++blockerRetries > 2) return;
+        const next = row?.proof !== "pinned-upgrade" ? (row ? evidenceRule(row) : "")
+          : !proof.prepared ? "Run odoo_migration prepare. Seed actual ORM fixtures. Print IDs and values."
+          : proof.upgraded !== revision() ? "Run odoo_migration upgrade on the prepared snapshot."
+          : proof.checked !== proof.upgraded ? "Run odoo_migration check. Assert outcomes and print observations."
+          : "Check remaining acceptance criteria.";
+        return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+          content: "Pi decoded your answer. Prior results stand. Never report formatting or unfinished work as a blocker. " + next +
+            " Send the next safe call. Never repeat successful writes. Cite an actual failure or missing prerequisite to stop.",
+          display: true }], continue: true };
+      }
       // Correct confusion about the web UI once. Never retry a failed operation here.
       if (ctx.model?.provider === "gemini-web" && !challengedRuntime &&
           /(?:tool|search|call).{0,40}(?:budget|limit|quota).{0,30}(?:exhausted|reached|spent|used up)/i.test(text) &&
@@ -1028,7 +1065,6 @@ export default function (pi: ExtensionAPI) {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content, display: true }], continue: true };
     }
-    const row = acceptedPlan?.requirements.find(item => item.id === work?.pending[0]);
     if (row?.proof && (row.proof === "pinned-upgrade" ? proof.checked : proof.tested) !== revision()) {
       const retry = ++proofRetries <= 2;
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
