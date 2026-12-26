@@ -18,7 +18,6 @@ test("Gemini Auto receives one isolated screenshot and must return a verdict", a
     let text = "## Answer\nYES - form visible";
     const modelRegistry = {
         find: (provider, id) => ({ provider, id, input: ["text"] }),
-        hasConfiguredAuth: () => true,
         async complete(model, context) {
             assert.equal(model.provider + "/" + model.id, "gemini-web/gemini-auto");
             assert.equal(context.messages.length, 2);

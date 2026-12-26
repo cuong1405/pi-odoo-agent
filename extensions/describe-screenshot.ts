@@ -82,7 +82,7 @@ export default function (pi: ExtensionAPI) {
       const data = (await readFile(imagePath)).toString("base64");
 
       const model = ctx.modelRegistry.find("gemini-web", "gemini-auto");
-      if (!model || !ctx.modelRegistry.hasConfiguredAuth(model)) throw new Error("Configure gemini-web/gemini-auto.");
+      if (!model) throw new Error("Configure gemini-web/gemini-auto.");
       const timeout = AbortSignal.timeout(PER_MODEL_TIMEOUT_MS);
       const result = await ctx.modelRegistry.complete(
         { ...model, input: ["text", "image"] },
