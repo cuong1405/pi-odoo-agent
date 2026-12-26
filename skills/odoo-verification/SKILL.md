@@ -3,11 +3,6 @@ name: odoo-verification
 description: Verify Odoo 20 business outcomes, tests, access and upgrades.
 ---
 
-# Every failure
-
-- STOP. Read full error and log. Locate first cause. Use rg. Read failing Community lines, definition, callers and matching guidelines.
-- Verify imports, arguments and state. Fix cause. Retry focused operation. New failure? Repeat. NEVER guess.
-
 # Write tests
 
 - Automate repeated workflows. Cover addon defaults, computes, methods and overrides. Skip ordinary ORM behavior and dependency assertions.
