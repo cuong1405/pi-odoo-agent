@@ -13,6 +13,9 @@ export default function geminiWeb(pi: ExtensionAPI) {
     return { messages: messages.map(message => {
       if (message.role !== "system" || !message.sections) return message;
       const sections = { ...message.sections };
+      if (sections.preamble === "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.") {
+        sections.preamble = "You are Gemini Web behind a gateway. Pi runs separately on the VPS. Only Pi can access the workspace and execute declared tools.";
+      }
       if (sections.tools?.endsWith("Additional tools may be available.")) delete sections.tools;
       if (sections.docs?.startsWith("Pi documentation (read only when")) delete sections.docs;
       if (sections.rules) sections.rules = sections.rules.replace(
@@ -39,7 +42,7 @@ export default function geminiWeb(pi: ExtensionAPI) {
       if (message.role !== "custom" || message.customType !== "task-resume" ||
           typeof message.content !== "string" || !handoff.test(message.content)) return message;
       return { ...message, content: message.content.replace(handoff, [
-        "Pi executes calls on the VPS. Ignore Gemini’s native tools. Use calls until verified or blocked.",
+        "Send JSON calls through the gateway. Pi executes on the VPS. NEVER block on lack of direct access.",
         '{"answer":"Handoff: <outcome + evidence, max $1 characters>"}',
         '{"answer":"Blocked: <unresolved check and cause>"}',
         "Choose one final answer. Replace placeholders. Cite failed tools and exact errors.",

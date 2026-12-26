@@ -18,6 +18,11 @@ test("Gemini projections isolate sessions and compactions without editing saved 
   assert.deepEqual(projected.sections,{rules:"Keep me."});
   assert.deepEqual(projected.toolsAdded,system.toolsAdded);
   assert.ok(system.sections.tools);
+  const project = preamble => hooks.context_with_system({messages:[{role:"system",sections:{preamble}}]},ctx).messages[0].sections.preamble;
+  const role = project("You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.");
+  assert.match(role, /Gemini Web behind a gateway.*Pi runs separately.*Only Pi/);
+  assert.doesNotMatch(role, /running inside pi/);
+  assert.equal(project("Custom role"), "Custom role");
   const messages = [{role:"custom",customType:"auto-recover"}, {role:"assistant",stopReason:"error"}, {role:"user"}];
   assert.deepEqual(hooks.context({messages},ctx).messages, [messages[2]]);
   assert.equal(messages.length, 3);
