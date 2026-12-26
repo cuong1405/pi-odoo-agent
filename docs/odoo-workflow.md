@@ -25,7 +25,7 @@ The sandbox mounts `/home/ubuntu/.pi` and `/home/ubuntu/src/odoo`, so a symlink 
 repo would dangle inside it. The agent can edit both locations (read-write mounts), so after a
 session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGENTS.md /home/ubuntu/src/odoo/AGENTS.md`.
 
-`describe_screenshot` tries `kilo/nvidia/nemotron-3.5-super-vl:free` first,
+`describe_screenshot` tries `zai-free/glm-4.6v-flash`, then `kilo/nvidia/nemotron-3.5-super-vl:free`,
 then `codex-lb/gpt-6.2-sol`. Configure the image-capable `codex-lb` model
 and credentials in Pi's model registry. Override the order with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
@@ -358,9 +358,13 @@ own `test_repo` database and requires that name to be free.
 node --test --test-name-pattern='bounded review with native' tests/require-review-gate.test.mjs
 ```
 
-## Kilo recovery
+## Kilo and Z.ai recovery
 
-`auto-recover` resumes Kilo sessions after Pi's own retries finish.
+`auto-recover` resumes Kilo and Z.ai sessions after Pi's own retries finish.
+For `zai-free`, register `glm-4.7-flash`, `glm-4.5-flash` or `glm-4.6v-flash`
+in Pi. Request throttling (1302), overload (1305) and transient network errors
+use the shorter waits of 60, 120 and 240 seconds. Recovery keeps the selected model.
+
 Kilo's [gateway implementation](https://github.com/Kilo-Org/cloud/pull/8456) uses
 a shared hourly quota per signed-in account. The extension handles the signed-in
 quota response by retrying every 10 minutes for up to 7 attempts (70 minutes of
@@ -371,10 +375,10 @@ Other transient Kilo errors get waits of 60, 120, and 240 seconds.
 All sessions resume directly without checking token usage or compacting context.
 Invalid requests, authentication, and billing errors
 stop immediately. A new run, model change, or session shutdown cancels pending
-recovery. A successful Kilo response or new user prompt resets both retry counts.
+recovery. A successful response or new user prompt resets both retry counts.
 Recovery runs in interactive and RPC sessions.
 
-The host installer includes `git:github.com/Kilo-Org/kilo-pi-provider`. The recovery extension warns at startup if Pi has no
+The host installer includes `git:github.com/Kilo-Org/kilo-pi-provider`. The recovery extension warns outside Z.ai Free sessions if Pi has no
 Kilo provider registered. Use
 `PI_AUTO_RECOVER=0` to disable recovery, or `PI_AUTO_RECOVER_MAX` and
 `PI_AUTO_RECOVER_COOLDOWN_S` to adjust the shorter waits.

@@ -1,9 +1,9 @@
 /**
- * Resume Kilo sessions after Pi's own retry loop settles. Kilo's signed-in free-model
+ * Resume Kilo and Z.ai Free sessions after Pi's own retry loop settles. Kilo's signed-in free-model
  * allowance uses an hourly account window. The rejection provides no reset time.
  * Check every ten minutes for up to seventy minutes.
  *
- * Other transient Kilo errors keep the shorter backoff.
+ * Z.ai overloads and other transient errors keep the shorter backoff.
  * Resume with a custom message so require-review-gate keeps its current review stage.
  *
  * This extension uses the official Kilo Pi provider. PI_AUTO_RECOVER_MAX and
@@ -15,6 +15,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const CUSTOM_TYPE = "auto-recover";
 const STATUS_KEY = "auto-recover";
 const KILO_PROVIDER = "kilo";
+const ZAI_PROVIDER = "zai-free";
+const ZAI_MODELS = new Set(["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"]);
+
+function retryableZaiError(error: string): boolean {
+  // Z.ai also returns HTTP 429 for billing failures. Prefer its specific code.
+  const code = error.match(/["']?code["']?\s*:\s*["']?(\d{4})\b/i)?.[1];
+  if (code) return code === "1302" || code === "1305";
+  return /\b(?:408|429|500|502|503|504|ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b|temporarily overloaded|rate limit reached|timed? ?out|fetch failed|connection error/i.test(error);
+}
+
 const KILO_INSTALL = "pi install git:github.com/Kilo-Org/kilo-pi-provider";
 const HOURLY_RETRY_S = 600;
 const HOURLY_MAX_RECOVERIES = 7;
@@ -62,6 +72,9 @@ const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8);
 interface Pending {
   timer: ReturnType<typeof setTimeout>;
   ctx: ExtensionContext;
+  provider: string;
+  modelId: string;
+  label: string;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -114,8 +127,8 @@ export default function (pi: ExtensionAPI) {
     lastError = undefined;
   };
 
-  const nudge = (attempt: number, max: number, error: string | undefined) =>
-    `Auto-recover: Kilo retries exhausted${error ? ` (${clip(error, 200)})` : ""} ` +
+  const nudge = (label: string, attempt: number, max: number, error: string | undefined) =>
+    `Auto-recover: ${label} retries exhausted${error ? ` (${clip(error, 200)})` : ""} ` +
     `(recovery ${attempt} of ${max}). Check active contract. Run git status. ` +
     `Resume unfinished work. Stop if complete.`;
 
@@ -125,7 +138,7 @@ export default function (pi: ExtensionAPI) {
     const ctx = mine.ctx;
     clearStatus(ctx);
     try {
-      if (ctx.model?.provider !== KILO_PROVIDER || !ctx.isIdle()) return;
+      if (ctx.model?.provider !== mine.provider || ctx.model.id !== mine.modelId || !ctx.isIdle()) return;
     } catch {
       return; // the context belongs to a replaced session
     }
@@ -133,7 +146,7 @@ export default function (pi: ExtensionAPI) {
       pi.sendMessage(
         {
           customType: CUSTOM_TYPE,
-          content: nudge(attempt, max, error),
+          content: nudge(mine.label, attempt, max, error),
           display: true,
           details: { attempt, max, error: error ? clip(error, 500) : undefined },
         },
@@ -146,7 +159,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     reset(ctx);
-    if (!ctx.modelRegistry.getProvider(KILO_PROVIDER)) {
+    if (ctx.model?.provider !== ZAI_PROVIDER && !ctx.modelRegistry.getProvider(KILO_PROVIDER)) {
       const warning = `Kilo provider is unavailable. Run \`${KILO_INSTALL}\` or enable it in pi config, then reload Pi.`;
       if (ctx.hasUI) tell(ctx, warning, "warning");
       else console.warn(`auto-recover: ${warning}`);
@@ -177,7 +190,7 @@ export default function (pi: ExtensionAPI) {
       lastError = message.errorMessage?.trim() || "unknown provider error";
     } else {
       lastError = undefined;
-      if (message.provider === KILO_PROVIDER && message.stopReason !== "aborted") resetAttempts();
+      if (message.stopReason !== "aborted" && [KILO_PROVIDER, ZAI_PROVIDER].includes(message.provider)) resetAttempts();
     }
     return undefined;
   });
@@ -197,14 +210,17 @@ export default function (pi: ExtensionAPI) {
     lastProvider = undefined;
     if (event.aborted) return;
     const model = ctx.model;
-    if (model?.provider !== KILO_PROVIDER || (provider && provider !== KILO_PROVIDER)) return;
+    if (!model || (provider && provider !== model.provider)) return;
+    const kilo = model.provider === KILO_PROVIDER;
+    if (!kilo && (model.provider !== ZAI_PROVIDER || !ZAI_MODELS.has(model.id))) return;
+    const label = kilo ? "Kilo" : "Z.ai Free";
     // No outcome means the run ended without reaching the boundary (a thrown error): fall back
     // to the last assistant message.
     const failed = outcome === "error" || (outcome === undefined && error !== undefined);
     if (!failed) return;
     if (ctx.mode === "print" || ctx.mode === "json") return; // nothing would wait for the timer
 
-    if (error && KILO_ANONYMOUS_LIMIT.test(error)) {
+    if (kilo && error && KILO_ANONYMOUS_LIMIT.test(error)) {
       tell(ctx, "Kilo's signed-out quota is exhausted. Run /login kilo or wait for the reset, then send a prompt.", "warning");
       return;
     }
@@ -213,8 +229,9 @@ export default function (pi: ExtensionAPI) {
       tell(ctx, `not recovering, the error looks permanent (${why}). Fix it and send a prompt.`, "error");
       return;
     }
-    const freeModel = model.cost.input === 0 && model.cost.output === 0;
-    const hourly = !!error && (KILO_HOURLY_LIMIT.test(error) || (freeModel && KILO_BARE_RATE_LIMIT.test(error)));
+    if (!kilo && !retryableZaiError(error ?? "")) return;
+    const freeModel = kilo && model.cost.input === 0 && model.cost.output === 0;
+    const hourly = kilo && !!error && (KILO_HOURLY_LIMIT.test(error) || (freeModel && KILO_BARE_RATE_LIMIT.test(error)));
     const kind = hourly ? "hourly" : "transient";
     const max = hourly ? HOURLY_MAX_RECOVERIES : maxRecoveries;
     if (attempts[kind] >= max) {
@@ -230,7 +247,10 @@ export default function (pi: ExtensionAPI) {
 
     const attempt = ++attempts[kind];
     const waitS = hourly ? HOURLY_RETRY_S : Math.min(baseWaitS * 2 ** (attempt - 1), MAX_WAIT_S);
-    const mine: Pending = { ctx, timer: setTimeout(() => recover(mine, attempt, max, error), waitS * 1000) };
+    const mine: Pending = {
+      ctx, provider: model.provider, modelId: model.id, label,
+      timer: setTimeout(() => recover(mine, attempt, max, error), waitS * 1000),
+    };
     pending = mine;
     try {
       if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, `recovering at ${clock(Date.now() + waitS * 1000)}`);
@@ -240,7 +260,7 @@ export default function (pi: ExtensionAPI) {
     const what = error ? ` (${clip(error, 200)})` : "";
     tell(
       ctx,
-      `Kilo ${hourly ? "free-model hourly limit" : "error"}${what}. Recovery ${attempt}/${max}: ` +
+      `${label} ${hourly ? "free-model hourly limit" : "error"}${what}. Recovery ${attempt}/${max}: ` +
         `waiting ${waitS}s before resuming. Send a prompt to cancel it.`,
       "warning",
     );

@@ -29,6 +29,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** [provider, modelId] in priority order. Edit to taste; entries must accept image input. */
 const DEFAULT_CHAIN: Array<[string, string]> = [
+  ["zai-free", "glm-4.6v-flash"],
   ["kilo", "nvidia/nemotron-3.5-super-vl:free"],
   ["codex-lb", "gpt-6.2-sol"],
 ];

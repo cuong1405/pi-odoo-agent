@@ -196,3 +196,49 @@ for (const event of ["before_agent_start", "session_shutdown"]) {
         assert.equal(h.messages.length, 0);
     });
 }
+
+const overloaded = '429: {"code":"1305","message":"The service may be temporarily overloaded, please try again later"}';
+for (const id of ["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"]) {
+    test(id + " resumes after overload with bounded backoff and resets after success", async t => {
+        const h = await session(t, { provider: "zai-free", installed: false });
+        h.ctx.model.id = id;
+        assert.deepEqual(h.notices, []);
+        for (const [i, wait] of [60000, 120000, 240000].entries()) {
+            await h.fail(overloaded);
+            t.mock.timers.tick(wait - 1);
+            assert.equal(h.messages.length, i);
+            t.mock.timers.tick(1);
+            assert.equal(h.messages.length, i + 1);
+            assert.match(h.messages[i].message.content, /Z\.ai Free/);
+            assert.equal(h.messages[i].options.triggerTurn, true);
+            await h.emit("before_agent_start", { messageType: "custom" });
+        }
+        await h.fail(overloaded);
+        t.mock.timers.tick(tenMinutes);
+        assert.equal(h.messages.length, 3);
+        await h.emit("message_end", { message: { role: "assistant", provider: "zai-free", stopReason: "toolUse" } });
+        await h.fail('429: {"code":1302}');
+        t.mock.timers.tick(60000);
+        assert.equal(h.messages.length, 4);
+        assert.deepEqual(h.compactions, []);
+    });
+}
+
+test("Z.ai skips billing, invalid requests, unrelated models and stale timers", async t => {
+    const h = await session(t, { provider: "zai-free" });
+    h.ctx.model.id = "glm-4.7-flash";
+    await h.fail('429: {"code":"1113"}');
+    await h.fail("401: invalid API key");
+    await h.fail("400: invalid request");
+    await h.fail(overloaded, "kilo");
+    h.ctx.model.id = "glm-4.7-flashx";
+    await h.fail(overloaded);
+    t.mock.timers.tick(tenMinutes);
+    assert.equal(h.messages.length, 0);
+    h.ctx.model.id = "glm-4.7-flash";
+    await h.fail("503: unavailable");
+    assert.match(h.notices.at(-1).message, /waiting 60s/);
+    h.ctx.model.id = "glm-4.5-flash";
+    t.mock.timers.tick(tenMinutes);
+    assert.equal(h.messages.length, 0);
+});

@@ -48,5 +48,5 @@ with `describe_screenshot` is optional.
 - [Host setup and troubleshooting](docs/odoo-workflow.md#host-setup-details)
 - [Odoo tools and examples](docs/odoo-workflow.md#running-odoo-operations)
 - [Verification](docs/odoo-workflow.md#automated-verification) and [review](docs/odoo-workflow.md#task-review)
-- [Kilo recovery](docs/odoo-workflow.md#kilo-recovery)
+- [Kilo and Z.ai recovery](docs/odoo-workflow.md#kilo-and-zai-recovery)
 - [Odoo CLI coverage](docs/odoo-cli.md)
