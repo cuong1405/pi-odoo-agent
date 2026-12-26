@@ -200,6 +200,8 @@ test("Gemini workflow deploys without provisioning Odoo or changing credentials"
     mkdirSync(join(home,"src/odoo/community"),{recursive:true});
     mkdirSync(join(agent,"extensions"),{recursive:true});
     writeFileSync(join(agent,"extensions/auto-recover.ts"),"legacy");
+    writeFileSync(join(agent,"extensions/require-review-gate.ts"),"legacy");
+    mkdirSync(join(agent,"skills/odoo-task-requirements"),{recursive:true});
     writeFileSync(join(agent,"gemini-web.key"),"fixture");
     writeFileSync(join(agent,"settings.json"),'{"custom":true}');
     const script = join(dirname(setup),"install_gemini_workflow.sh");
@@ -214,5 +216,8 @@ test("Gemini workflow deploys without provisioning Odoo or changing credentials"
     assert.deepEqual(config.enabledModels,["gemini-web/gemini-auto","gemini-web/gemini-helium"]);
     assert.equal(readFileSync(join(agent,"gemini-web.key"),"utf8"),"fixture");
     assert.equal(readFileSync(join(agent,"disabled/auto-recover.ts"),"utf8"),"legacy");
-    assert.ok(existsSync(join(agent,"extensions/require-review-gate.ts")));
+    assert.ok(existsSync(join(agent,"extensions/odoo-flow.ts")));
+    assert.ok(!existsSync(join(agent,"extensions/require-review-gate.ts")));
+    assert.ok(!existsSync(join(agent,"skills/odoo-task-requirements")));
+    assert.equal(config.compaction,undefined);
 });

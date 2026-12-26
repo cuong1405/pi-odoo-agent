@@ -1,22 +1,21 @@
 # Gemini Web → Pi → Odoo
 
-## Assignment
+Describe the outcome in a normal prompt. Questions and standalone reviews need no setup.
 
-1. Start Gemini Auto. Use `/skill:odoo-task-requirements` once to plan.
-2. Pi pins the contract, assigns one ID and supplies its checks. Gemini requests calls. Pi executes.
-3. Finish each assignment with one JSON answer. Pi checks evidence before advancing.
-4. Review all IDs independently. Run `odoo_verify`. Reject every unsupported verdict.
+1. Gemini investigates and calls `odoo_compact` alone before implementation. Pi pins HEAD or the requested ancestor. The session stores the addon list, Git base and phase.
+2. Pi uses native manual compaction. Small sessions keep their context. During work Pi handles threshold and overflow compaction normally.
+3. When implementation finishes, Pi compacts and loads the installed `odoo-review` skill. Gemini checks the original request, diff and test evidence.
+4. Findings needing edits trigger `odoo_compact` again. Fix, verify and review. Otherwise answer normally.
+
+Interruptions and provider errors stop automation. Resume with a plain prompt. Use a fresh session for unrelated work. Keep the same addon order and baseline throughout.
 
 ## Execution
 
-```json
-{"calls":[{"name":"read","arguments":{"path":"/home/ubuntu/src/odoo/AGENTS.md"}}]}
-```
-
-Wait for Pi. Read large files in ranges. Always supply absolute addon directories in contract order. Add `addons` to each argument example.
+Supply absolute addon directories in `addons` with each example. For a user-specified baseline include `base` in the first `odoo_compact` call.
 
 | Pi tool | Purpose | Arguments |
 | --- | --- | --- |
+| `odoo_compact` | Begin implementation or fix review findings. | `{}` |
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
@@ -28,26 +27,9 @@ Wait for Pi. Read large files in ranges. Always supply absolute addon directorie
 | `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
 | `odoo_source` | Check edits, lint or format Python, scaffold, count lines, preview migrations, lint JS or preview JS formatting. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
-## Proof
-
-- `focused-test` requires successful `odoo_test`.
-- `pinned-upgrade` requires successful `odoo_migration` prepare → upgrade → check. Use Python assert statements in check. Print comparisons.
-- Recheck changed code. Reload clears execution evidence. Independent review always starts with empty evidence.
-- Same version proves a module update. Fixtures prove only the simulated state. Never claim a historical install.
-- The gate checks execution and code identity. Reviewers must still inspect assertions and actual results.
-
-```json
-{"answer":"Handoff: Verified the action count and unchanged employee IDs."}
-```
-
-```json
-{"answer":"Blocked: odoo_migration prepare failed with a missing dependency."}
-```
-
 ## Recovery
 
 - Pi owns retries. Never invent limits. Keep the same task.
 - HTTP 422 means the gateway rejected the reply. Inspect the message.
 - HTTP 503 requires checking gateway health. Refresh rejected cookies privately with `sudo /opt/gemini-fastapi/login.py`.
 - HTTP 504 means the gateway timed out. Inspect its journal before resuming.
-- Host revision during implementation: preserve the old contract as `<file>.previous`. Keep base, task, addons, IDs and history. Reset review. Run `/reload` then `/resume-contract <first 16 hex digits of revised file SHA-256>`. Pi reopens changed and pending IDs. Never edit session files.

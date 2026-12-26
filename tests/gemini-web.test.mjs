@@ -23,9 +23,6 @@ test("Gemini projections isolate sessions and compactions without editing saved 
   assert.match(role, /Gemini Web behind a gateway.*Pi runs separately.*Only Pi/);
   assert.doesNotMatch(role, /running inside pi/);
   assert.equal(project("Custom role"), "Custom role");
-  const messages = [{role:"custom",customType:"auto-recover"}, {role:"assistant",stopReason:"error"}, {role:"user"}];
-  assert.deepEqual(hooks.context({messages},ctx).messages, [messages[2]]);
-  assert.equal(messages.length, 3);
   const key = () => hooks.before_provider_request({payload:{}},ctx)?.prompt_cache_key;
   const first = key();
   assert.match(first, /^pi:[a-f0-9]{64}$/);
@@ -35,26 +32,9 @@ test("Gemini projections isolate sessions and compactions without editing saved 
   const second = key();
   ctx.sessionManager.getBranch = () => [{type:"compaction",id:"review"}];
   assert.notEqual(second, key());
-  const footer = readFileSync("extensions/require-review-gate.ts", "utf8")
-    .match(/const HANDOFF_FORMAT =\s+"([^"]+)\\n"/)[1];
-  const assignment = {role:"custom",customType:"task-resume",
-    content:"Requirement #4\nReply with one line:\nHandoff: <outcome + evidence, max 1000 characters>\nBlocked: <unresolved check and cause>"};
-  for (const heading of ["Reply with one line:", footer]) {
-    const current = {...assignment, content:assignment.content.replace("Reply with one line:", heading)};
-    const user = {...current,role:"user"};
-    const result = hooks.context({messages:[current,user]},ctx).messages;
-    assert.match(result[0].content, /Requirement #4/);
-    assert.match(result[0].content, /{"answer":"Handoff: .*1000 characters>"}/);
-    assert.match(result[0].content, /{"answer":"Blocked: /);
-    assert.doesNotMatch(result[0].content, /Reply with one line/);
-    assert.equal(result[1],user);
-    assert.equal(hooks.context({messages:result},ctx).messages[0].content,result[0].content);
-  }
-  const replacement = {...assignment,content:"Revised contract. Discard prior assignments.\n"+assignment.content};
-  assert.equal(hooks.context({messages:[assignment,replacement]},ctx).messages.length,1);
   ctx.model.provider = "other";
   assert.equal(key(), undefined);
-  assert.equal(hooks.context({messages},ctx), undefined);
+  assert.equal(hooks.context, undefined);
 });
 
 test("Gemini blocks only exact retries of a failed operation", async () => {
@@ -83,8 +63,6 @@ test("Gemini blocks only exact retries of a failed operation", async () => {
   assert.equal(call("edit"),undefined);
   assert.equal(call("odoo_module",{action:"list"}),undefined);
   const cmd = {command:"git -C /repo status && git -C /repo log"};
-  assert.equal(call("bash",cmd),undefined);
-  result("bash",cmd,"STOP. Diagnose failure first. Use read",true);
   assert.equal(call("bash",cmd),undefined);
   result("edit",{},"fixed");
   assert.equal(migrate(args),undefined);

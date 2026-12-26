@@ -8,8 +8,8 @@ fall outside custom addon development.
 
 Each row describes an operation. Use the [Pi call examples](odoo-workflow.md#execution)
 with `addons`, an array of absolute module paths in one repository. The first
-contract path selects the shared `test_<module>` database. Focused operations
-may select a subset. Outside a contract the first supplied path selects the database. Native hyphens generally become
+task addon selects the shared `test_<module>` database. Focused operations
+may select a subset. Outside a task the first supplied path selects the database. Native hyphens generally become
 underscores in Pi. Brackets denote optional values and an ellipsis means one
 or more. Pi sets Odoo's `ODOO_RC` to `/home/ubuntu/src/odoo/config/odoo.conf` and uses the
 file's addon roots. Native helpers and subcommands use the same baseline.

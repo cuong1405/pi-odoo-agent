@@ -3,18 +3,15 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-// Pi loads extensions separately. Exchange the live review context over its
-// event bus, never via model inputs, persisted tool messages or module globals.
-export const REVIEW_CONTEXT = "odoo:review-context";
-export type ReviewContext = {
-  canVerify: boolean;
-  addons: string[];
-  base: string | undefined;
-  roots: Set<string>;
-};
-export type ReviewRequest = {
-  resolve?: (addons: string[], cwd: string) => ReviewContext;
-};
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+export const WORK = "odoo-work";
+export type Work = { addons: string[]; base: string; review: boolean };
+
+export function currentWork(ctx: ExtensionContext): Work | undefined {
+  const last = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === WORK);
+  return last?.type === "custom" ? (last.data as Work | null) ?? undefined : undefined;
+}
 
 export function git(root: string, args: string[]): string | undefined {
   try {

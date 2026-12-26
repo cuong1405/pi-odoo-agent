@@ -28,9 +28,10 @@ for name in ("gemini-auto", "gemini-helium"):
     })
     model_id = "gemini-web/" + name
     config["enabledModels"].append(model_id)
-    config.setdefault("compaction", {}).setdefault("modelOverrides", {})[model_id] = {
-        "reserveTokens": 16384, "keepRecentTokens": 20000,
-    }
+    # Retire only the old installer defaults. Preserve deliberate user overrides.
+    overrides = config.get("compaction", {}).get("modelOverrides", {})
+    if overrides.get(model_id) == {"reserveTokens": 16384, "keepRecentTokens": 20000}:
+        del overrides[model_id]
 
 for path, data in ((models, catalog), (settings, config)):
     backup = path.with_suffix(".json.before-gemini-workflow")

@@ -1,6 +1,6 @@
 # Pi for Odoo with Gemini Web
 
-Gemini Web selects actions. Pi runs tools on the VPS. Odoo Community supplies the source. Pi owns the contract, evidence and review.
+Gemini Web selects actions. Pi runs tools on the VPS. Odoo Community supplies the source. Pi manages context and launches review.
 
 ## Existing VPS
 
@@ -15,7 +15,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 Use `/reload` in Pi. Select `/model gemini-web/gemini-auto`. Helium is optional. Pi retains 131K local context. The gateway limits upstream replay. Screenshot checks use one isolated Gemini Auto request.
 
-Start a task with `/skill:odoo-task-requirements`. Resume an existing task with a plain message. Never replan just to resume.
+Describe the work in a normal prompt. Gemini investigates and calls `odoo_compact` before editing. Pi uses native compaction and starts `odoo-review` after implementation.
 
 - [Execution, proof and recovery](docs/odoo-workflow.md)
 - [Odoo tool coverage](docs/odoo-cli.md)

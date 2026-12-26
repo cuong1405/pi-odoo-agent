@@ -2,17 +2,10 @@ import os from "node:os";
 import path from "node:path";
 import { type ExtensionAPI, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { registerCommands } from "./odoo_tools/commands.ts";
-import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/community/skills")));
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
-const workflow = [
-  "Pass absolute addon directories in addons.",
-  "Only selected options in args. Omit empty args.",
-  "Per requirement, run focused checks. UI requires odoo-browser-tests. Upgrades require pinned prepare, upgrade, check in separate turns.",
-].join("\n");
-
 const separator = /^[;&|()\n]$/;
 
 function odooCliTool(tokens: string[], start: number) {
@@ -89,11 +82,10 @@ function resolvePath(word: string, cwd: string) {
 }
 
 export default function (pi: ExtensionAPI) {
-  const task = trackTask(pi, { workflow });
-  registerCommands(pi, task.active, checkout, logDir);
+  registerCommands(pi, checkout, logDir);
 
   pi.on("tool_call", (event, ctx) => {
-    if (!task.active() || !task.enabled() || !isToolCallEventType("bash", event)) return;
+    if (!isToolCallEventType("bash", event)) return;
     const tool = nativeInvocation(event.input.command, ctx.cwd);
     if (!tool) return;
     if (tool === "setup") {

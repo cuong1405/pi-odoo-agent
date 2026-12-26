@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { agent, ai, injection, operationInput, toolsSource, validateToolArguments } from "./task-scope.mjs";
+import { agent, ai, operationInput, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const checkout = homedir() + "/src/odoo/community";
 const source = toolsSource.replace("process.env.ODOO_SKILLS_DIR", JSON.stringify(checkout + "/skills"));
@@ -25,24 +25,8 @@ function fixture() {
         exec: () => assert.fail("Tool registration and task startup must never scan the checkout"),
     });
     const emit = (name, event) => handlers.get(name)?.(event, ctx);
-    const start = (prompt = injection, selectedTools = [...tools.keys()], customType) => {
-        const sections = { other: "preserve" };
-        emit("before_agent_start", {
-            messageType: customType ? "custom" : "user", prompt, message: { customType },
-            systemPromptOptions: { selectedTools, sections },
-        });
-        assert.equal(sections.other, "preserve");
-        return sections.odoo_workflow;
-    };
     const bash = command => emit("tool_call", { toolName: "bash", input: { command } });
-    const steer = content => {
-        emit("message_start", { message: { role: "user", content } });
-        const messages = [];
-        emit("context_with_system", { messages });
-        return messages.at(-1)?.sections;
-    };
-    emit("session_start");
-    return { tools, emit, start, bash, steer, ctx };
+    return { tools, emit, bash, ctx };
 }
 
 test("Pi serializes the Odoo tools alongside its built-ins with and without strict generation", async () => {
@@ -51,7 +35,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
     const { convertResponsesTools } = await import(new URL("./api/openai-responses-shared.js", ai));
     const root = fileURLToPath(new URL("../", import.meta.url));
     const { extensions, errors } = await loadExtensions([
-        root + "extensions/odoo-tools.ts", root + "extensions/require-review-gate.ts",
+        root + "extensions/odoo-tools.ts", root + "extensions/odoo-flow.ts",
     ], root);
     assert.deepEqual(errors, []);
     const registered = wrapRegisteredTools([...extensions[0].tools.values()], {});
@@ -291,23 +275,11 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.deepEqual(Object.keys(properties).sort(), ["action", "addons", "args"]);
         assert.deepEqual(properties.action.enum, actions);
     }
-    const section = h.start();
-    assert.match(section, /run focused checks.*pinned prepare, upgrade, check/);
-    assert.doesNotMatch(section, /odoo-review|odoo_verify/);
-    assert.doesNotMatch(section, /check-diff|action=|mode=|selector=/);
-    for (const tool of h.tools.values()) {
-        assert.doesNotMatch(tool.promptGuidelines.join(" "), /check-diff|action=|mode=|selector=/);
-    }
-    assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
-    for (const custom of ["task-resume", "review-gate"]) {
-        assert.equal(h.start("", undefined, custom), section);
-        assert.equal(h.bash("odoo-bin -u demo").block, true);
-    }
 });
 
 test("Odoo skills refer to registered tools", () => {
     const { tools } = fixture();
-    for (const file of ["browser-tests", "task-requirements", "verification"].map(
+    for (const file of ["browser-tests", "verification"].map(
         skill => `skills/odoo-${skill}/SKILL.md`,
     )) {
         const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -319,7 +291,6 @@ test("Odoo skills refer to registered tools", () => {
 
 test("recognized Odoo launches redirect to their operation without a search", () => {
     const h = fixture();
-    h.start();
     for (const [command, expected] of [
         ["python3 -B ~/src/odoo/community/odoo-bin shell -d test_demo", "odoo_shell"],
         ["printf 'print(env.user)' | python3 -B community/odoo-bin shell -d test_demo", "odoo_shell"],
@@ -390,7 +361,6 @@ test("recognized Odoo launches redirect to their operation without a search", ()
 
 test("source inspection and unrelated scripts have no discovery prerequisite", () => {
     const h = fixture();
-    h.start();
     for (const command of [
         "git grep 'odoo-bin shell' -- addons",
         "rg 'test_.*' ~/src/odoo/log/suite.log",
@@ -403,36 +373,4 @@ test("source inspection and unrelated scripts have no discovery prerequisite", (
     for (const toolName of ["read", "edit", "write"]) {
         assert.equal(h.emit("tool_call", { toolName, input: { path: "/tmp/task_report.py" } }), undefined);
     }
-});
-
-test("ordinary prompts, disabled tools and unrelated continuations stay quiet", () => {
-    const h = fixture();
-    for (const prompt of ["Review this Odoo addon", "/skill:odoo-task-requirements", injection.replace("odoo-task-requirements", "odoo-review")]) {
-        assert.equal(h.start(prompt), undefined);
-        assert.equal(h.bash("odoo-bin shell"), undefined);
-    }
-    assert.equal(h.start(injection, []), undefined);
-    assert.equal(h.bash("odoo-bin shell"), undefined);
-    h.start();
-    assert.equal(h.start("", undefined, "other"), undefined);
-    assert.equal(h.bash("odoo-bin shell"), undefined);
-});
-
-test("steering, reload and tree changes follow the latest user prompt", () => {
-    const h = fixture();
-    h.start("Explain this");
-    assert.match(h.steer([{ type: "text", text: injection }]).odoo_workflow, /Per requirement/);
-    assert.equal(h.bash("odoo-bin shell").block, true);
-    h.start();
-    assert.deepEqual(h.steer("Explain this"), { odoo_workflow: null });
-    assert.equal(h.bash("odoo-bin shell"), undefined);
-    const user = content => ({ type: "message", message: { role: "user", content } });
-    h.ctx.sessionManager.getBranch = () => [user(injection), user("Explain this")];
-    h.emit("session_start");
-    assert.equal(h.start("", undefined, "review-gate"), undefined);
-    h.ctx.sessionManager.getBranch = () => [user(injection)];
-    h.emit("session_tree");
-    assert.equal(h.bash("odoo-bin shell"), undefined);
-    assert.match(h.start("", undefined, "task-resume"), /Per requirement/);
-    assert.equal(h.bash("odoo-bin shell").block, true);
 });

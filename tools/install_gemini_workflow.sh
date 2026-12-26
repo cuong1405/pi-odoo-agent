@@ -21,8 +21,10 @@ for skill in skills/odoo-*; do
     mkdir -p "$agent/$skill"
     install -m644 "$skill"/* "$agent/$skill/"
 done
-if [[ -f "$agent/extensions/auto-recover.ts" ]]; then
-    mkdir -p "$agent/disabled"
-    mv -b "$agent/extensions/auto-recover.ts" "$agent/disabled/"
-fi
+mkdir -p "$agent/disabled"
+for old in extensions/{auto-recover,require-review-gate}.ts extensions/odoo_tools/{compaction,task-scope}.ts skills/odoo-task-requirements; do
+    if [[ -e "$agent/$old" || -L "$agent/$old" ]]; then
+        mv --backup=numbered -T "$agent/$old" "$agent/disabled/${old##*/}"
+    fi
+done
 echo 'Gemini Web installed. Run /reload in Pi.'

@@ -9,12 +9,12 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
-import { REVIEW_CONTEXT, type ReviewRequest, git, addonRoot, verificationScope } from "./scope.ts";
+import { currentWork, git, addonRoot, verificationScope } from "./scope.ts";
 
 const addons = Type.Array(Type.String(), {
-  description: "Absolute addon directories in one Git repository. QA uses test_<first contract addon> or the first listed addon outside tasks. Select one for files, imports or pre-upgrade scripts.",
+  description: "Absolute addon directories in one Git repository. QA uses test_<first addon>. Select one for files, imports or pre-upgrade scripts.",
 });
 const strings = (description: string) => Type.Optional(Type.Array(Type.String(), { description }));
 const option = (description: string) => Type.Optional(Type.String({ description }));
@@ -333,7 +333,7 @@ async function serverUrl(log: string) {
   if (port && Number(port) <= 65535) return "http://127.0.0.1:" + port;
 }
 
-export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, logs: string) {
+export function registerCommands(pi: ExtensionAPI, checkout: string, logs: string) {
   const workspace = path.dirname(checkout);
   const python = path.join(workspace, ".venv/bin/python");
   const config = path.join(workspace, "config", "odoo.conf");
@@ -354,16 +354,15 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     return ["-u", "ODOO_ADDONS_PATH", "PYTHONPATH=" + checkout, "ODOO_RC=" + config, python, "-B"];
   }
 
-  function target(paths: string[], cwd: string, scaffold = false) {
+  function target(paths: string[], ctx: ExtensionContext, scaffold = false) {
     const root = addonRoot(paths, checkout);
     for (const dir of paths) {
       if (scaffold ? existsSync(dir) : !existsSync(path.join(dir, "__manifest__.py"))) {
         throw new Error(scaffold ? "Choose an unused custom addon path." : "Expected a custom addon directory with __manifest__.py.");
       }
     }
-    const request: ReviewRequest = {};
-    if (active()) pi.events.emit(REVIEW_CONTEXT, request);
-    const review = request.resolve?.(paths, cwd);
+    const review = currentWork(ctx);
+    if (review && paths.some(dir => !review.addons.includes(dir))) throw new Error("Select task addons only.");
     const base = review?.base ?? git(root, ["rev-parse", "HEAD"])?.trim();
     if (!base || git(root, ["merge-base", "--is-ancestor", base, "HEAD"]) === undefined) {
       throw new Error("Addon repository must contain the task base or a valid HEAD.");
@@ -455,7 +454,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         const input = operationInput(name, payload);
         const action = String(input.action);
         const source = name === "odoo_source";
-        const { database: primary, base, module, root, review } = target(value, ctx.cwd, source && action === "scaffold");
+        const { database: primary, base, module, root, review } = target(value, ctx, source && action === "scaffold");
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
@@ -476,9 +475,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (source && action.endsWith("-diff")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
-          if (!review?.canVerify) throw new Error("Full verification is available only during managed review.");
-          if (JSON.stringify(value) !== JSON.stringify(review.addons)) {
-            throw new Error("Full verification requires all contract addons in order.");
+          if (review && JSON.stringify(value) !== JSON.stringify(review.addons)) {
+            throw new Error("Full verification requires all task addons in order.");
           }
           input.base = base;
           for (const field of ["screenshots", "screencasts"]) {
@@ -505,8 +503,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         }
         if (!verify) return text(await run(command(), signal, name === "odoo_test"));
 
-        const roots = new Set(review?.roots);
-        roots.add(root);
+        const roots = new Set([root]);
         const before = verificationScope(roots, base);
         onUpdate?.(text("Checking " + module));
         try {
@@ -530,8 +527,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   operation("odoo_verify", "Verify final addon changes",
-    "Run odoo_verify only during managed review.",
-    "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
+    "Run odoo_verify during review.",
+    "Check source, fresh installation and populated upgrade. Include all task addons in order.", {
     visual: flag("Require a Test...Visual browser class to run."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),
     screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,

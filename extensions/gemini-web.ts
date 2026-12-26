@@ -2,10 +2,6 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-// Older assignments remain in saved sessions after an extension upgrade.
-// Only translate Pi's own assignment footer, never file data or user prompts.
-const handoff = /(?:Reply with one line:|Use tools until verified or blocked\. Final answer only: choose one status\.)\nHandoff: <outcome \+ evidence, max (\d+) characters>\nBlocked: <unresolved check and cause>$/;
-
 const retry = "Identical failed call. Diagnose the error. Fix the cause before retrying.";
 
 export default function geminiWeb(pi: ExtensionAPI) {
@@ -32,9 +28,9 @@ export default function geminiWeb(pi: ExtensionAPI) {
       }
       if (failedId || msg.role !== "toolResult" || ["read", "ls", "grep", "find"].includes(msg.toolName)) continue;
       if (!msg.isError) return;
-      // A denial from this or the previous gate never executed.
+      // A denial from this guard never executed.
       const first = msg.content[0];
-      if (first?.type === "text" && (first.text === retry || first.text.startsWith("STOP. Diagnose failure first."))) continue;
+      if (first?.type === "text" && first.text === retry) continue;
       if (msg.toolName !== event.toolName) return;
       failedId = msg.toolCallId;
     }
@@ -57,30 +53,6 @@ export default function geminiWeb(pi: ExtensionAPI) {
         "Use bash for ls, rg and fd. Use read for file contents.",
       );
       return { ...message, sections };
-    }) };
-  });
-
-  pi.on("context", ({ messages }, ctx) => {
-    if (ctx.model?.provider !== "gemini-web") return;
-    // Preserve the original session. Discard obsolete assignment context only
-    // when the host revision command has issued a replacement.
-    const start = messages.findLastIndex(message => message.role === "custom" &&
-      message.customType === "task-resume" && typeof message.content === "string" &&
-      message.content.startsWith("Revised contract. Discard prior assignments.\n"));
-    return { messages: messages.slice(Math.max(start, 0)).filter(message => {
-      if (message.role === "custom" && message.customType === "auto-recover") {
-        return false;
-      }
-      return message.role !== "assistant" || message.stopReason !== "error";
-    }).map(message => {
-      if (message.role !== "custom" || message.customType !== "task-resume" ||
-          typeof message.content !== "string" || !handoff.test(message.content)) return message;
-      return { ...message, content: message.content.replace(handoff, [
-        "Send JSON calls through the gateway. Pi executes on the VPS. NEVER block on lack of direct access.",
-        '{"answer":"Handoff: <outcome + evidence, max $1 characters>"}',
-        '{"answer":"Blocked: <unresolved check and cause>"}',
-        "Choose one final answer. Replace placeholders. Cite failed tools and exact errors.",
-      ].join("\n")) };
     }) };
   });
 
