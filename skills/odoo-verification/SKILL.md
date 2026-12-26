@@ -3,6 +3,11 @@ name: odoo-verification
 description: Verify Odoo 20 business outcomes, tests, access and upgrades.
 ---
 
+# Every failure
+
+- STOP. Read full error and log. Locate first cause. Use rg. Read failing Community lines, definition, callers and matching guidelines.
+- Verify imports, arguments and state. Fix cause. Retry focused operation. New failure? Repeat. NEVER guess.
+
 # Write tests
 
 - Automate repeated workflows. Cover addon defaults, computes, methods and overrides. Skip ordinary ORM behavior and dependency assertions.
@@ -38,7 +43,6 @@ description: Verify Odoo 20 business outcomes, tests, access and upgrades.
 - Read base.commit and its manifest. Trace Community loading, XML cleanup and migration version bounds.
 - Use odoo_migration. ONE action per turn. Same addons, same order.
 - prepare installs the pin. Seed employees, unrelated records and legacy layouts. Print IDs and expected values. Never change installed_version.
-- Binary fixtures (image_1920): pass base64 ASCII str. NEVER bytes. Read community/odoo/orm/fields_binary.py before retrying. NEVER guess imports.
 - upgrade restores the snapshot and applies current code. check must assert IDs, values, counts and bindings. Print observations.
 - Prove standard behavior first. Keep migration code only for observed failures. Target obsolete stable IDs only.
 - Changed code? Repeat upgrade then check. Changed fixtures? Start with prepare.

@@ -56,3 +56,52 @@ test("Gemini projections isolate sessions and compactions without editing saved 
   assert.equal(key(), undefined);
   assert.equal(hooks.context({messages},ctx), undefined);
 });
+
+test("Gemini must investigate tool, command and log failures before writes or retries", async () => {
+  const code = stripTypeScriptTypes(readFileSync("extensions/gemini-web.ts", "utf8"));
+  const hooks = {};
+  const root = process.cwd();
+  const skills = root + "/skills";
+  const module = await import("data:text/javascript," + encodeURIComponent(
+    code.replace('process.env.ODOO_SKILLS_DIR',JSON.stringify(skills))
+      .replace('process.env.PI_SKILLS_DIR',JSON.stringify(skills))));
+  module.default({on: (name, handler) => hooks[name] = handler});
+  const branch = [];
+  const ctx = {cwd:root, model:{provider:"gemini-web"},sessionManager:{getBranch:()=>branch}};
+  const call = (toolName,input={}) => hooks.tool_call({toolName,input},ctx);
+  function result(toolName, args, text, isError=false) {
+    const id = String(branch.length);
+    branch.push({type:"message",message:{role:"assistant",content:[{type:"toolCall",id,arguments:args}]}},
+      {type:"message",message:{role:"toolResult",toolName,toolCallId:id,isError,content:[{type:"text",text}] }});
+  }
+  const file = root + "/extensions/gemini-web.ts";
+  for (const [tool,args,error,bad] of [
+    ["odoo_migration",{},"TypeError: invalid image",true],
+    ["odoo_shell",{},"bad import",true],
+    ["odoo_test",{},"1 failed, 0 error(s)",false],
+    ["bash",{command:"make"},"exit 2",true],
+    ["read",{path:"run.log"},"2026-12-26 12:00:00,123 15 ERROR db odoo: failed",false],
+  ]) {
+    const original = {toolName:tool,input:args,isError:bad,content:[{type:"text",text:error}]};
+    assert.match(hooks.tool_result(original,ctx).content.at(-1).text,/Diagnose failure/);
+    assert.equal(original.content.length,1);
+    result(tool,args,error+'\n  File "'+file+'", line 51, in example',bad);
+    assert.equal(call("edit").block,true);
+    assert.equal(call("bash",{command:"rg symbol community"}),undefined);
+    assert.equal(call("bash",{command:"rg x; make"}).block,true);
+    assert.equal(call("odoo_server",{action:"stop"}),undefined);
+    const denial = call("odoo_test");
+    assert.match(denial.reason,/line 51/);
+    result("read",{path:skills+"/odoo-verification/SKILL.md"},"rules");
+    result("odoo_test",{},denial.reason,true);
+    result("read",{path:skills+"/odoo-guidelines/guidelines/orm.md"},"guidelines");
+    result("read",{path:file},"wrong lines");
+    result("read",{path:file,offset:51},"failed",true);
+    assert.equal(call("odoo_shell").block,true);
+    result("read",{path:file,offset:50},"definition\nraise");
+    assert.equal(call("odoo_shell"),undefined);
+  }
+  result("read",{path:"run.log"},"0 failed, 0 error(s)");
+  result("read",{path:file},"ERROR: example");
+  assert.equal(call("write"),undefined);
+});
