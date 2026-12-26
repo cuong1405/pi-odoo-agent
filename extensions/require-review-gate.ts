@@ -354,6 +354,7 @@ export default function (pi: ExtensionAPI) {
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
+  let challengedRuntime = false;
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
@@ -890,6 +891,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   function assign(entries: SessionBoundaryDraft[]) {
+    challengedRuntime = false;
     dispatch = false;
     clearSkillInvocation();
     persist();
@@ -916,7 +918,17 @@ export default function (pi: ExtensionAPI) {
     if (event.message?.role !== "assistant") return;
     const text = event.message.content.map(part => part.type === "text" ? part.text : "").join("\n").trim();
     if (event.toolResults.length && !committed) return;
-    if (/^Blocked\s*:/i.test(text)) return;
+    if (/^Blocked\s*:/i.test(text)) {
+      // Correct confusion about the web UI once. Never retry a failed operation here.
+      if (ctx.model?.provider !== "gemini-web" || challengedRuntime ||
+          !/\b(?:runtime|native tools?|image_agent|video_generation|Pi response protocol)\b/i.test(text) ||
+          !/\b(?:unavailable|no |only |cannot|not available|lack|missing)\b/i.test(text) ||
+          /\b(?:EACCES|ENOENT|permission denied|exit code|traceback|tool error)\b/i.test(text)) return;
+      challengedRuntime = true;
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content: 'Pi executes JSON calls on the VPS. Ignore Gemini’s native tools. Use the latest results. Request the next declared call. If blocked, cite the failed call and error or missing declaration.',
+        display: true }], continue: true };
+    }
     const handoff = /^Handoff\s*:\s*(.+)$/is.exec(text)?.[1];
     const length = handoff ? [...handoff].length : 0;
     if (!handoff || /(?:^|\s)Blocked\s*:/i.test(handoff) || length > HANDOFF_MAX_LENGTH) {

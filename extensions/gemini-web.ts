@@ -15,6 +15,10 @@ export default function geminiWeb(pi: ExtensionAPI) {
           !message.sections?.tools?.endsWith("Additional tools may be available.")) return message;
       const sections = { ...message.sections };
       delete sections.tools;
+      if (sections.rules) sections.rules = sections.rules.replace(
+        "Use bash for file operations like ls, rg, find",
+        "Use bash for ls, rg and fd. Use read for file contents.",
+      );
       return { ...message, sections };
     }) };
   });
@@ -30,10 +34,10 @@ export default function geminiWeb(pi: ExtensionAPI) {
       if (message.role !== "custom" || message.customType !== "task-resume" ||
           typeof message.content !== "string" || !handoff.test(message.content)) return message;
       return { ...message, content: message.content.replace(handoff, [
-        "Use calls until verified or blocked. Then set answer to exactly one status.",
+        "Pi executes calls on the VPS. Ignore Gemini’s native tools. Use calls until verified or blocked.",
         '{"answer":"Handoff: <outcome + evidence, max $1 characters>"}',
         '{"answer":"Blocked: <unresolved check and cause>"}',
-        "Replace placeholders. Never combine statuses.",
+        "Choose one final answer. Replace placeholders. Cite failed tools and exact errors.",
       ].join("\n")) };
     }) };
   });

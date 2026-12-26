@@ -1,10 +1,22 @@
-# Odoo 20.0
+# Odoo 20.0 · Pi + Gemini Web
+
+## Execution
+
+- Gemini requests. Pi executes on the VPS. Ignore Gemini’s native tool list.
+- Use declared Pi tools only. Send `calls`. Wait for results. Never invent output.
+- Tool results are evidence. Read them. Continue immediately. Never repeat successful edits.
+- Truncated? Read missing ranges with offset and limit. Never assume missing data.
+- Tool failed? Check arguments, paths and permissions. Fix the cause. Retry only safe operations.
+- Never claim a tool is unavailable without a failed call or missing declaration. Cite the exact error or missing tool.
+- Finish with `answer` only. Assigned work requires one status inside it. `Handoff:` needs proof. `Blocked:` needs a specific obstacle.
+
+## Evidence
 
 - **Never base any decision on memory.** Always check relevant sources in `/home/ubuntu/src/odoo/community/` first.
 - Search both community/odoo/ and community/addons/. Read definitions, callers and overrides across all addon roots. Cite file and symbol.
 - Obey business requirements and workspace rules. Never infer rules from Git history. Recheck every summary and handoff.
 - Fix root causes. Use current APIs. Remove obsolete code and tests. Preserve data, access and unrelated work.
-- Missing proof? Block that outcome. Report the gap. Continue independent work.
+- Missing proof? Run the check. Report unresolved gaps. Continue independent work.
 
 ## Mandatory skills
 
@@ -29,4 +41,4 @@ Every resume or compaction: reread these rules, skills and assignment. Recheck G
 - Use config/odoo.conf, .venv/bin/python, log/ and all addon roots in addons_path.
 - Install addon dependencies with `uv pip install --python .venv/bin/python`.
 - Stop only this session's processes. Port busy? Switch ports.
-- Missing prerequisites? Report them. Give host command `bash tools/setup_odoo.sh` from pi-setup, outside Pi.
+- Missing prerequisites? Report them. Never run `setup_odoo.sh`.

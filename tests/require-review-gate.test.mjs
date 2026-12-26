@@ -1978,3 +1978,20 @@ test("a correction commit survives shell verdict edits and proceeds to a fresh r
     await h.finish();
     assert.equal(h.state().status, "complete");
 });
+
+test("Gemini runtime confusion gets one correction without advancing work", async t => {
+    const h = await harness(t, { planning: true, count: 2 });
+    await h.turn();
+    const claim = "Blocked: no Pi execution tools in this runtime. Only image_agent available.";
+    assert.equal(await h.turn(claim), undefined);
+    h.ctx.model = {provider:"gemini-web"};
+    assert.equal(await h.turn("Blocked: runtime unavailable. EACCES on read"), undefined);
+    assert.equal(await h.turn("Blocked: missing fixture"), undefined);
+    const correction = await h.turn(claim);
+    assert.equal(correction.continue, true);
+    assert.match(correction.entries[0].content, /Pi executes JSON calls/);
+    assert.equal(await h.turn(claim), undefined);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, []);
+    await h.turn("Handoff: verified fixture");
+    assert.equal((await h.turn(claim)).continue, true);
+});
