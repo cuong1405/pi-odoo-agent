@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSyn
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot, verificationScope } from "./odoo_tools/scope.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -65,6 +65,7 @@ function isCodeEdit(abs: string): boolean {
 
 interface Requirement {
   id: string;
+  proof?: "pinned-upgrade" | "focused-test";
   priority: "must" | "should";
   description: string;
   source: string;
@@ -221,7 +222,7 @@ function checkPlanUpdate(previous: Task, next: Task): void {
   for (const original of previous.requirements) {
     const row = rows.get(original.id);
     if (!row || row.description !== original.description || row.priority !== original.priority ||
-        row.source !== original.source || original.checks.some(check => !row.checks.includes(check))) {
+        row.source !== original.source || row.proof !== original.proof || original.checks.some(check => !row.checks.includes(check))) {
       throw new Error(`Keep contract requirement ${original.id} and its checks intact. Add new checks or a new ID.`);
     }
   }
@@ -261,7 +262,7 @@ function resultIndex(review: Review) {
 function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Enforce business scope. Challenge technical assumptions.
-Run odoo_verify. Retest every check end to end.
+Run odoo_verify. Retest every check end to end. For pinned-upgrade, rerun prepare, upgrade, check with assertions.
 Record all findings in review.results in ${requirementsFile}. One verdict per ID. Failures need scenario, expected, actual. Never fix code. Stop.
 Default to passes: false. Set passes: true only with evidence of the required business outcome. Any gap fails the ID.`;
 }
@@ -355,6 +356,19 @@ export default function (pi: ExtensionAPI) {
   const problemRetries = new Map<string, number>();
   let stalledReported = false;
   let challengedRuntime = false;
+  // Accept only live tool results. Never derive proof from Gemini's text or a log path.
+  let proof: { prepared?: boolean; upgraded?: string; checked?: string; tested?: string; verified?: string } = {};
+  let proofRetries = 0;
+  const clearProof = () => {
+    proof = {};
+    proofRetries = 0;
+    challengedRuntime = false;
+  };
+  const evidenceRule = (row: Requirement) => {
+    if (row.proof === "pinned-upgrade") return "Pi requires odoo_migration prepare → upgrade → check. Separate calls. Use assert and print in check. Pin only. Verify fresh install during review.";
+    if (row.proof === "focused-test") return "Pi requires successful odoo_test on current code. Cite selector and result.";
+    return "";
+  };
   const editedDirs = new Set<string>();
   let task: TaskLifecycle = { status: "open" };
   let reviewAtRequest: string | undefined;
@@ -387,6 +401,7 @@ export default function (pi: ExtensionAPI) {
   const feature = featureBoundary();
   const resetReview = () => {
     feature.reset();
+    clearProof();
     reviewRequested = false;
     revisionAtRead = undefined;
     reviewAtRequest = undefined;
@@ -535,6 +550,40 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // A human at the Pi prompt supplies the file fingerprint. Tool writes cannot
+  // authorize contract replacement. The previous contract proves the old pin.
+  pi.registerCommand("resume-contract", {
+    description: "Adopt a host-revised contract and resume changed IDs. Supply its SHA-256 prefix.",
+    handler: async (args, ctx) => {
+      if (!ctx.isIdle() || !plan || !work?.pending.length || task.status !== "open" ||
+          reviewRequested || trackRequirementsWrites || work.findings) {
+        throw new Error("Requires an idle, open implementation task.");
+      }
+      const raw = readFileSync(plan.file, "utf8");
+      const fingerprint = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+      if (args.trim() !== fingerprint) throw new Error("Contract fingerprint mismatch.");
+      const previous = parseTask(plan.file + ".previous");
+      const next = validateTask(JSON.parse(raw));
+      const ids = (value: Task) => value.requirements.map(row => row.id);
+      if (contractDigest(previous) !== plan.digest || next.review !== null || previous.review !== null ||
+          next.task !== previous.task || jsonDigest(next.base) !== jsonDigest(previous.base) ||
+          jsonDigest(next.addons) !== jsonDigest(previous.addons) || jsonDigest(ids(next)) !== jsonDigest(ids(previous)) ||
+          jsonDigest(next.changes.slice(0, previous.changes.length)) !== jsonDigest(previous.changes)) {
+        throw new Error("Keep the task, pinned base, addons, IDs and handoff history intact.");
+      }
+      checkScope(next, previous);
+      const pending = work.pending;
+      const reopened = next.requirements.filter((row, i) =>
+        pending.includes(row.id) || jsonDigest(row) !== jsonDigest(previous.requirements[i]));
+      if (contractDigest(next) === plan.digest) throw new Error("Contract already current.");
+      pinPlan(plan.file, next);
+      work = { pending: reopened.map(row => row.id), failures: 0 };
+      dispatch = false;
+      persist();
+      pi.sendMessage({ customType: "task-resume", content: "Revised contract. Discard prior assignments.\n" + resumeText(), display: true }, { triggerTurn: true });
+    },
+  });
+
   const canVerify = () => inTask() && reviewRequested && task.status !== "complete";
 
   // Pi can compact and continue within one run. Project each request separately
@@ -639,8 +688,30 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  const revision = () => verificationScope(reposEdited(), plan!.base!).digest;
+
   pi.on("tool_result", async (event, ctx) => {
     if (!inTask()) return;
+    if (plan?.base && acceptedPlan && !dispatch && !trackRequirementsWrites &&
+        ["odoo_migration", "odoo_test", "odoo_verify"].includes(event.toolName)) {
+      const input = event.input as { addons?: string[]; action?: string; code?: string };
+      if (JSON.stringify(input.addons) === JSON.stringify(plan.addons)) {
+        if (event.toolName === "odoo_test") proof.tested = event.isError ? undefined : revision();
+        if (event.toolName === "odoo_verify" && reviewRequested) proof.verified = event.isError ? undefined : revision();
+        if (event.toolName === "odoo_migration") {
+          proof.checked = undefined;
+          if (input.action === "prepare") {
+            proof.prepared = !event.isError;
+            proof.upgraded = undefined;
+          } else if (input.action === "upgrade") {
+            proof.upgraded = proof.prepared && !event.isError ? revision() : undefined;
+          } else if (input.action === "check" && !event.isError && proof.upgraded &&
+              proof.upgraded === revision() && /^\s*assert(?:\s|\()/m.test(input.code ?? "")) {
+            proof.checked = proof.upgraded;
+          }
+        }
+      }
+    }
     if (plan && fileRevision(plan.file) !== lastPlanRevision && restoreFindings()) {
       ctx.ui?.notify?.("Restored protected contract results.", "warning");
     }
@@ -737,6 +808,15 @@ export default function (pi: ExtensionAPI) {
     if (!acceptedPlan) problems.push("Restore the accepted business contract.");
     if (!current || changedContract) return { problems, review };
 
+    if (review && current.requirements.some(row => row.proof)) {
+      const digest = revision();
+      if (review.results.some(row => row.passes) && proof.verified !== digest)
+        problems.push("Run odoo_verify on the final code before passing any ID.");
+      if (current.requirements.some(row => row.proof === "pinned-upgrade" &&
+          review.results.some(result => result.id === row.id && result.passes)) && proof.checked !== digest)
+        problems.push("Rerun pinned odoo_migration prepare, upgrade, check. Assert outcomes before passing upgrade IDs.");
+    }
+
     // Preserve the managed workspace boundary independently of the review verdict.
     try {
       const outside = changedSince(roots, current.base.commit).some(({ root, file }) => {
@@ -754,6 +834,7 @@ export default function (pi: ExtensionAPI) {
 
   function startReview(entries: SessionBoundaryDraft[], requirementsFile: string) {
     clearSkillInvocation();
+    clearProof();
     reviewRequested = true;
     if (task.status === "reopened") {
       const prior = readTask(requirementsFile)?.review;
@@ -774,7 +855,7 @@ export default function (pi: ExtensionAPI) {
     if (trackRequirementsWrites) return;
     if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
-    if (event.outcome !== "completed") return undefined; // errors/aborts are hard exits (provider errors: auto-recover.ts)
+    if (event.outcome !== "completed") return undefined;
 
     const requirementsFile = currentFile();
     if (!requirementsFile) {
@@ -885,13 +966,14 @@ export default function (pi: ExtensionAPI) {
       numbered(row.checks),
       failure && "Observed failure: " + failure,
       handoff && "Previous handoff (verify): " + handoff,
+      evidenceRule(row),
       "Run focused checks. Commit task changes. Pi updates the contract.",
       HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");
   };
 
   function assign(entries: SessionBoundaryDraft[]) {
-    challengedRuntime = false;
+    clearProof();
     dispatch = false;
     clearSkillInvocation();
     persist();
@@ -920,6 +1002,14 @@ export default function (pi: ExtensionAPI) {
     if (event.toolResults.length && !committed) return;
     if (/^Blocked\s*:/i.test(text)) {
       // Correct confusion about the web UI once. Never retry a failed operation here.
+      if (ctx.model?.provider === "gemini-web" && !challengedRuntime &&
+          /(?:tool|search|call).{0,40}(?:budget|limit|quota).{0,30}(?:exhausted|reached|spent|used up)/i.test(text) &&
+          !/\b(?:HTTP|429|quota_exceeded|rate_limit)\b/i.test(text)) {
+        challengedRuntime = true;
+        return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+          content: "Gemini search limits do not govern Pi. Send the next declared call. Cite the exact Pi error if it fails.",
+          display: true }], continue: true };
+      }
       if (ctx.model?.provider !== "gemini-web" || challengedRuntime ||
           !/\b(?:runtime|native tools?|image_agent|video_generation|Pi response protocol)\b/i.test(text) ||
           !/\b(?:unavailable|no |only |cannot|not available|lack|missing)\b/i.test(text) ||
@@ -937,6 +1027,13 @@ export default function (pi: ExtensionAPI) {
       const content = reason + HANDOFF_FORMAT;
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content, display: true }], continue: true };
+    }
+    const row = acceptedPlan?.requirements.find(item => item.id === work?.pending[0]);
+    if (row?.proof && (row.proof === "pinned-upgrade" ? proof.checked : proof.tested) !== revision()) {
+      const retry = ++proofRetries <= 2;
+      return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+        content: "Handoff rejected. " + evidenceRule(row) + (retry ? "" : " Assignment remains pending."),
+        display: true }], continue: retry };
     }
     restoreFindings();
     const current = readTask(plan.file);

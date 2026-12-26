@@ -292,14 +292,14 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
         assert.deepEqual(properties.action.enum, actions);
     }
     const section = h.start();
-    assert.match(section, /verify the affected behavior.*focused unit or integration tests/);
+    assert.match(section, /run focused checks.*pinned prepare, upgrade, check/);
     assert.doesNotMatch(section, /odoo-review|odoo_verify/);
     assert.doesNotMatch(section, /check-diff|action=|mode=|selector=/);
     for (const tool of h.tools.values()) {
         assert.doesNotMatch(tool.promptGuidelines.join(" "), /check-diff|action=|mode=|selector=/);
     }
     assert.doesNotMatch(section, /odoo_tools|index|search|query/i);
-    for (const custom of ["task-resume", "review-gate", "auto-recover"]) {
+    for (const custom of ["task-resume", "review-gate"]) {
         assert.equal(h.start("", undefined, custom), section);
         assert.equal(h.bash("odoo-bin -u demo").block, true);
     }
@@ -433,6 +433,6 @@ test("steering, reload and tree changes follow the latest user prompt", () => {
     h.ctx.sessionManager.getBranch = () => [user(injection)];
     h.emit("session_tree");
     assert.equal(h.bash("odoo-bin shell"), undefined);
-    assert.match(h.start("", undefined, "auto-recover"), /Per requirement/);
+    assert.match(h.start("", undefined, "task-resume"), /Per requirement/);
     assert.equal(h.bash("odoo-bin shell").block, true);
 });

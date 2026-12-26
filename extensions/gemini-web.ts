@@ -11,10 +11,10 @@ export default function geminiWeb(pi: ExtensionAPI) {
   pi.on("context_with_system", ({ messages }, ctx) => {
     if (ctx.model?.provider !== "gemini-web") return;
     return { messages: messages.map(message => {
-      if (message.role !== "system" ||
-          !message.sections?.tools?.endsWith("Additional tools may be available.")) return message;
+      if (message.role !== "system" || !message.sections) return message;
       const sections = { ...message.sections };
-      delete sections.tools;
+      if (sections.tools?.endsWith("Additional tools may be available.")) delete sections.tools;
+      if (sections.docs?.startsWith("Pi documentation (read only when")) delete sections.docs;
       if (sections.rules) sections.rules = sections.rules.replace(
         "Use bash for file operations like ls, rg, find",
         "Use bash for ls, rg and fd. Use read for file contents.",
@@ -25,9 +25,14 @@ export default function geminiWeb(pi: ExtensionAPI) {
 
   pi.on("context", ({ messages }, ctx) => {
     if (ctx.model?.provider !== "gemini-web") return;
-    return { messages: messages.filter((message, index) => {
+    // Preserve the original session. Discard obsolete assignment context only
+    // when the host revision command has issued a replacement.
+    const start = messages.findLastIndex(message => message.role === "custom" &&
+      message.customType === "task-resume" && typeof message.content === "string" &&
+      message.content.startsWith("Revised contract. Discard prior assignments.\n"));
+    return { messages: messages.slice(Math.max(start, 0)).filter(message => {
       if (message.role === "custom" && message.customType === "auto-recover") {
-        return index === messages.length - 1;
+        return false;
       }
       return message.role !== "assistant" || message.stopReason !== "error";
     }).map(message => {

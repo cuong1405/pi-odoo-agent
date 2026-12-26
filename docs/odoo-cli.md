@@ -6,7 +6,7 @@ The checkout defines 16 commands and 14 subcommands. The tables account for
 their arguments, including options that belong to the host environment or
 fall outside custom addon development.
 
-Each row describes an operation. Use the [Pi call examples](odoo-workflow.md#running-odoo-operations)
+Each row describes an operation. Use the [Pi call examples](odoo-workflow.md#execution)
 with `addons`, an array of absolute module paths in one repository. The first
 contract path selects the shared `test_<module>` database. Focused operations
 may select a subset. Outside a contract the first supplied path selects the database. Native hyphens generally become

@@ -1,38 +1,7 @@
-/**
- * describe_screenshot: let a text-only primary model "see" screenshots.
- *
- * Why: sending many images through one conversation to a vision model made the provider
- * reject the request (422, content safety screening) once ~12 screenshots accumulated.
- * This tool sends exactly ONE image per request, in a brand-new context with no history,
- * to a vision model and returns text. Images therefore never pile up in the main session.
- *
- * Behaviour:
- *  - `question` is required: the caller states the requirement being verified, so the
- *    vision model answers that instead of producing a generic caption.
- *  - Models are tried in order (primary, then fallbacks). A failure is never silent: if
- *    every model fails, the tool errors with each model's reason.
- *  - The description is saved next to the image as `<image>.vision.md` (evidence for the
- *    task requirements file).
- *  - Models come from pi's own registry (ctx.modelRegistry), so provider auth from
- *    the configured providers is reused; this file never reads or stores credentials.
- *
- * Install: copy to /home/ubuntu/.pi/agent/extensions/describe-screenshot.ts and restart pi.
- * Override the chain: PI_VISION_MODELS="provider/modelId,provider/modelId"
- *   (split on the FIRST "/", so ids like "nvidia/nemotron-3.5-super-vl:free" are fine).
- */
-
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-/** [provider, modelId] in priority order. Edit to taste; entries must accept image input. */
-const DEFAULT_CHAIN: Array<[string, string]> = [
-  ["zai-free", "glm-4.6v-flash"],
-  ["kilo", "nvidia/nemotron-3.5-super-vl:free"],
-  ["codex-lb", "gpt-6.2-sol"],
-];
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const PER_MODEL_TIMEOUT_MS = 120_000;
@@ -60,19 +29,6 @@ const SYSTEM_PROMPT = [
   "## Answer",
   "<YES | NO | UNCLEAR> - <one sentence citing visible facts>",
 ].join("\n");
-
-function parseChain(): Array<[string, string]> {
-  const raw = process.env.PI_VISION_MODELS?.trim();
-  if (!raw) return DEFAULT_CHAIN;
-  const chain: Array<[string, string]> = [];
-  for (const item of raw.split(",")) {
-    const spec = item.trim();
-    const slash = spec.indexOf("/");
-    if (slash <= 0 || slash === spec.length - 1) continue;
-    chain.push([spec.slice(0, slash), spec.slice(slash + 1)]);
-  }
-  return chain.length > 0 ? chain : DEFAULT_CHAIN;
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -125,108 +81,30 @@ export default function (pi: ExtensionAPI) {
       }
       const data = (await readFile(imagePath)).toString("base64");
 
-      const failures: string[] = [];
-      for (const [provider, modelId] of parseChain()) {
-        const label = `${provider}/${modelId}`;
-        const model = ctx.modelRegistry.find(provider, modelId);
-        if (!model) {
-          failures.push(`${label}: not in the model registry`);
-          continue;
-        }
-        if (!ctx.modelRegistry.hasConfiguredAuth(model)) {
-          failures.push(`${label}: no credentials configured`);
-          continue;
-        }
-        if (!model.input?.includes("image")) {
-          failures.push(`${label}: model does not accept image input`);
-          continue;
-        }
-
-        const timeout = AbortSignal.timeout(PER_MODEL_TIMEOUT_MS);
-        const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
-        try {
-          // Fresh context on every call: no history, exactly one image.
-          const adjustable = model.reasoning && ["openai-responses", "openai-completions"].includes(model.api);
-          const level = adjustable ? getSupportedThinkingLevels(model)[0] ?? "off" : "off";
-          const result = await ctx.modelRegistry.complete(
-            model,
-            {
-              systemPrompt: SYSTEM_PROMPT,
-              messages: [
-                {
-                  role: "user",
-                  content: [
-                    { type: "image", data, mimeType },
-                    { type: "text", text: `Question: ${params.question}` },
-                  ],
-                  timestamp: Date.now(),
-                },
-              ],
-            },
-            {
-              signal: requestSignal,
-              maxTokens: MAX_OUTPUT_TOKENS,
-              // Pi serializes off as "none" for Responses.
-              ...(level === "off" ? {} : { reasoningEffort: level }),
-            },
-          );
-
-          if (signal?.aborted) throw new Error("Aborted by the user.");
-
-          if (result.stopReason === "error" || result.stopReason === "aborted") {
-            failures.push(`${label}: ${result.errorMessage ?? `stopReason=${result.stopReason}`}`);
-            continue;
-          }
-
-          const text = result.content
-            .filter((block) => block.type === "text")
-            .map((block) => (block as { text: string }).text)
-            .join("\n")
-            .trim();
-          if (!text) {
-            failures.push(
-              `${label}: empty answer (stopReason=${result.stopReason}; the model may have spent its ` +
-                `token budget on reasoning)`,
-            );
-            continue;
-          }
-
-          const sidecar = `${imagePath}.vision.md`;
-          const record =
-            `# Screenshot inspection\n\n` +
-            `- Image: ${imagePath}\n- Model: ${label}\n- Question: ${params.question}\n\n${text}\n`;
-          let savedTo: string | undefined;
-          try {
-            await writeFile(sidecar, record, "utf8");
-            savedTo = sidecar;
-          } catch {
-            // Evidence file is a convenience; the description itself is still returned.
-          }
-
-          const footer =
-            `\n\n---\nInspector: ${label}` +
-            (failures.length ? ` (after failures: ${failures.join("; ")})` : "") +
-            (savedTo ? `\nSaved: ${savedTo}` : "") +
-            `\nThis is a model's reading of the image. Judge it against the requirement yourself.`;
-          return {
-            content: [{ type: "text", text: text + footer }],
-            details: { model: label, imagePath, savedTo, failures },
-          };
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          const reason = timeout.aborted
-            ? `timed out after ${PER_MODEL_TIMEOUT_MS / 1000}s`
-            : errorText(error);
-          failures.push(`${label}: ${reason}`);
-        }
-      }
-
-      throw new Error(
-        `Optional screenshot inspection unavailable.\n` +
-          failures.map((line) => `- ${line}`).join("\n") +
-          `\nUse browser actions and assertions as evidence. Do not claim to have inspected this image.`,
+      const model = ctx.modelRegistry.find("gemini-web", "gemini-auto");
+      if (!model || !ctx.modelRegistry.hasConfiguredAuth(model)) throw new Error("Configure gemini-web/gemini-auto.");
+      const timeout = AbortSignal.timeout(PER_MODEL_TIMEOUT_MS);
+      const result = await ctx.modelRegistry.complete(
+        { ...model, input: ["text", "image"] },
+        {
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT, timestamp: Date.now() },
+            { role: "user", timestamp: Date.now(), content: [
+              { type: "image", data, mimeType },
+              { type: "text", text: params.question },
+            ] },
+          ],
+        },
+        { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, maxTokens: MAX_OUTPUT_TOKENS },
       );
+      signal?.throwIfAborted();
+      if (result.stopReason !== "stop") throw new Error(result.errorMessage || result.stopReason);
+      const text = result.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
+      if (!/^## Answer\s+(YES|NO|UNCLEAR)\b/m.test(text)) throw new Error("Missing Gemini screenshot verdict.");
+      const label = "gemini-web/gemini-auto";
+      const savedTo = imagePath + ".vision.md";
+      await writeFile(savedTo, `# ${label}\n\n${params.question}\n\n${text}\n`, "utf8");
+      return { content: [{ type: "text", text: text + "\nSaved: " + savedTo }], details: { model: label, imagePath, savedTo } };
     },
   });
 }

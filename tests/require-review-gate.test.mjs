@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -85,6 +86,7 @@ async function harness(t, {
     const bus = new Map();
     const pi = {
         events: { on: (name, fn) => bus.set(name, fn), emit: (name, data) => bus.get(name)?.(data) },
+        registerCommand: (name, command) => { h[name] = command.handler; },
         registerTool: tool => {
             (h.tools ??= {})[tool.name] = async params => tool.execute("check",
                 validateToolArguments(tool, { name: tool.name, arguments: params }), undefined, undefined, ctx);
@@ -1084,7 +1086,7 @@ test("plain follow-ups resume a blocked assignment across reload without redispa
         assert.equal(await h.finish(), undefined);
     }
     await h.reload(false);
-    await h.emit("before_agent_start", { messageType: "custom", message: { customType: "auto-recover" } });
+    await h.emit("before_agent_start", { messageType: "custom", message: { customType: "task-resume" } });
     assert.match(h.rules.odoo_workflow, /Per requirement/);
     assert.match((await h.turn("Handoff: existing behavior confirmed")).entries[1].content, /Requirement #2/);
 });
@@ -1994,4 +1996,71 @@ test("Gemini runtime confusion gets one correction without advancing work", asyn
     assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, []);
     await h.turn("Handoff: verified fixture");
     assert.equal((await h.turn(claim)).continue, true);
+});
+
+test("host revision reopens changed IDs, preserves pin and rejects stale migration evidence", async t => {
+    const h = await harness(t, { planning: true, count: 3 });
+    await h.turn();
+    await h.turn("Handoff: first");
+    await h.turn("Handoff: invalid HTTP proof");
+    const original = readFileSync(h.file,"utf8");
+    writeFileSync(h.file+".previous",original);
+    const revised = JSON.parse(original);
+    revised.requirements[1].proof = "pinned-upgrade";
+    revised.requirements[2].proof = "focused-test";
+    h.ctx.isIdle = () => true;
+    const adopt = async data => {
+        const raw = JSON.stringify(data);
+        writeFileSync(h.file,raw);
+        await h.reload(false);
+        await h["resume-contract"](createHash("sha256").update(raw).digest("hex").slice(0,16),h.ctx);
+    };
+    await assert.rejects(adopt({...revised,base:{...revised.base,commit:"abcdef1"}}),/pinned base/);
+    await assert.rejects(h["resume-contract"]("wrong",h.ctx),/fingerprint/);
+    await adopt(revised);
+    assert.deepEqual(h.entries.at(-1).data.work.pending,["2","3"]);
+    assert.match(h.messages.at(-1).content,/Requirement #2/);
+    await h.emit("before_agent_start",{messageType:"custom",message:h.messages.at(-1)});
+    const tool = (toolName,action,isError=false,code="assert env.company.active") =>
+        h.emit("tool_result",{toolName,input:{addons:h.task.addons,action,code},isError});
+    const migration = (...args)=>tool("odoo_migration", ...args);
+    const done = ()=>h.turn("Handoff: passed");
+    await tool("odoo_test");
+    assert.match((await done()).entries[0].content,/Handoff rejected/);
+    await migration("prepare");
+    await migration("upgrade");
+    await migration("check",true);
+    assert.match((await done()).entries[0].content,/Handoff rejected/);
+    await migration("check",false,"print(1)");
+    assert.equal((await done()).continue,false);
+    await migration("check");
+    writeFileSync(path.join(h.repo,"changed.py"),"# new code");
+    assert.equal((await done()).continue,false);
+    await migration("upgrade");
+    await migration("check");
+    execFileSync("git", ["-C",h.repo,"add","changed.py"]);
+    execFileSync("git", ["-C",h.repo,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","fixture"]);
+    assert.match((await done()).entries[1].content,/Requirement #3/);
+    assert.match((await done()).entries[0].content,/odoo_test/);
+    await tool("odoo_test");
+    assert.equal((await done()).entries[1].customType,"review-gate");
+    await h.read(reviewSkill);
+    await h.write(h.file,JSON.stringify({...JSON.parse(readFileSync(h.file)),review:h.review()}));
+    assert.match((await h.finish()).entries.at(-1).content,/odoo_verify/);
+    await tool("odoo_verify");
+    await migration("prepare");
+    await migration("upgrade");
+    await migration("check");
+    await h.finish();
+    assert.equal(h.state().status,"complete");
+});
+
+test("Gemini gets one correction for a fabricated search budget", async t => {
+    const h=await harness(t,{planning:true});
+    await h.turn();
+    h.ctx.model={provider:"gemini-web"};
+    const claim="Blocked: Tool/search call budget was exhausted.";
+    assert.equal(await h.turn("Blocked: HTTP 429 quota exhausted"),undefined);
+    assert.match((await h.turn(claim)).entries[0].content,/Gemini search limits/);
+    assert.equal(await h.turn(claim),undefined);
 });

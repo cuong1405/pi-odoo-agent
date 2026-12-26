@@ -196,9 +196,11 @@ if (( ! check )); then
         fi
     done
     cp -R "$repo"/skills/odoo-* "$agent/skills/"
-    if [[ ! -f $agent/settings.json ]] || ! rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json"; then
-        "$agent/bin/pi" install git:github.com/Kilo-Org/kilo-pi-provider
+    if [[ -f "$agent/extensions/auto-recover.ts" ]]; then
+        mkdir -p "$agent/disabled"
+        mv -b "$agent/extensions/auto-recover.ts" "$agent/disabled/"
     fi
+    python3 "$here/configure_gemini_web.py"
 
     # Replace the VPS's old Pi block without disturbing unrelated shell settings.
     python3 - "$HOME/.bashrc" "$here/pi.bashrc" <<'PYTHON'
@@ -219,7 +221,7 @@ fi
 if [[ ! -x $HOME/.local/bin/bwrap-pi.sh ]] || ! cmp -s "$here/bwrap-pi.sh" "$HOME/.local/bin/bwrap-pi.sh"; then
     missing "Pi sandbox launcher"
 fi
-rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json" 2>/dev/null || missing "Kilo Pi provider"
+rg -qF '"gemini-web"' "$agent/models.json" 2>/dev/null || missing "Gemini Web provider"
 while IFS= read -r line; do
     [[ -z $line ]] || rg -qxF "$line" "$HOME/.bashrc" 2>/dev/null || missing "Bash setting $line"
 done < "$here/pi.bashrc"

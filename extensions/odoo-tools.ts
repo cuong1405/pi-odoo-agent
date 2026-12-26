@@ -10,7 +10,7 @@ const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh
 const workflow = [
   "Pass absolute addon directories in addons.",
   "Only selected options in args. Omit empty args.",
-  "Per requirement, verify the affected behavior with focused unit or integration tests. UI requires odoo-browser-tests.",
+  "Per requirement, run focused checks. UI requires odoo-browser-tests. Upgrades require pinned prepare, upgrade, check in separate turns.",
 ].join("\n");
 
 const separator = /^[;&|()\n]$/;
@@ -97,7 +97,7 @@ export default function (pi: ExtensionAPI) {
     const tool = nativeInvocation(event.input.command, ctx.cwd);
     if (!tool) return;
     if (tool === "setup") {
-      return { block: true, reason: "Run bash tools/setup_odoo.sh on host, outside Pi." };
+      return { block: true, reason: "Host setup only. Report missing prerequisites outside Pi." };
     }
     return {
       block: true,

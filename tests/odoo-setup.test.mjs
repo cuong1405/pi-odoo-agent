@@ -31,7 +31,7 @@ function fixture(t) {
 if [[ $* == *rev-parse* ]]; then echo "${pin}"; fi
 if [[ $* == *checkout* ]]; then cp -R "$HOME/origin/." "$2/"; fi`);
     mock(join(home, "bin/pg_lsclusters"), 'echo "18 main 5432 online postgres /var/lib/postgresql/18/main /var/log/postgresql/postgresql-18-main.log"');
-    mock(join(home, ".pi/agent/bin/pi"), 'echo github.com/Kilo-Org/kilo-pi-provider > "$HOME/.pi/agent/settings.json"');
+    mock(join(home, ".pi/agent/bin/pi"));
     mock(join(home, "bin/curl"), "exit 1");
     mkdirSync(join(checkout, ".git"), { recursive: true });
     file(join(checkout, "skills/odoo-git/SKILL.md"), "Git");
@@ -125,7 +125,7 @@ test("bootstrap pins Community, creates host services, installs Pi and preserves
     assert.match(result.calls, /sudo snap install chromium/);
     assert.match(result.calls, /uv python install --no-bin 3\.13/);
     assert.match(result.calls, /uv venv --managed-python --python 3\.13/);
-    assert.match(result.calls, /pi install git:github.com\/Kilo-Org\/kilo-pi-provider/);
+    assert.doesNotMatch(result.calls, /pi install/);
     const conf = readFileSync(config, "utf8");
     assert.ok(conf.includes("addons_path = " + checkout + "/addons\n"));
     assert.ok(conf.includes("data_dir = " + home + "/.local/share/Odoo"));
@@ -191,4 +191,28 @@ test("tmux launcher mounts the workspace and requested addon directory", t => {
     assert.ok(argv.join(" ").includes("--bind " + addons + " " + addons));
     assert.ok(!argv.includes("--add-dir"));
     assert.deepEqual(argv.slice(-3), [join(home, ".pi/agent/bin/pi"), "--model", "test model"]);
+});
+
+test("Gemini workflow deploys without provisioning Odoo or changing credentials", t => {
+    const home = mkdtempSync(join(tmpdir(),"gemini-setup-"));
+    t.after(()=>rmSync(home,{recursive:true,force:true}));
+    const agent = join(home,".pi/agent");
+    mkdirSync(join(home,"src/odoo/community"),{recursive:true});
+    mkdirSync(join(agent,"extensions"),{recursive:true});
+    writeFileSync(join(agent,"extensions/auto-recover.ts"),"legacy");
+    writeFileSync(join(agent,"gemini-web.key"),"fixture");
+    writeFileSync(join(agent,"settings.json"),'{"custom":true}');
+    const script = join(dirname(setup),"install_gemini_workflow.sh");
+    for (let n=0;n<2;n++) {
+        const run = spawnSync("bash",[script],{env:{...process.env,HOME:home},encoding:"utf8"});
+        assert.equal(run.status,0,run.stderr);
+    }
+    const config=JSON.parse(readFileSync(join(agent,"settings.json")));
+    assert.equal(config.custom,true);
+    assert.equal(config.defaultProvider,"gemini-web");
+    assert.equal(config.defaultModel,"gemini-auto");
+    assert.deepEqual(config.enabledModels,["gemini-web/gemini-auto","gemini-web/gemini-helium"]);
+    assert.equal(readFileSync(join(agent,"gemini-web.key"),"utf8"),"fixture");
+    assert.equal(readFileSync(join(agent,"disabled/auto-recover.ts"),"utf8"),"legacy");
+    assert.ok(existsSync(join(agent,"extensions/require-review-gate.ts")));
 });

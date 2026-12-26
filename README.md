@@ -1,52 +1,24 @@
-# Pi for Odoo 20
+# Pi for Odoo with Gemini Web
 
-## Prepare Ubuntu
+Gemini Web selects actions. Pi runs tools on the VPS. Odoo Community supplies the source. Pi owns the contract, evidence and review.
 
-Run on Ubuntu 26.04 as `ubuntu`, outside Pi. From this repository run
+## Existing VPS
+
+Use the `gemini` branch. Install the [loopback gateway](https://github.com/cuong1405/Gemini-FastAPI/tree/pi-gateway) and its local key first. Keep Google cookies outside Pi.
 
 ```bash
-bash tools/setup_odoo.sh
-source ~/.bashrc
-pi-new
+git switch gemini
+git pull --ff-only
+bash tools/install_gemini_workflow.sh
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-The installer uses sudo for host packages and services. It sets up PostgreSQL
-18, Python 3.13, Chromium (snap), tmux, Bubblewrap, Pi, the Kilo provider,
-workspace rules, skills, extensions and verification tools.
+Use `/reload` in Pi. Select `/model gemini-web/gemini-auto`. Helium is optional. Pi retains 131K local context. The gateway limits upstream replay. Screenshot checks use one isolated Gemini Auto request.
 
-It creates `~/src/odoo/{community,config,log}` and checks out Community at
-`530bc2789e2f5df794cc30f6daa50624db65e5c0`. Existing checkouts must already
-be at that revision. Local edits and existing `config/odoo.conf` are preserved.
+Start a task with `/skill:odoo-task-requirements`. Resume an existing task with a plain message. Never replan just to resume.
 
-Use `pi-new` to start a sandboxed tmux session in `~/src/odoo`. Detach with
-`Ctrl-b d` and reconnect with `pi-continue`. The alias mounts no extra projects.
-Add custom repositories under the workspace or pass `--add-dir` to
-`bwrap-pi.sh` manually. Update `addons_path` when adding repositories.
+- [Execution, proof and recovery](docs/odoo-workflow.md)
+- [Odoo tool coverage](docs/odoo-cli.md)
+- [Workspace instructions](AGENTS.md)
 
-Run `bash tools/setup_odoo.sh --check` to check the installation without changing it.
-After pulling setup changes, rerun the installer and restart Pi.
-For screenshot checks, configure a model that accepts images.
-
-## Start an Odoo task
-
-Launch Pi from `/home/ubuntu/src/odoo/`. Start or revise a managed task with the skill command.
-
-```text
-/skill:odoo-task-requirements Fix the invoice rounding bug in my addon and add a regression test.
-```
-
-Pi assigns one business outcome at a time, then reviews the integrated changes.
-Failed outcomes return individually for correction. Send plain messages to steer or resume
-an unfinished task, including after `/reload`. Use a separate session for unrelated work.
-
-After installation, check that Pi can run a unit test and a browser test
-that exercises a user action and asserts its outcome. Screenshot inspection
-with `describe_screenshot` is optional.
-
-## Reference
-
-- [Host setup and troubleshooting](docs/odoo-workflow.md#host-setup-details)
-- [Odoo tools and examples](docs/odoo-workflow.md#running-odoo-operations)
-- [Verification](docs/odoo-workflow.md#automated-verification) and [review](docs/odoo-workflow.md#task-review)
-- [Kilo and Z.ai recovery](docs/odoo-workflow.md#kilo-and-zai-recovery)
-- [Odoo CLI coverage](docs/odoo-cli.md)
+Run offline tests with `node --test tests/*.test.mjs` using a Node build with TypeScript stripping and Pi on PATH.

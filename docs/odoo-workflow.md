@@ -1,91 +1,22 @@
-# Odoo workflow reference
+# Gemini Web → Pi → Odoo
 
-Run host commands from the pi-setup repository. See the [quick start](../README.md) for installation.
+## Assignment
 
-## Host setup details
+1. Start Gemini Auto. Use `/skill:odoo-task-requirements` once to plan.
+2. Pi pins the contract, assigns one ID and supplies its checks. Gemini requests calls. Pi executes.
+3. Finish each assignment with one JSON answer. Pi checks evidence before advancing.
+4. Review all IDs independently. Run `odoo_verify`. Reject every unsupported verdict.
 
-| Area | What setup handles |
-|---|---|
-| Host | Ubuntu 26.04, user `ubuntu`. Install missing apt packages, Chromium snap, managed Pi, uv and the Kilo provider. |
-| Community | Fetch only the pinned commit into `~/src/odoo/community`. Follow the workspace rule to keep Community read-only. |
-| Config | Generate `config/odoo.conf` once from `tools/odoo.conf.in`. Include Community and any existing `~/src/odoo/enterprise` and `~/leonixvn/leonix-tutorials/addons`. The latter needs an explicit sandbox mount. |
-| Python | Install CPython 3.13 in `~/src/odoo/.uv-python` and create `.venv`. Install both Community requirements files, Ruff, websocket-client and watchdog. |
-| PostgreSQL | Use Ubuntu's `18/main` cluster in `/var/lib/postgresql/18/main`, port 5432, socket `/var/run/postgresql`. Create the local `ubuntu` role with CREATEDB if absent. Leave existing roles unchanged. |
-| Browser | Use `/snap/chromium/current/usr/lib/chromium-browser/chrome` inside the sandbox. |
-| Pi | Install the launcher in `~/.local/bin`, configure Bash paths and tmux aliases, copy the workspace rules, extensions and custom skills, and link Community skills. |
-| Verifier | Check Pylint 4, Pygments and Community's npm packages. Rebuild missing or incompatible packages outside the source trees. |
-
-By default the private verifier lives at
-`/home/ubuntu/src/odoo/.pi-odoo-checks/current`. Set `ODOO_CHECK_TOOLS` to the same
-parent directory for setup and Pi to relocate it. Setup honors `ODOO_SKILLS_DIR`
-and `ODOO_LOG_DIR`. For a manual verifier-only refresh or rebuild, use
-`bash tools/setup_odoo_checks.sh refresh` or `bash tools/setup_odoo_checks.sh rebuild`.
-
-The sandbox mounts `/home/ubuntu/.pi` and `/home/ubuntu/src/odoo`, so a symlink into this
-repo would dangle inside it. The agent can edit both locations (read-write mounts), so after a
-session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGENTS.md /home/ubuntu/src/odoo/AGENTS.md`.
-
-`describe_screenshot` tries `zai-free/glm-4.6v-flash`, then `kilo/nvidia/nemotron-3.5-super-vl:free`,
-then `codex-lb/gpt-6.2-sol`. Configure the image-capable `codex-lb` model
-and credentials in Pi's model registry. Override the order with
-`PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
-
-## Running Odoo operations
-
-Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
-`require-review-gate.ts` together. Reload Pi after copying them. The tools
-extension owns execution and shell routing. Migration rehearsals require
-a pinned contract base. Diff checks use HEAD until a contract
-is recorded. After that, operations use the accepted addon list and Git
-base even if the file needs repair. The gate validates the file at review.
-
-Pass `addons` as an array of absolute module directories in one Git repository.
-Use the same shape for one module. For example, install two related modules together.
+## Execution
 
 ```json
-{
-  "addons": [
-    "/home/ubuntu/leonixvn/leonix-tutorials/addons/fs_attachment",
-    "/home/ubuntu/leonixvn/leonix-tutorials/addons/fs_storage"
-  ],
-  "action": "install"
-}
+{"calls":[{"name":"read","arguments":{"path":"/home/ubuntu/src/odoo/AGENTS.md"}}]}
 ```
 
-Odoo resolves dependency order. The first contract entry selects the shared
-`test_fs_attachment` database in this example. A focused `odoo_test` or
-`odoo_shell` call with only the storage path still uses that database.
-Without a recorded contract the first path in the call selects the database.
-Use one entry for a test file, translation import or pre-upgrade scripts.
-Source previews run per addon. Shell and database operations run once.
-For full verification pass all contract paths in order. Pi checks each
-module's tests after upgrading them together and writes separate logs per run.
+Wait for Pi. Read large files in ranges. Always supply absolute addon directories in contract order. Add `addons` to each argument example.
 
-Live QA and test HTTP bind to loopback. Tools apply supported options per call.
-Omitted options use the baseline or Odoo's defaults. See each tool's
-description for the options it can override.
-Relative screenshot and screencast paths resolve from Pi's working directory. Options apply to one call.
-Tools with grouped CLI options accept an optional `args` list. Each entry is
-one `--flag` or `--name=value`. Repeat an option to pass multiple values.
-Use the options listed for that action. Omit `args` or use `[]` for actions
-such as `status` and `stop`. Options are validated locally before
-the tool launches Odoo.
-Database names are automatic. Final verification always uses primary QA.
-
-For addon upgrades within the workspace Odoo version, `odoo_migration`
-manages a separate task database and a seeded ZIP snapshot. Use the same
-addon paths in order throughout a rehearsal. The contract base supplies
-historical addon code. Each upgrade restores the snapshot before applying
-current code. Check the reported versions, script logs and business results.
-
-The model sees concise results and paths to details. Execution tools run sequentially.
-Pi registers each tool directly alongside `read`, `bash`, `edit` and `write`.
-Each contributes a one-line tool entry, a usage rule and an argument schema.
-See the [complete CLI mapping](odoo-cli.md) for native flags, defaults
-and workflow limits.
-
-| Tool | When to use | Example inputs in addition to `addons` |
-|---|---|---|
+| Pi tool | Purpose | Arguments |
+| --- | --- | --- |
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
@@ -97,302 +28,26 @@ and workflow limits.
 | `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
 | `odoo_source` | Check edits, lint or format Python, scaffold, count lines, preview migrations, lint JS or preview JS formatting. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
-### Choose an operation
+## Proof
 
-- **Module lifecycle.** Check the baseline with
-  `{"addons":["/srv/addons/loan"],"action":"status"}`. Use `list` for installed modules.
-  Demo data follows the config when omitted. Use `--with-demo` or
-  `--with-demo=false` to choose explicitly. Use `--skip-auto-install` to expose hidden dependencies or
-  `--load-language=vi_VN` to load locales using their full Odoo codes. Upgrade accepts
-  `--i18n-overwrite` for intentional replacement and `--pre-upgrade-scripts` for
-  trusted addon-relative Python files to run before base loads. Keep these
-  server options separate from `--dry-run` and `--outdated`. Use `reinit` only for
-  debugging. It replays noupdate data, skips migrations and reinitializes
-  installed dependents. Verify normal upgrade separately. Use `--outdated`
-  for an upgrade conditional on a newer version. Use `uninstall` or
-  `force-demo` on a disposable install. Only pass `--disposable=false` for an intentional uninstall or demo
-  load on the populated QA database. An uninstall dry run previews the task DB.
-- **Interactive QA.** Use the loopback URL returned by `odoo_server start`. Pass
-  `--dev=qweb` for QWeb debugging or `--max-cron-threads=0` to pause scheduled
-  jobs for that server. Stop it with the same `addons` and `action: "stop"`.
-  Use `--limit-time-real=300` to change the timeout or
-  `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** For Python, HTTP routes and tours select one class
-  (`:TestLoan`) or its methods (`:TestLoan.test_confirm,:TestLoan.test_cancel`).
-  Pi qualifies Python selectors with the supplied addons. For JavaScript, use a
-  HOOT suite, a test or sibling paths in one selected addon, e.g.
-  `hoot/loan[@loan/form]` or `hoot/loan[@loan/form/save,@loan/form/cancel]`.
-  Full suites run through `odoo_verify` during managed review. Use `run` for installed
-  addons, `upgrade` to apply changes and `install` only for uninstalled addons.
-- **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
-  For server calls use `--debug=odoo.http`. Full verification accepts
-  `screenshots` and `screencasts` directories. Shell and verification take
-  `log_level` and `log_handler`. Grouped commands use `args` such as
-  `["--log-level=info","--log-handler=odoo.http:ERROR"]`. Warnings remain visible
-  without failing a run. Keep test result logging enabled for execution evidence.
-- **Failures.** `odoo_test` and `odoo_verify` report the failing test, source
-  location and final exception or assertion diff when available. Follow the
-  log path for the full traceback, omitted text or surrounding events.
-- **Volume tests.** Run `odoo_populate` with `{"action":"prepare"}` to install
-  the Odoo `populate` dependency on the QA database or upgrade it to rescan
-  installed modules after adding blueprints. Use
-  `generate` with a blueprint name or XML ID. Omit `--seed` for a random seed.
-  Both `--scale` and `--jobs` default to 1. Use `--jobs=auto` for all CPU threads.
-  Use `{"action":"resume"}` for the latest unfinished session or add `--session=7`.
-  Both actions accept `--profile`. To copy existing data without a blueprint,
-  use `{"action":"duplicate","args":["--models=res.partner","--models=product.template","--factors=2","--factors=1","--sep=_"]}`.
-  A factor of 2 adds two copies. Odoo repeats the final factor for remaining models.
-- **Database.** `init` accepts `--language`, `--country` and `--with-demo`. `dump` produces a
-  ZIP with filestore by default. Use `--no-filestore` to exclude it or `--format=dump`
-  for raw pg_dump output. `load` takes the trusted ZIP path from this task's
-  dump as `--archive=PATH` and requires an absent database. Use `--move` to keep its UUID
-  or `--neutralize` to apply integration cleanup during restore. For an existing DB
-  inspect `neutralize` with `--stdout` before applying it without that flag.
-  Check remaining integration settings before testing.
-- **Translations.** Use `--language=vi` and `--language=fr` for `loadlang` or `export`.
-  Default exports are POT without a language and PO with one. Choose `--format=csv` (requires a language) or `--format=tgz`. For `import` pass exactly one locale
-  and one or more catalogs, e.g. `{"action":"import","args":["--language=vi","--file=i18n/vi.po"]}`.
-  Use `--overwrite`
-  only when existing translations should be replaced.
-- **Source.** Use `scaffold` at an unused addon path with `--template` set to
-  `default` or `theme`. Use `cloc` with `--verbose` for per-file counts.
-  Pass `--paths=models` and `--paths=views` to count selected directories.
-  For `upgrade_code`, choose one `--script` filename or an inclusive range starting
-  at `--from` with optional `--to`. Use `--glob` to select files and `--dry-run` to list
-  changes. The access converter uses temporary copies of dependency sources.
-  Use `python-lint-diff` to compile changed Python files, run Ruff on changed
-  lines and run Odoo Pylint on those files. Use `python-lint-all` to check
-  all tracked and non-ignored untracked Python files in each selected addon.
-  Both actions leave files unchanged.
-  Use `python-format-diff` or `python-format-all` for the same file selections.
-  Ruff rewrites whole files in place, including unchanged lines. Review the diff.
-  Use `js-lint-diff` or `js-format-diff` for JS since the task base and
-  `js-lint-all` or `js-format-all` for addon JS. JS formatting produces a preview.
-  Inspect previews and apply selected edits with Pi's edit and write tools.
-- **Inbound mail.** Write routing assertions in the addon's `tests/` using
-  `MailCase` from `odoo.addons.mail.tests.common` and its `format_and_process()`
-  helper, or call `self.env['mail.thread'].message_process()` directly with a
-  synthetic message. Mock outgoing mail, check the resulting record or thread
-  and run the test with `odoo_test`. This covers addon behavior without requiring
-  XML-RPC, mail transport credentials or an interactive server.
-
-Stop the session's server before using the database, running tests or verifying.
-
-### Odoo shell
-
-Pass `addons` and multiline `code`. Each call starts a fresh `odoo-bin shell`
-on the primary database by default. Python imports and the full
-[Odoo 20 ORM](https://www.odoo.com/documentation/20.0/developer/reference/backend/orm.html)
-are available. Use `env` for the current environment and `self` for its user.
-Use `env.ref(xmlid)` or `env['model']` to obtain recordsets. Search domains,
-inspect fields and defaults, group results, change company or context, update
-relations with `odoo.fields.Command`, and call model methods or wizards.
-Use `print` for output. The tool returns a summary and the full log path.
+- `focused-test` requires successful `odoo_test`.
+- `pinned-upgrade` requires successful `odoo_migration` prepare → upgrade → check. Use Python assert statements in check. Print comparisons.
+- Recheck changed code. Reload clears execution evidence. Independent review always starts with empty evidence.
+- Same version proves a module update. Fixtures prove only the simulated state. Never claim a historical install.
+- The gate checks execution and code identity. Reviewers must still inspect assertions and actual results.
 
 ```json
-{"addons":["/srv/addons/loan"],"user":"base.user_admin","code":"partners = env['res.partner'].search([], limit=2)\nprint(partners.mapped('name'))"}
-```
-
-Code starts as Odoo's native superuser unless you pass a non-superuser
-`res.users` XML ID as `user`. Always select the actual actor for access checks.
-This is trusted Python with process privileges. Stay within the task database
-and avoid filesystem edits, secrets and external effects. The shell rolls back
-pending changes on exit. Explicit commits and external effects persist.
-Use `env.cr.commit()` only to keep intended QA data. Run code before final
-verification so the checks reflect any changes to fixtures.
-
-Pi exposes the operation schemas directly. A managed task adds a short workflow
-section and routes recognized Bash launches of native commands, scripts and
-checks to the dedicated tools. The hook covers common invocations and does
-not provide shell isolation. Use `read` to inspect files and `git grep` to trace
-callers. For migration previews, select the exact script filename from the
-Community checkout's `odoo/upgrade_code/` directory. Use `owl3-migration.py`
-for Owl 3 components or `19.4-00-ir-access.py` for access rules.
-
-### Community checkout coverage
-
-Checked against Odoo 20.0 commit `530bc2789e2f5df794cc30f6daa50624db65e5c0`
-and the [Odoo 20 CLI reference](https://www.odoo.com/documentation/20.0/developer/reference/cli.html).
-The tool names group related operations. Odoo exposes `neutralize` and
-`duplicate` as top-level commands. The first runs under `odoo_db`, the second
-under `odoo_populate`. Database cloning and renaming require a second database
-name and fall outside this workflow. The local server covers `start` with the
-task database and loopback address. Pi supplies usage instructions inline.
-
-| Community entry point | Use for custom addons |
-|---|---|
-| `odoo-bin` | Native CLI commands using per-call options and scoped targets |
-| `odoo/cli/upgrade_code.py` | Standalone CLI or migration API on private source copies |
-| `odoo/tests/test_module_operations.py` | Standalone module operations are outside the focused test tool |
-| `addons/mail/static/scripts/odoo-mailgate.py` | External mail adapter. Use the mail test helpers for addon routing |
-| `addons/web/tooling/enable.sh`, `refresh.sh` | Host setup in the private checks directory |
-
-The Pi tools wrap Odoo commands, plus the verification workflow and the
-Community npm tasks for JavaScript. The checkout already includes `addons/populate/scripts/distributions.webp`.
-Its plotting script checks Odoo's generator math independently of addon data.
-Other exclusions include upstream icon generation, CLA statistics, library
-examples and self-tests, web tooling removal and reload, repository-wide
-lint, deployment, production obfuscation, packaging, host setup and IoT.
-Run `CheckoutCoverageTest` after updating Community to detect changes to the
-command names, positional arguments, aliases, shared and command-specific
-options, addon requirements, scripts and web tasks.
-
-## Automated verification
-
-Complete the [host setup](../README.md#prepare-ubuntu) first.
-
-During implementation choose the relevant checks for the selected `addons`.
-
-| Tool | Additional arguments | Checks |
-|---|---|---|
-| `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"selector":":TestLoan","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
-
-During implementation, run focused unit or integration checks per requirement.
-Defer browser tests to final review unless needed to diagnose a UI defect.
-When the gate requests `odoo-review`, review the diff against the business scope.
-Run `odoo_verify` on the integrated task with all contract
-addons in order.
-The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. It is unavailable outside managed review. Use the
-[browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
-that need end-to-end verification. Screenshot inspection is optional.
-
-Tests and live QA let Odoo bind a free loopback port with `--http-port=0`.
-Only `odoo_verify` accepts an explicit `port` override. The verifier drops only the random scratch
-database it creates. Keep the task database populated until the review completes.
-The checker verifies installation and test execution. The `odoo-verification`
-skill covers business scenarios, populated upgrades and failure diagnosis.
-
-Native lint cases are discovered with Odoo's test loader. Package checks apply
-to each target addon and file checks to changed files. For installation checks,
-`scoped_lint.py` selects the addon's declarations, including extensions of
-existing models. Odoo loads dependencies to resolve inherited methods, relations,
-views and bundles. Only the selected addons' demo data is checked. The runner avoids
-repository-wide scans, upstream license defaults, external website tests and
-linter self-tests. Hoot test files trigger a separate browser selection with
-actual assertion counts.
-The gate checks recorded outcomes without requiring a particular Odoo tool.
-Reuse valid results and rerun affected checks after fixes.
-
-Run the native checker integration tests after setup without a database.
-
-```bash
-ODOO_RC="$HOME/src/odoo/config/odoo.conf" \
-  PYTHONPATH="$HOME/src/odoo/community:$PWD/extensions/odoo_tools" \
-  /home/ubuntu/src/odoo/.venv/bin/python -B tests/test_odoo_checks.py
-```
-
-## Managed tasks
-
-Inject `odoo-task-requirements` to plan or revise a task. Send plain follow-ups
-to steer an unfinished task, even after `/reload`. Steering preserves the current
-assignment and review progress. Use a separate session for unrelated work.
-
-Save the contract in
-`/home/ubuntu/src/odoo/log/<task>_requirements.json`. Business outcomes and
-workspace rules govern decisions. Keep acceptance checks observable. Treat
-scope references, handoffs, technical choices and test methods as revisable.
-
-List canonical addon directories in one repository. The first selects the QA
-database. Other addons are read-only. Keep scratch files under `/tmp` outside
-Git checkouts.
-
-### One outcome per context
-
-Saving the plan clears planning history. Each assignment contains one outcome,
-its scope, checks, addon paths, the previous handoff and any failure
-for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
-sections. Pi includes only that requirement’s map in
-`task-resume`. Read AGENTS.md, applicable skills and the listed guideline sections.
-Trace additional callers and overrides as needed.
-
-Run focused checks and commit any changes. On success, start the final reply with
-`Handoff:` and summarize the outcome and check results in up to 1,000 characters.
-Use the same format when existing behavior already meets the requirement.
-
-```text
-Handoff: Each loss gets one survey. Rerunning the scheduled action left one activity and one note.
-```
-
-Use `Blocked: <reason>` to stop and keep the current assignment pending.
-A missing prefix, empty handoff or oversized reply triggers a correction prompt.
-
-On the `gemini` branch, Gemini Web requests tools with `calls`. Only the final
-`answer` string carries the status. Choose one status after the checks finish.
-
-```json
-{"answer":"Handoff: Verified the upgrade preserved both unrelated actions."}
+{"answer":"Handoff: Verified the action count and unchanged employee IDs."}
 ```
 
 ```json
-{"answer":"Blocked: The upgrade fixture is missing."}
+{"answer":"Blocked: odoo_migration prepare failed with a missing dependency."}
 ```
 
-The gateway unwraps the string before Pi checks the prefix. A provider refusal
-stops the turn with HTTP 422 and leaves the assignment pending.
+## Recovery
 
-On clean addons, Pi takes the ID from the assignment and labels the handoff
-`Committed` or `Verified` using the recorded commit state. It appends the ID
-and handoff to `changes` and saves the remaining IDs in session state. Old text notes remain
-readable. Each assignment and fresh review drops prior conversation entries
-without a model summary. Pi handles automatic compaction at its normal threshold during tasks.
-Manual and overflow compaction remain available.
-
-### Review and corrections
-
-After the last assignment, follow `odoo-review` across all declared addons,
-run `odoo_verify` and test affected workflows end to end. Save all findings in
-`review.results` and stop. Every ID needs a verdict and evidence.
-
-The gate checks the skill read, fresh verdicts and Git scope. Invalid reports
-stay with the reviewer. Failed outcomes return to implementation in contract
-order. After all corrections, review the full task again. Three correction
-rounds or repeated invalid reports can exhaust automatic retries. The task
-stays open. Send a plain message to resume.
-
-## Testing the extensions
-
-Run the isolated extension lifecycle tests with Node 22.20 or later built
-with TypeScript stripping support and the npm-installed `pi` on PATH.
-The tests use Pi's argument validator and TypeBox.
-
-```bash
-node --test tests/*.test.mjs
-```
-
-The tests use mock timers and temporary Git repositories. They run offline without an Odoo database.
-
-The optional requirements-to-review integration test runs the native verifier
-against a disposable PostgreSQL instance. Set `PI_ODOO_E2E_WORKSPACE` to an
-Odoo workspace with the verifier installed and `PI_ODOO_E2E_PG_SOCKET` to that
-instance's Unix socket directory under `/tmp`. The test creates and removes its
-own `test_repo` database and requires that name to be free.
-
-```bash
-node --test --test-name-pattern='bounded review with native' tests/require-review-gate.test.mjs
-```
-
-## Kilo and Z.ai recovery
-
-`auto-recover` resumes Kilo and Z.ai sessions after Pi's own retries finish.
-For `zai-free`, register `glm-4.7-flash`, `glm-4.5-flash` or `glm-4.6v-flash`
-in Pi. Request throttling (1302), overload (1305) and transient network errors
-use the shorter waits of 60, 120 and 240 seconds. Recovery keeps the selected model.
-
-Kilo's [gateway implementation](https://github.com/Kilo-Org/cloud/pull/8456) uses
-a shared hourly quota per signed-in account. The extension handles the signed-in
-quota response by retrying every 10 minutes for up to 7 attempts (70 minutes of
-waits). It also uses those waits for a free model if Pi retains only Kilo's plain
-429 rate-limit message. It resumes directly to save a model request. Kilo's
-signed-out quota response prompts the user to sign in or wait for the reset.
-Other transient Kilo errors get waits of 60, 120, and 240 seconds.
-All sessions resume directly without checking token usage or compacting context.
-Invalid requests, authentication, and billing errors
-stop immediately. A new run, model change, or session shutdown cancels pending
-recovery. A successful response or new user prompt resets both retry counts.
-Recovery runs in interactive and RPC sessions.
-
-The host installer includes `git:github.com/Kilo-Org/kilo-pi-provider`. The recovery extension warns outside Z.ai Free sessions if Pi has no
-Kilo provider registered. Use
-`PI_AUTO_RECOVER=0` to disable recovery, or `PI_AUTO_RECOVER_MAX` and
-`PI_AUTO_RECOVER_COOLDOWN_S` to adjust the shorter waits.
+- Pi owns retries. Never invent limits. Keep the same task.
+- HTTP 422 means the gateway rejected the reply. Inspect the message.
+- HTTP 503 requires checking gateway health. Refresh rejected cookies privately with `sudo /opt/gemini-fastapi/login.py`.
+- HTTP 504 means the gateway timed out. Inspect its journal before resuming.
+- Host revision during implementation: preserve the old contract as `<file>.previous`. Keep base, task, addons, IDs and history. Reset review. Run `/reload` then `/resume-contract <first 16 hex digits of revised file SHA-256>`. Pi reopens changed and pending IDs. Never edit session files.

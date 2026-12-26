@@ -33,9 +33,12 @@ description: Verify Odoo 20 business outcomes, tests, access and upgrades.
 - External format or protocol? Read the specification. Verify raw output and independent import. Never infer conformance from parser success.
 - Independently rerun every check on the final revision. Missing, skipped, conflicting or inconclusive evidence fails the requirement. Record scenario, expected and actual. Never pass on lint or counts alone.
 
-## Upgrades
+## Pinned upgrade
 
-- Trace standard updates in Community. Run `odoo_migration` prepare, upgrade, check from the shipped revision before adding a migration.
-- Add a migration only for a reproduced failure or explicit mandate. Never substitute a same-version update.
-- Delete only owned records by stable ID. Never select deletions by label, age or position.
-- Seed unrelated records with matching names. Compare IDs and field values before and after. Repeat cleanup. Verify fresh install separately.
+- Read base.commit and its manifest. Trace Community loading, XML cleanup and migration version bounds.
+- Use odoo_migration. ONE action per turn. Same addons, same order.
+- prepare installs the pin. Seed employees, unrelated records and legacy layouts. Print IDs and expected values. Never change installed_version.
+- upgrade restores the snapshot and applies current code. check must assert IDs, values, counts and bindings. Print observations.
+- Prove standard behavior first. Keep migration code only for observed failures. Target obsolete stable IDs only.
+- Changed code? Repeat upgrade then check. Changed fixtures? Start with prepare.
+- Same version proves module update only. Never claim older releases ran. Fresh install requires independent review with odoo_verify.

@@ -45,7 +45,9 @@ test("Gemini projections isolate sessions and compactions without editing saved 
     assert.equal(result[1],user);
     assert.equal(hooks.context({messages:result},ctx).messages[0].content,result[0].content);
   }
-  ctx.model.provider = "zai-free";
+  const replacement = {...assignment,content:"Revised contract. Discard prior assignments.\n"+assignment.content};
+  assert.equal(hooks.context({messages:[assignment,replacement]},ctx).messages.length,1);
+  ctx.model.provider = "other";
   assert.equal(key(), undefined);
   assert.equal(hooks.context({messages},ctx), undefined);
 });

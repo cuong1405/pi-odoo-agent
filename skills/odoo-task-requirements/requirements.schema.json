@@ -39,6 +39,7 @@
       "type": "object",
       "properties": {
         "id": {"$ref": "#/$defs/nonblank"},
+        "proof": {"type": "string", "enum": ["pinned-upgrade", "focused-test"]},
         "priority": {"enum": ["must", "should"]},
         "description": {"$ref": "#/$defs/nonblank"},
         "source": {"$ref": "#/$defs/nonblank"},
