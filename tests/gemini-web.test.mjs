@@ -74,7 +74,7 @@ test("Gemini must investigate tool, command and log failures before writes or re
     branch.push({type:"message",message:{role:"assistant",content:[{type:"toolCall",id,arguments:args}]}},
       {type:"message",message:{role:"toolResult",toolName,toolCallId:id,isError,content:[{type:"text",text}] }});
   }
-  const file = root + "/extensions/gemini-web.ts";
+  const file = root + "/extensions/odoo_tools/diagnostics.py";
   for (const [tool,args,error,bad] of [
     ["odoo_migration",{},"TypeError: invalid image",true],
     ["odoo_shell",{},"bad import",true],

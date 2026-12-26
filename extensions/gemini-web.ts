@@ -48,7 +48,7 @@ function diagnosis(ctx: ExtensionContext) {
     skill = guideline = source = false;
     for (const match of text.matchAll(/File "([^"]+)", line (\d+)/g)) {
       const file = path.resolve(match[1]);
-      if (file.startsWith(community + "/") && !file.includes("/odoo/cli/") && existsSync(file)) {
+      if (file.startsWith(community + "/") && file.endsWith(".py") && !file.includes("/odoo/cli/") && existsSync(file)) {
         frame = { file, line: Number(match[2]) };
       }
     }
