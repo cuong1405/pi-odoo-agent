@@ -310,7 +310,7 @@ const nextSteps = (steps: string[]) =>
 
 const HANDOFF_MAX_LENGTH = 1000;
 const HANDOFF_FORMAT =
-  "Reply with one line:\n" +
+  "Use tools until verified or blocked. Final answer only: choose one status.\n" +
   `Handoff: <outcome + evidence, max ${HANDOFF_MAX_LENGTH} characters>\n` +
   "Blocked: <unresolved check and cause>";
 
@@ -919,7 +919,7 @@ export default function (pi: ExtensionAPI) {
     if (/^Blocked\s*:/i.test(text)) return;
     const handoff = /^Handoff\s*:\s*(.+)$/is.exec(text)?.[1];
     const length = handoff ? [...handoff].length : 0;
-    if (!handoff || length > HANDOFF_MAX_LENGTH) {
+    if (!handoff || /(?:^|\s)Blocked\s*:/i.test(handoff) || length > HANDOFF_MAX_LENGTH) {
       const reason = handoff ? `Shorten your handoff from ${length} to ${HANDOFF_MAX_LENGTH} characters or fewer. `
         : committed ? "Commit recorded. " : "";
       const content = reason + HANDOFF_FORMAT;

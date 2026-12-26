@@ -317,6 +317,20 @@ Handoff: Each loss gets one survey. Rerunning the scheduled action left one acti
 Use `Blocked: <reason>` to stop and keep the current assignment pending.
 A missing prefix, empty handoff or oversized reply triggers a correction prompt.
 
+On the `gemini` branch, Gemini Web requests tools with `calls`. Only the final
+`answer` string carries the status. Choose one status after the checks finish.
+
+```json
+{"answer":"Handoff: Verified the upgrade preserved both unrelated actions."}
+```
+
+```json
+{"answer":"Blocked: The upgrade fixture is missing."}
+```
+
+The gateway unwraps the string before Pi checks the prefix. A provider refusal
+stops the turn with HTTP 422 and leaves the assignment pending.
+
 On clean addons, Pi takes the ID from the assignment and labels the handoff
 `Committed` or `Verified` using the recorded commit state. It appends the ID
 and handoff to `changes` and saves the remaining IDs in session state. Old text notes remain

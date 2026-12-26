@@ -13,6 +13,11 @@ test("Gemini projections isolate sessions and compactions without editing saved 
     model: { provider: "gemini-web", id: "gemini-auto" },
     sessionManager: { getSessionId: () => "a", getBranch: () => [] },
   };
+  const system = {role:"system",sections:{tools:"- read: Read files.\n\nAdditional tools may be available.",rules:"Keep me."},toolsAdded:[{name:"read"}]};
+  const projected = hooks.context_with_system({messages:[system]},ctx).messages[0];
+  assert.deepEqual(projected.sections,{rules:"Keep me."});
+  assert.deepEqual(projected.toolsAdded,system.toolsAdded);
+  assert.ok(system.sections.tools);
   const messages = [{role:"custom",customType:"auto-recover"}, {role:"assistant",stopReason:"error"}, {role:"user"}];
   assert.deepEqual(hooks.context({messages},ctx).messages, [messages[2]]);
   assert.equal(messages.length, 3);
@@ -25,6 +30,21 @@ test("Gemini projections isolate sessions and compactions without editing saved 
   const second = key();
   ctx.sessionManager.getBranch = () => [{type:"compaction",id:"review"}];
   assert.notEqual(second, key());
+  const footer = readFileSync("extensions/require-review-gate.ts", "utf8")
+    .match(/const HANDOFF_FORMAT =\s+"([^"]+)\\n"/)[1];
+  const assignment = {role:"custom",customType:"task-resume",
+    content:"Requirement #4\nReply with one line:\nHandoff: <outcome + evidence, max 1000 characters>\nBlocked: <unresolved check and cause>"};
+  for (const heading of ["Reply with one line:", footer]) {
+    const current = {...assignment, content:assignment.content.replace("Reply with one line:", heading)};
+    const user = {...current,role:"user"};
+    const result = hooks.context({messages:[current,user]},ctx).messages;
+    assert.match(result[0].content, /Requirement #4/);
+    assert.match(result[0].content, /{"answer":"Handoff: .*1000 characters>"}/);
+    assert.match(result[0].content, /{"answer":"Blocked: /);
+    assert.doesNotMatch(result[0].content, /Reply with one line/);
+    assert.equal(result[1],user);
+    assert.equal(hooks.context({messages:result},ctx).messages[0].content,result[0].content);
+  }
   ctx.model.provider = "zai-free";
   assert.equal(key(), undefined);
   assert.equal(hooks.context({messages},ctx), undefined);

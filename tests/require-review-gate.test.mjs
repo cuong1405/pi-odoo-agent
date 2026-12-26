@@ -1730,6 +1730,7 @@ test("one plain handoff advances verified work without a commit", async t => {
     assert.match(prompt, /Blocked:/);
     assert.doesNotMatch(prompt, /Verified:|JSON/);
     assert.equal(await h.turn("Investigating", [{}]), undefined);
+    assert.match((await h.turn("Handoff: ran tests\nBlocked: no fixture")).entries[0].content, /Handoff:/);
     assert.match((await h.turn("Tests passed")).entries[0].content, /Handoff:/);
     assert.match((await h.turn("Verified: tests passed")).entries[0].content, /Handoff:/);
     assert.equal(await h.turn("Blocked: missing database"), undefined);

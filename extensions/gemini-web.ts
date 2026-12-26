@@ -1,7 +1,24 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+// Older assignments remain in saved sessions after an extension upgrade.
+// Only translate Pi's own assignment footer, never file data or user prompts.
+const handoff = /(?:Reply with one line:|Use tools until verified or blocked\. Final answer only: choose one status\.)\nHandoff: <outcome \+ evidence, max (\d+) characters>\nBlocked: <unresolved check and cause>$/;
+
 export default function geminiWeb(pi: ExtensionAPI) {
+  // The gateway renders the actual function schemas. Drop only Pi's duplicate
+  // generated list. Keep rules, project instructions and tool declarations.
+  pi.on("context_with_system", ({ messages }, ctx) => {
+    if (ctx.model?.provider !== "gemini-web") return;
+    return { messages: messages.map(message => {
+      if (message.role !== "system" ||
+          !message.sections?.tools?.endsWith("Additional tools may be available.")) return message;
+      const sections = { ...message.sections };
+      delete sections.tools;
+      return { ...message, sections };
+    }) };
+  });
+
   pi.on("context", ({ messages }, ctx) => {
     if (ctx.model?.provider !== "gemini-web") return;
     return { messages: messages.filter((message, index) => {
@@ -9,6 +26,15 @@ export default function geminiWeb(pi: ExtensionAPI) {
         return index === messages.length - 1;
       }
       return message.role !== "assistant" || message.stopReason !== "error";
+    }).map(message => {
+      if (message.role !== "custom" || message.customType !== "task-resume" ||
+          typeof message.content !== "string" || !handoff.test(message.content)) return message;
+      return { ...message, content: message.content.replace(handoff, [
+        "Use calls until verified or blocked. Then set answer to exactly one status.",
+        '{"answer":"Handoff: <outcome + evidence, max $1 characters>"}',
+        '{"answer":"Blocked: <unresolved check and cause>"}',
+        "Replace placeholders. Never combine statuses.",
+      ].join("\n")) };
     }) };
   });
 
