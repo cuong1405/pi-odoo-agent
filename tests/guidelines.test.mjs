@@ -155,6 +155,7 @@ function fixture(t) {
     },
   };
   guard({
+    appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
     on(name, fn) {
       hooks[name] = fn;
     },
@@ -174,7 +175,8 @@ test("custom addon changes require exact current-branch lines, never stable poli
   assert.match(first.reason, /Put code in the module/);
   assert.doesNotMatch(first.reason, /stable-policy|Translate only/);
   f.follow(first.reason);
-  assert.equal(write(), undefined);
+  assert.match(write().reason, /Revise/);
+  assert.equal(f.call("write", { path: "custom/models/book.py", content: "import sys" }), undefined);
   const edit = () =>
     f.call("edit", {
       path: "custom/models/book.py",
@@ -188,7 +190,7 @@ test("custom addon changes require exact current-branch lines, never stable poli
   f.read(python, 1, Infinity, false, "made up");
   assert.match(edit().reason, /Translate only/);
   f.follow(next.reason);
-  assert.equal(edit(), undefined);
+  assert.match(edit().reason, /Revise/);
   f.branch.push({ type: "compaction" });
   assert.ok(write().block);
   f.follow(write().reason);
@@ -289,7 +291,7 @@ test("XML record conventions follow the general rule even without XPath", (t) =>
   assert.match(first, /Record conventions/);
   assert.doesNotMatch(first, /Anchor view/);
   f.follow(first);
-  assert.equal(run(), undefined);
+  assert.match(run().reason, /Revise/);
   const extend = f.call("edit", {
     path: "custom/views/book.xml",
     edits: [{ oldText: "", newText: "<xpath expr='//field'/>" }],
@@ -365,4 +367,61 @@ test("install managed skills as copies without writing through old Community lin
   }
   symlinkSync(src, join(dst, "odoo-guidelines/unsafe"));
   assert.notEqual(install().status, 0);
+});
+
+test("blocked drafts survive resume, changed tools and different edit boundaries", (t) => {
+  const f = fixture(t);
+  const path = join(f.addon, "book.py");
+  writeFileSync(path, "import os\nvalue = 1\n");
+  const edit = (oldText, newText) => f.call("edit", { path, edits: [{ oldText, newText }] });
+  const write = (content) => f.call("write", { path, content });
+  const first = edit("1", "2");
+  f.follow(first.reason);
+  const comment = write("import os\nvalue=2 # retry");
+  assert.match(comment.reason, /Plain ASCII/);
+  f.follow(comment.reason);
+  assert.match(write("import os\nvalue=2 # retry").reason, /Revise/);
+  f.branch.push({ type: "compaction" });
+  f.start("resume");
+  f.follow(first.reason);
+  f.follow(comment.reason);
+  assert.match(edit("value = 1", "value = 2").reason, /Revise/);
+  assert.equal(write("import os\nvalue = 3"), undefined);
+  f.branch.push({ type: "message", message: { role: "user", content: injection } });
+  f.follow(first.reason);
+  assert.equal(edit("1", "2"), undefined);
+});
+
+test("a new draft cannot drop unread rules from a blocked proposal", (t) => {
+  const f = fixture(t);
+  const write = (content) => f.call("write", { path: "custom/book.py", content });
+  const first = write("raise UserError(_('Denied'))");
+  assert.match(first.reason, /Translate only/);
+  const second = write("import os");
+  assert.match(second.reason, /Translate only/);
+  f.follow(second.reason);
+  assert.match(write("import os").reason, /Revise/);
+  assert.match(write("raise UserError(_('Denied'))").reason, /Revise/);
+  assert.equal(write("import sys"), undefined);
+});
+
+test("revised multi-edit drafts are checked against the original file and scoped by branch and file", (t) => {
+  const f = fixture(t);
+  const path = join(f.addon, "loan.py");
+  writeFileSync(path, "start = 12\nend = 34\n");
+  const edits = [
+    { oldText: "12", newText: "5" },
+    { oldText: "34", newText: "100" },
+  ];
+  const first = f.call("edit", { path, edits });
+  f.follow(first.reason);
+  const content = "start = 5\nend = 100\n";
+  assert.match(f.call("write", { path, content }).reason, /Imports/);
+  assert.match(f.call("edit", { path, edits: edits.toReversed() }).reason, /Revise/);
+  assert.equal(f.call("edit", { path, edits: [edits[0], { oldText: "34", newText: "90" }] }), undefined);
+  const other = join(f.addon, "other.py");
+  writeFileSync(other, "");
+  assert.equal(f.call("write", { path: other, content }), undefined);
+  f.branch.splice(0, 1);
+  assert.equal(f.call("write", { path, content }), undefined);
 });

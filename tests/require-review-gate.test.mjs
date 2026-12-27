@@ -1652,6 +1652,8 @@ test("assignment formats business fields and omits unrelated or empty sections",
         task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"] }];
     } });
     const first = (await h.turn()).entries[1].content;
+    assert.ok(first.includes("read the full contract at " + h.file));
+    assert.match(first, /Rewrite the whole custom addon across assignments/);
     assert.ok(first.includes("Requirement #1 (MUST): " + h.task.requirements[0].description));
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
@@ -1678,7 +1680,8 @@ test("planning, commits and corrections isolate each outcome and keep only the l
         assert.equal(message.customType, "task-resume");
         assert.match(message.content, /AGENTS.md/);
         assert.deepEqual(message.content.match(/Outcome \d/g), ["Outcome " + id]);
-        assert.doesNotMatch(message.content, /review-gate|odoo-review|requirements.json|odoo_verify/);
+        assert.ok(message.content.includes(h.file));
+        assert.doesNotMatch(message.content, /review-gate|odoo-review|odoo_verify/);
         return message.content;
     };
     check(await h.turn("", [{}]), 1);

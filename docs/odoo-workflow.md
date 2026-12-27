@@ -44,7 +44,17 @@ using `toHaveCount(0)` needs the absence-check section. A sort comparator
 needs the unique-key section. Read the listed index and section ranges with
 Pi's `read` tool. A full file works too. Failed reads never count. Partial reads count only
 for lines actually returned in the current branch after
-the last task start or compaction.
+the most recent session start, task start or compaction.
+
+Read before proposing an addon change. If missing reads block an `edit` or
+`write`, Pi records the file path, rule keys and a digest of the proposed
+result on the session branch. Complete those reads and redesign the proposal.
+Every rejected version remains blocked for that file until a new requirements
+skill invocation. A different tool or hunk layout cannot resubmit the same
+reconstructed result. The comparison ignores whitespace and common comment
+forms, so it can reject meaningful changes inside strings or indentation.
+This applies to addon files. Contract writes still require valid citations
+and reads without forcing a change to approved business text.
 
 The check covers addon edits, cited requirements, scaffolding and formatting,
 common moves, Git commits and the managed verification diff. It is a heuristic.
@@ -321,6 +331,12 @@ database. Other addons are read-only. Keep scratch files under `/tmp` outside
 Git checkouts.
 
 ### One outcome per context
+
+For custom addons, use the complete approved contract to design the whole
+replacement. Inspect the entire addon, including unchanged files and tests.
+Deliver the rewrite one assigned outcome at a time. Remove superseded paths
+as each replacement lands. Review the final addon against the requirements
+and applicable rules, including behavior retained from the old implementation.
 
 Saving the plan clears planning history. Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure

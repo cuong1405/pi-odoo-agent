@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -209,17 +210,22 @@ export function loadIndex() {
 const absolute = (cwd: string, file: string) =>
   path.resolve(cwd, file.replace(/^@/, "").replace(/^~\//, os.homedir() + "/"));
 
+type Entry = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number];
+
+function startsTask(entry: Entry) {
+  if (entry.type !== "message" || entry.message.role !== "user") return false;
+  const body = entry.message.content;
+  const text = typeof body === "string" ? body : body.find((part) => part.type === "text")?.text;
+  return text?.startsWith('<skill name="odoo-task-requirements" ') ?? false;
+}
+
 // Rebuild evidence from the active branch, including partial reads. Never credit
 // failed reads, a quoted answer, another branch, or lines from an older version.
 function readEvidence(ctx: ExtensionContext, wanted: Set<string>, prior: Set<string>) {
   const branch = ctx.sessionManager.getBranch();
-  const boundary = branch.findLastIndex((entry) => {
-    if (prior.has(entry.id) || entry.type === "compaction") return true;
-    if (entry.type !== "message" || entry.message.role !== "user") return false;
-    const body = entry.message.content;
-    const text = typeof body === "string" ? body : body.find((part) => part.type === "text")?.text;
-    return text?.startsWith('<skill name="odoo-task-requirements" ') ?? false;
-  });
+  const boundary = branch.findLastIndex(
+    (entry) => prior.has(entry.id) || entry.type === "compaction" || startsTask(entry),
+  );
   const calls = new Map<string, { file: string; offset: number }>();
   const sources = new Map([...wanted].map((file) => [file, lines(file)]));
   const seen = new Map<string, Set<number>>();
@@ -299,6 +305,74 @@ function fileText(file: string) {
   return stat?.isFile() && stat.size <= 1024 * 1024 && /\.(py|xml|csv|[cm]?js|s?css|html?)$/.test(file)
     ? readFileSync(file, "utf8")
     : "";
+}
+
+const rejectedDraft = "odoo-rejected-draft";
+type Draft = { file: string; digest: string; rules: string[] };
+
+// Compare the proposed file, independent of tool, hunk order and surrounding context.
+// This deliberately ignores cosmetic changes. It cannot judge semantic equivalence.
+function draftDigest(file: string, input: Input) {
+  const hash = (text: string) => createHash("sha256").update(text.replace(/\s+/gu, "")).digest("hex");
+  let text = input.content;
+  if (text === undefined) {
+    const edits = input.edits ?? [];
+    const original = existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n?/g, "\n") : "";
+    const changes = edits
+      .map(({ oldText, newText }) => {
+        const old = oldText.replace(/\r\n?/g, "\n");
+        const start = original.indexOf(old);
+        return { start, end: start + old.length, newText };
+      })
+      .sort((a, b) => b.start - a.start);
+    text = original;
+    for (const { start, end, newText } of changes) {
+      if (start < 0) return hash(JSON.stringify(edits));
+      text = text.slice(0, start) + newText + text.slice(end);
+    }
+  }
+  if (/\.py$/.test(file)) text = text.replace(/#.*$/gm, "");
+  if (/\.[cm]?js$|\.scss$/.test(file)) text = text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/\.(xml|html?)$/.test(file)) text = text.replace(/<!--[\s\S]*?-->/g, "");
+  return hash(text);
+}
+
+function checkDraft(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  file: string,
+  input: Input,
+  keys: Set<string>,
+  prior: Set<string>,
+) {
+  const branch = ctx.sessionManager.getBranch();
+  const drafts = new Map<string, string[]>();
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (startsTask(entry)) break;
+    if (entry.type !== "custom" || entry.customType !== rejectedDraft) continue;
+    const draft = entry.data as Draft;
+    if (draft.file !== file) continue;
+    if (!drafts.has(draft.digest)) drafts.set(draft.digest, draft.rules);
+    for (const key of draft.rules) keys.add(key);
+  }
+  const missing = missingReads(ctx, keys, prior);
+  if (!missing && !drafts.size) return;
+  const digest = draftDigest(file, input);
+  const revise =
+    "Revise the rejected draft using the matching rules. Even an optimal draft must change. " +
+    "Do not replay it, reformat it, add filler or switch tools. Keep the business outcome intact.";
+  if (missing) {
+    if ([...keys].some((key) => !drafts.get(digest)?.includes(key))) {
+      pi.appendEntry<Draft>(rejectedDraft, { file, digest, rules: [...keys] });
+    }
+    return { block: true, reason: missing.reason + "\n" + revise };
+  }
+  if (drafts.has(digest)) {
+    const table = loadIndex();
+    const rules = [...keys].map((key) => table.get(key)!.title);
+    return { block: true, reason: [revise, ...rules].join("\n") };
+  }
 }
 
 function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: Input, prior: Set<string>) {
@@ -401,6 +475,7 @@ function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: I
         }
       }
       include(file, context + code, !existsSync(file));
+      if (keys.size) return checkDraft(pi, ctx, file, input, keys, prior);
     }
   } else if (tool === "odoo_verify" && scope?.base && scope.canVerify) {
     for (const root of scope.roots) checkChanges(root, scope.base, false);

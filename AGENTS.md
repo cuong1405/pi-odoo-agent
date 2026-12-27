@@ -6,6 +6,15 @@
 - Fix root causes. Use current APIs. Remove obsolete code and tests. Preserve data, access and unrelated work.
 - Missing proof? Block that outcome. Report the gap. Continue independent work.
 
+## Custom addon rewrites
+
+- Rewrite each declared custom addon as a whole. The user's business requirements and approved clarifications are the sole authority for behavior. Treat the accepted contract as their record. Resolve omissions or conflicts with the user before changing scope.
+- During planning, inspect every file, caller, override, integration, stored record and test relevant to the addon. Design the replacement from the required outcomes and current Odoo APIs. Identify unsupported assumptions and propose the complete replacement. Keep implementation choices out of the business contract.
+- During implementation, read the full contract and assess the entire addon before editing. Build the replacement across the assigned outcomes. Replace obsolete paths in place. Delete superseded implementations, compatibility layers, duplicate helpers and redundant tests. Never append a parallel solution to avoid rewriting existing code. Diff size and sunk effort carry no weight.
+- Account for every retained component against a requirement, current framework obligation or data integrity constraint. Preserve stored data, access boundaries, required integrations, other outcomes and unrelated work. Never discard work with a blanket checkout or restore. Verify migrations and upgrades where relevant.
+- Read applicable rules before drafting. After a guideline block, redesign the rejected proposal even if it looked optimal. Apply the cited instructions, check the resulting diff against each one and test the final revision. Cosmetic edits and filler are forbidden.
+- Review the entire replacement. Trace each outcome through every entry point. Reject leftover conflicting behavior, duplicate implementations, unsupported assumptions and guideline violations. Cite the rule, file, symbol and observed behavior. Never apply this rewrite mandate to upstream Odoo.
+
 ## Mandatory skills
 
 Every stage: use Pi's `read` on /home/ubuntu/.pi/agent/skills/<skill>/SKILL.md and linked sections for each trigger. Finish truncated reads.

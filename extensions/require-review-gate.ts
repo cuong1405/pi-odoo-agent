@@ -262,6 +262,8 @@ function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
 Only upstream Community or Enterprise changes on released branches use odoo-stable-policy. Never apply it to custom addons. Skip upstream sibling checks for custom work.
 Enforce business scope. Challenge technical assumptions.
+For custom addons, audit the whole rewrite against the approved business requirements. Inspect unchanged files too.
+Fail affected outcomes for parallel legacy paths, unjustified retained behavior, or guideline violations. Cite the rule, file and symbol. Verify the final revision after all edits.
 Run odoo_verify. Retest every check end to end.
 Record all findings in review.results in ${requirementsFile}. One verdict per ID. Failures need scenario, expected, actual. Never fix code. Stop.
 Default to passes: false. Set passes: true only with evidence of the required business outcome. Any gap fails the ID.`;
@@ -867,13 +869,16 @@ export default function (pi: ExtensionAPI) {
 
   const resumeText = () => {
     const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
-    if (!row || !acceptedPlan) return "Read AGENTS.md. Resume planning from user requirements.";
+    if (!row || !acceptedPlan || !plan) return "Read AGENTS.md. Resume planning from user requirements.";
     const finding = work?.findings?.find(result => result.id === row.id);
     const failure = finding && assignmentEvidence(finding.evidence);
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       "Read AGENTS.md and required skills. Check Git, source, logs.",
-      "Implement only this business outcome.",
+      "For custom addons, read the full contract at " + plan.file + " and assess the entire addon before editing.",
+      "Rewrite the whole custom addon across assignments. Derive behavior solely from approved business requirements.",
+      "Implement only this business outcome in this assignment. Replace its old paths and tests in place. Never append a parallel implementation or minimize the diff for its own sake.",
+      "Preserve other outcomes, data, access and unrelated work. Apply each guideline to the resulting diff and retest the final revision.",
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       "Use read on every listed section before edits.",
