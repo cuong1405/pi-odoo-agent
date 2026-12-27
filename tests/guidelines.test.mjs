@@ -108,13 +108,15 @@ function fixture(t) {
   mkdirSync(addon);
   writeFileSync(path.join(addon, "__manifest__.py"), "{'version':'19.0.1.0.0'}");
   const branch = [];
-  const ctx = { cwd: repo, sessionManager: { getBranch: () => branch } };
-  let hook;
+  const ctx = { cwd: repo, sessionManager: { getBranch: () => branch, getEntries: () => branch } };
+  const hooks = {};
   const f = {
     repo,
     addon,
     branch,
-    call: (toolName, input = {}) => hook({ toolName, input }, ctx),
+    call: (toolName, input = {}) => hooks.tool_call({ toolName, input }, ctx),
+    start: (reason) => hooks.session_start({ reason }, ctx),
+    prompt: (systemPromptOptions) => hooks.before_agent_start({ systemPromptOptions }, ctx),
     read(file, offset = 1, limit = Infinity, error = false, override) {
       const id = String(branch.length);
       const full = path.resolve(skills, file);
@@ -126,6 +128,7 @@ function fixture(t) {
           .join("\n");
       branch.push(
         {
+          id: "call-" + id,
           type: "message",
           message: {
             role: "assistant",
@@ -133,6 +136,7 @@ function fixture(t) {
           },
         },
         {
+          id: "result-" + id,
           type: "message",
           message: {
             role: "toolResult",
@@ -152,8 +156,7 @@ function fixture(t) {
   };
   guard({
     on(name, fn) {
-      assert.equal(name, "tool_call");
-      hook = fn;
+      hooks[name] = fn;
     },
     events: {
       emit(name, r) {
@@ -192,6 +195,34 @@ test("custom addon changes require exact current-branch lines, never stable poli
   f.branch.push({ type: "message", message: { role: "user", content: injection } });
   assert.ok(write().block);
 });
+test("opening existing history requires fresh reads on startup and resume", (t) => {
+  const f = fixture(t);
+  const run = () => f.call("odoo_source", { action: "js-format-diff" });
+  f.follow(run().reason);
+  for (const reason of ["startup", "resume"]) {
+    assert.equal(run(), undefined);
+    f.start(reason);
+    assert.ok(run().block);
+    f.follow(run().reason);
+    assert.equal(run(), undefined);
+  }
+});
+
+test("Pi limits the Git skill requirement to drafting commit messages", (t) => {
+  const f = fixture(t);
+  const options = {
+    contextFiles: [{ path: "/workspace/AGENTS.md", content: "Workspace rules\n- Branch, commit, PR → odoo-git" }],
+    skills: [{ name: "odoo-git", description: "Branch, commit, PR" }],
+  };
+  f.prompt(options);
+  const prompt = options.contextFiles[0].content;
+  assert.ok(prompt.includes(options.skills[0].description));
+  assert.ok(prompt.startsWith("Workspace rules"));
+  assert.doesNotMatch(prompt, /Branch, commit, PR/);
+  assert.match(prompt, /odoo-git only before drafting or revising a commit message/);
+  assert.equal(f.call("bash", { command: "git status" }), undefined);
+});
+
 test("multiple partial reads count only at their actual offset", (t) => {
   const f = fixture(t);
   const run = () => f.call("odoo_source", { action: "js-format-diff" });

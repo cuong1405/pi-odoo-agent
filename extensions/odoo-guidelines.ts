@@ -211,10 +211,10 @@ const absolute = (cwd: string, file: string) =>
 
 // Rebuild evidence from the active branch, including partial reads. Never credit
 // failed reads, a quoted answer, another branch, or lines from an older version.
-function readEvidence(ctx: ExtensionContext, wanted: Set<string>) {
+function readEvidence(ctx: ExtensionContext, wanted: Set<string>, prior: Set<string>) {
   const branch = ctx.sessionManager.getBranch();
   const boundary = branch.findLastIndex((entry) => {
-    if (entry.type === "compaction") return true;
+    if (prior.has(entry.id) || entry.type === "compaction") return true;
     if (entry.type !== "message" || entry.message.role !== "user") return false;
     const body = entry.message.content;
     const text = typeof body === "string" ? body : body.find((part) => part.type === "text")?.text;
@@ -257,7 +257,7 @@ function readEvidence(ctx: ExtensionContext, wanted: Set<string>) {
   };
 }
 
-function missingReads(ctx: ExtensionContext, keys: Set<string>) {
+function missingReads(ctx: ExtensionContext, keys: Set<string>, prior: Set<string>) {
   if (!keys.size) return;
   const table = loadIndex();
   if (keys.has("views-actions-and-data-records") && !keys.has("anchor-view-inheritance-on-names-never-on-position"))
@@ -269,7 +269,7 @@ function missingReads(ctx: ExtensionContext, keys: Set<string>) {
     selected.add(table.get(rule.file.split("/")[0])!);
     selected.add(rule);
   }
-  const missing = readEvidence(ctx, new Set([...selected].map((rule) => rule.file)));
+  const missing = readEvidence(ctx, new Set([...selected].map((rule) => rule.file)), prior);
   const requests: string[] = [];
   for (const rule of selected) {
     const start = missing(rule);
@@ -301,7 +301,7 @@ function fileText(file: string) {
     : "";
 }
 
-function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: Input) {
+function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: Input, prior: Set<string>) {
   const keys = new Set<string>();
   const request: ReviewRequest = {};
   pi.events.emit(REVIEW_CONTEXT, request);
@@ -451,14 +451,32 @@ function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: I
       }
     }
   }
-  return missingReads(ctx, keys);
+  return missingReads(ctx, keys, prior);
 }
 
 export default function enforceGuidelines(pi: ExtensionAPI) {
+  let prior = new Set<string>();
+  pi.on("session_start", (_event, ctx) => {
+    // Startup can reopen a saved session. Include other branches in case the user navigates back.
+    prior = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
+  });
+
+  pi.on("before_agent_start", ({ systemPromptOptions: options }) => {
+    const rule = "Use odoo-git only before drafting or revising a commit message.";
+    options.contextFiles = options.contextFiles.map((file) =>
+      path.basename(file.path) === "AGENTS.md"
+        ? { ...file, content: file.content.replace("- Branch, commit, PR → odoo-git", "- " + rule) }
+        : file,
+    );
+    options.skills = options.skills.map((skill) =>
+      skill.name === "odoo-git" ? { ...skill, description: rule } : skill,
+    );
+  });
+
   pi.on("tool_call", (event, ctx) => {
     if (!["write", "edit", "odoo_verify", "odoo_source", "bash"].includes(event.toolName)) return;
     try {
-      return inspect(pi, ctx, event.toolName, event.input as Input);
+      return inspect(pi, ctx, event.toolName, event.input as Input, prior);
     } catch (error) {
       return { block: true, reason: "Cannot check Odoo guideline reads: " + String(error) };
     }
