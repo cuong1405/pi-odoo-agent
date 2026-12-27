@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   lstatSync,
@@ -12,10 +12,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import test from "node:test";
-import { agent, injection, withTaskScope } from "./task-scope.mjs";
+import { agent, withTaskScope } from "./task-scope.mjs";
 
 const skills = path.resolve("skills");
 const source = withTaskScope(stripTypeScriptTypes(readFileSync("extensions/odoo-guidelines.ts", "utf8"))).replace(
@@ -26,6 +26,8 @@ const {
   default: guard,
   triggers,
   loadIndex,
+  validateGuidelines,
+  assignmentGuidelines,
 } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 const table = loadIndex();
 
@@ -107,108 +109,14 @@ function fixture(t) {
   const addon = path.join(repo, "custom");
   mkdirSync(addon);
   writeFileSync(path.join(addon, "__manifest__.py"), "{'version':'19.0.1.0.0'}");
-  const branch = [];
-  const ctx = { cwd: repo, sessionManager: { getBranch: () => branch, getEntries: () => branch } };
   const hooks = {};
-  const f = {
-    repo,
-    addon,
-    branch,
-    call: (toolName, input = {}) => hooks.tool_call({ toolName, input }, ctx),
-    start: (reason) => hooks.session_start({ reason }, ctx),
-    prompt: (systemPromptOptions) => hooks.before_agent_start({ systemPromptOptions }, ctx),
-    read(file, offset = 1, limit = Infinity, error = false, override) {
-      const id = String(branch.length);
-      const full = path.resolve(skills, file);
-      const text =
-        override ??
-        readFileSync(full, "utf8")
-          .split("\n")
-          .slice(offset - 1, offset - 1 + limit)
-          .join("\n");
-      branch.push(
-        {
-          id: "call-" + id,
-          type: "message",
-          message: {
-            role: "assistant",
-            content: [{ type: "toolCall", name: "read", id, arguments: { path: full, offset } }],
-          },
-        },
-        {
-          id: "result-" + id,
-          type: "message",
-          message: {
-            role: "toolResult",
-            toolName: "read",
-            toolCallId: id,
-            isError: error,
-            content: [{ type: "text", text }],
-          },
-        },
-      );
-    },
-    follow(reason) {
-      const calls = [...reason.matchAll(/^read (.+) offset=(\d+) limit=(\d+)$/gm)];
-      assert.ok(calls.length > 0, reason);
-      for (const [, file, offset, limit] of calls) f.read(file, Number(offset), Number(limit));
-    },
-  };
   guard({
-    appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
-    on(name, fn) {
+    on: (name, fn) => {
       hooks[name] = fn;
     },
-    events: {
-      emit(name, r) {
-        if (f.scope) r.resolve = () => f.scope;
-      },
-    },
   });
-  return f;
+  return { repo, addon, hooks, prompt: (systemPromptOptions) => hooks.before_agent_start({ systemPromptOptions }) };
 }
-test("custom addon changes require exact current-branch lines, never stable policy", (t) => {
-  const f = fixture(t);
-  const write = () => f.call("write", { path: "custom/models/book.py", content: "import os" });
-  const first = write();
-  assert.ok(first.block);
-  assert.match(first.reason, /Put code in the module/);
-  assert.doesNotMatch(first.reason, /stable-policy|Translate only/);
-  f.follow(first.reason);
-  assert.match(write().reason, /Revise/);
-  assert.equal(f.call("write", { path: "custom/models/book.py", content: "import sys" }), undefined);
-  const edit = () =>
-    f.call("edit", {
-      path: "custom/models/book.py",
-      edits: [{ oldText: "", newText: "raise UserError(_('Denied'))" }],
-    });
-  const next = edit();
-  assert.match(next.reason, /Translate only/);
-  assert.doesNotMatch(next.reason, /stable-policy/);
-  const python = "odoo-guidelines/guidelines/python.md";
-  f.read(python, 1, Infinity, true);
-  f.read(python, 1, Infinity, false, "made up");
-  assert.match(edit().reason, /Translate only/);
-  f.follow(next.reason);
-  assert.match(edit().reason, /Revise/);
-  f.branch.push({ type: "compaction" });
-  assert.ok(write().block);
-  f.follow(write().reason);
-  f.branch.push({ type: "message", message: { role: "user", content: injection } });
-  assert.ok(write().block);
-});
-test("opening existing history requires fresh reads on startup and resume", (t) => {
-  const f = fixture(t);
-  const run = () => f.call("odoo_source", { action: "js-format-diff" });
-  f.follow(run().reason);
-  for (const reason of ["startup", "resume"]) {
-    assert.equal(run(), undefined);
-    f.start(reason);
-    assert.ok(run().block);
-    f.follow(run().reason);
-    assert.equal(run(), undefined);
-  }
-});
 
 test("Pi limits the Git skill requirement to drafting commit messages", (t) => {
   const f = fixture(t);
@@ -222,45 +130,17 @@ test("Pi limits the Git skill requirement to drafting commit messages", (t) => {
   assert.ok(prompt.startsWith("Workspace rules"));
   assert.doesNotMatch(prompt, /Branch, commit, PR/);
   assert.match(prompt, /odoo-git only before drafting or revising a commit message/);
-  assert.equal(f.call("bash", { command: "git status" }), undefined);
+  assert.equal(f.hooks.tool_call, undefined, "No guideline blocks during implementation");
 });
 
-test("multiple partial reads count only at their actual offset", (t) => {
-  const f = fixture(t);
-  const run = () => f.call("odoo_source", { action: "js-format-diff" });
-  const row = table.get("javascript-formatting");
-  f.read("odoo-web-guidelines/SKILL.md");
-  f.read(row.file, row.start, 2);
-  assert.ok(run().block);
-  f.read(row.file, row.start + 2);
-  assert.equal(run(), undefined);
-  assert.equal(f.call("write", { path: "other.py", content: "import os" }), undefined);
-  assert.equal(f.call("bash", { command: "git status" }), undefined);
-});
-test("commit and managed verification catch edits made outside Pi", (t) => {
-  const f = fixture(t);
-  const git = (...args) => execFileSync("git", args, { cwd: f.repo, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture");
-  f.scope = { roots: new Set([f.repo]), addons: [f.addon], base: git("rev-parse", "HEAD"), canVerify: true };
-  writeFileSync(path.join(f.addon, "loan.py"), "class Book:\n    _order = 'id'\n");
-  const verify = () => f.call("odoo_verify", { addons: [f.addon] });
-  assert.match(verify().reason, /unique field/);
-  f.follow(verify().reason);
-  assert.equal(verify(), undefined);
-  git("add", ".");
-  f.scope = undefined;
-  const commit = () => f.call("bash", { command: "git commit -m update" });
-  assert.match(commit().reason, /Plain ASCII/);
-  f.follow(commit().reason);
-  assert.equal(commit(), undefined);
-});
 test("Pi loads the real extension", async () => {
   const { loadExtensions } = await import(new URL("./core/extensions/loader.js", agent));
-  const { errors, extensions } = await loadExtensions([path.resolve("extensions/odoo-guidelines.ts")], process.cwd());
+  const { errors, extensions } = await loadExtensions(
+    [path.resolve("extensions/odoo-guidelines.ts"), path.resolve("extensions/require-review-gate.ts")],
+    process.cwd(),
+  );
   assert.deepEqual(errors, []);
-  assert.equal(extensions.length, 1);
+  assert.equal(extensions.length, 2);
 });
 test("vendored Community skills match 530bc278", () => {
   const root = process.cwd();
@@ -282,63 +162,6 @@ test("vendored Community skills match 530bc278", () => {
       .update("\0");
   }
   assert.equal(hash.digest("hex"), "3543a01a7e38e71cf3f07bee26fd862b3c92702dad23ddbb675a5319325f02ff");
-});
-
-test("XML record conventions follow the general rule even without XPath", (t) => {
-  const f = fixture(t);
-  const run = () => f.call("write", { path: "custom/views/book.xml", content: "<odoo/>" });
-  const first = run().reason;
-  assert.match(first, /Record conventions/);
-  assert.doesNotMatch(first, /Anchor view/);
-  f.follow(first);
-  assert.match(run().reason, /Revise/);
-  const extend = f.call("edit", {
-    path: "custom/views/book.xml",
-    edits: [{ oldText: "", newText: "<xpath expr='//field'/>" }],
-  });
-  assert.match(extend.reason, /Anchor view/);
-});
-
-test("read checks include partial edits inside loops and respect web exclusions", (t) => {
-  const f = fixture(t);
-  const dir = join(f.addon, "static/src");
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "widget.js");
-  writeFileSync(file, "for (const x of list) {\n  console.log(x);\n}");
-  const result = f.call("edit", { path: file, edits: [{ oldText: "console.log(x);", newText: "await rpc(x);" }] });
-  assert.match(result.reason, /Batch RPCs/);
-  assert.match(result.reason, /Order concurrent/);
-  assert.doesNotMatch(result.reason, /Organize files/);
-  const vendor = f.call("write", { path: "custom/static/lib/v.js", content: "patch(x)" });
-  assert.match(vendor.reason, /Assets/);
-  assert.doesNotMatch(vendor.reason, /patching JavaScript|JavaScript formatting/);
-});
-
-test("requirements demand cited sections, missing anchors fail closed", (t) => {
-  const f = fixture(t);
-  const contract = (link) =>
-    f.call("write", {
-      path: join(process.env.ODOO_LOG_DIR ?? homedir() + "/src/odoo/log", "loan_requirements.json"),
-      content: JSON.stringify({ scope: [{ guidelines: [link] }] }),
-    });
-  const link = "odoo-web-guidelines/guidelines/javascript.md#batch-rpcs";
-  assert.match(contract(link + "-typo").reason, /Unknown guideline/);
-  f.follow(contract(link).reason);
-  assert.equal(contract(link), undefined);
-});
-
-test("moves, scaffold, shell bypass and read-only operations", (t) => {
-  const f = fixture(t);
-  const bash = (command) => f.call("bash", { command });
-  assert.match(bash("git mv custom/foo.py custom/old.py").reason, /Module structure/);
-  assert.match(bash("cd custom && mv old.js static/src/app.js").reason, /Organize files/);
-  assert.match(f.call("odoo_source", { action: "scaffold" }).reason, /Manifest/);
-  assert.equal(f.call("odoo_source", { action: "scaffold", args: ["--help"] }), undefined);
-  f.scope = { addons: [f.addon], roots: new Set([f.repo]), canVerify: false };
-  assert.match(bash("sed -i s/a/b/ custom/models/x.py").reason, /edit or write/);
-  assert.equal(bash("rg -n 'write' custom"), undefined);
-  assert.equal(f.call("read", { path: "custom/loan.py" }), undefined);
-  assert.match(f.call("write", { path: join(skills, "odoo-review/SKILL.md"), content: "no" }).reason, /read-only/);
 });
 
 test("install managed skills as copies without writing through old Community links", (t) => {
@@ -369,59 +192,29 @@ test("install managed skills as copies without writing through old Community lin
   assert.notEqual(install().status, 0);
 });
 
-test("blocked drafts survive resume, changed tools and different edit boundaries", (t) => {
-  const f = fixture(t);
-  const path = join(f.addon, "book.py");
-  writeFileSync(path, "import os\nvalue = 1\n");
-  const edit = (oldText, newText) => f.call("edit", { path, edits: [{ oldText, newText }] });
-  const write = (content) => f.call("write", { path, content });
-  const first = edit("1", "2");
-  f.follow(first.reason);
-  const comment = write("import os\nvalue=2 # retry");
-  assert.match(comment.reason, /Plain ASCII/);
-  f.follow(comment.reason);
-  assert.match(write("import os\nvalue=2 # retry").reason, /Revise/);
-  f.branch.push({ type: "compaction" });
-  f.start("resume");
-  f.follow(first.reason);
-  f.follow(comment.reason);
-  assert.match(edit("value = 1", "value = 2").reason, /Revise/);
-  assert.equal(write("import os\nvalue = 3"), undefined);
-  f.branch.push({ type: "message", message: { role: "user", content: injection } });
-  f.follow(first.reason);
-  assert.equal(edit("1", "2"), undefined);
-});
-
-test("a new draft cannot drop unread rules from a blocked proposal", (t) => {
-  const f = fixture(t);
-  const write = (content) => f.call("write", { path: "custom/book.py", content });
-  const first = write("raise UserError(_('Denied'))");
-  assert.match(first.reason, /Translate only/);
-  const second = write("import os");
-  assert.match(second.reason, /Translate only/);
-  f.follow(second.reason);
-  assert.match(write("import os").reason, /Revise/);
-  assert.match(write("raise UserError(_('Denied'))").reason, /Revise/);
-  assert.equal(write("import sys"), undefined);
-});
-
-test("revised multi-edit drafts are checked against the original file and scoped by branch and file", (t) => {
-  const f = fixture(t);
-  const path = join(f.addon, "loan.py");
-  writeFileSync(path, "start = 12\nend = 34\n");
-  const edits = [
-    { oldText: "12", newText: "5" },
-    { oldText: "34", newText: "100" },
+test("scope matching checks existing source, new web files and exact indexed references", (t) => {
+  const { addon } = fixture(t);
+  mkdirSync(join(addon, "views"));
+  writeFileSync(join(addon, "views/form.xml"), "<xpath expr='//field'/>");
+  const link = (key) => table.get(key).file + "#" + key;
+  const scope = [
+    {
+      area: "views/form.xml",
+      guidelines: [link("put-code-in-the-module-that-owns-its-concern"), link("views-actions-and-data-records")],
+    },
+    { area: "static/src/list.js", guidelines: [link("javascript-formatting")] },
   ];
-  const first = f.call("edit", { path, edits });
-  f.follow(first.reason);
-  const content = "start = 5\nend = 100\n";
-  assert.match(f.call("write", { path, content }).reason, /Imports/);
-  assert.match(f.call("edit", { path, edits: edits.toReversed() }).reason, /Revise/);
-  assert.equal(f.call("edit", { path, edits: [edits[0], { oldText: "34", newText: "90" }] }), undefined);
-  const other = join(f.addon, "other.py");
-  writeFileSync(other, "");
-  assert.equal(f.call("write", { path: other, content }), undefined);
-  f.branch.splice(0, 1);
-  assert.equal(f.call("write", { path, content }), undefined);
+  const row = { id: "ROW", description: "Do not insert this prose", checks: [], scope };
+  const validate = () => validateGuidelines({ addons: [addon], requirements: [row] });
+  assert.throws(validate, /anchor-view-inheritance[\s\S]*organize-files-by-feature/);
+  scope[0].guidelines.push(link("anchor-view-inheritance-on-names-never-on-position"));
+  scope[1].guidelines.push(link("organize-files-by-feature-not-by-type"));
+  validate();
+  const text = assignmentGuidelines(row);
+  assert.doesNotMatch(text, /Do not insert this prose|<xpath expr='\/\/field'\/>/);
+  assert.equal(text.match(/## Record conventions/g).length, 1);
+  assert.match(text, /# JavaScript formatting/);
+  scope[1].guidelines.push("../../untrusted#javascript-formatting");
+  assert.throws(validate, /unknown guideline/);
+  assert.throws(() => assignmentGuidelines(row), /Unknown guideline/);
 });

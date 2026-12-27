@@ -37,29 +37,28 @@ The six Community skills and their README are unchanged copies of Community
 Keep those sources read-only. Use `bash tools/install_skills.sh ~/src/odoo/community`
 to refresh only skills on an existing installation.
 
-`odoo-guidelines.ts` resolves the “Read it when” rows from both installed
-indexes. Paths, extensions, edits and code patterns select sections by anchor.
-For example, an XML inheritance edit requires both XML rules. A Hoot test
-using `toHaveCount(0)` needs the absence-check section. A sort comparator
-needs the unique-key section. Read the listed index and section ranges with
-Pi's `read` tool. A full file works too. Failed reads never count. Partial reads count only
-for lines actually returned in the current branch after
-the most recent session start, task start or compaction.
+During planning, map each affected file to the matching “Read it when” rows
+in the addon and web indexes. Use one addon-relative path per `area`, such
+as `controllers/main.py`. Prefix the addon name when declaring multiple
+addons. Cite the architecture section on the owning area of each requirement. Use exact references such as
+`odoo-guidelines/guidelines/controllers.md#controllers`.
 
-Read before proposing an addon change. If missing reads block an `edit` or
-`write`, Pi records the file path, rule keys and a digest of the proposed
-result on the session branch. Complete those reads and redesign the proposal.
-Every rejected version remains blocked for that file until a new requirements
-skill invocation. A different tool or hunk layout cannot resubmit the same
-reconstructed result. The comparison ignores whitespace and common comment
-forms, so it can reject meaningful changes inside strings or indentation.
-This applies to addon files. Contract writes still require valid citations
-and reads without forcing a change to approved business text.
+The gate checks the full proposed contract before accepting it, including
+partial edits. It matches file paths, existing source and selected requirement
+patterns. Each area must carry its own matching citations. The error lists
+missing paths and anchors by requirement and area. Check the tables manually
+for planned behavior that cannot be inferred from the current source.
 
-The check covers addon edits, cited requirements, scaffolding and formatting,
-common moves, Git commits and the managed verification diff. It is a heuristic.
-Dynamic scripts, unrecognized shell commands, surrounding code and business
-intent still need manual review. Successful reads do not establish compliance.
+On each implementation request Pi puts the active requirement's indexed
+section text first in the structured system prompt, ahead of AGENTS.md.
+Those guidelines take precedence over conflicting workspace instructions.
+Duplicate references share one copy. The next assignment replaces the
+previous selection. Planning and final review receive no assignment sections.
+Only installed guideline text enters this section, never contract prose.
+
+There are no guideline read or draft comparison blocks on addon edits,
+writes, commits or verification. Existing task scope and review controls
+still apply. Review the actual implementation against each applicable rule.
 Only upstream changes to released Odoo Community or Enterprise branches use
 `odoo-stable-policy`. A custom module stays custom on every Odoo version.
 
@@ -342,7 +341,7 @@ Saving the plan clears planning history. Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure
 for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
 sections. Pi includes only that requirement’s map in
-`task-resume`. Read AGENTS.md, applicable skills and the listed guideline sections.
+`task-resume`. Apply the assigned system sections and read AGENTS.md and any additional applicable skills.
 Trace additional callers and overrides as needed.
 
 Run focused checks and commit any changes. On success, start the final reply with

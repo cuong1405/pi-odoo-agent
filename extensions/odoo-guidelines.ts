@@ -1,22 +1,12 @@
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  addonDirectory,
-  canonical,
-  changedSince,
-  git,
-  repoRoot,
-  REVIEW_CONTEXT,
-  type ReviewRequest,
-} from "./odoo_tools/scope.ts";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { canonical } from "./odoo_tools/scope.ts";
 
 const skills = path.resolve(process.env.PI_SKILLS_DIR || path.join(os.homedir(), ".pi/agent/skills"));
 const backend = "odoo-guidelines";
 const web = "odoo-web-guidelines";
-const architecture = "put-code-in-the-module-that-owns-its-concern";
 const structure = "module-structure-and-file-naming";
 const punctuation = "plain-ascii-punctuation-in-comments-and-messages";
 const organize = "organize-files-by-feature-not-by-type";
@@ -207,335 +197,131 @@ export function loadIndex() {
   return table;
 }
 
-const absolute = (cwd: string, file: string) =>
-  path.resolve(cwd, file.replace(/^@/, "").replace(/^~\//, os.homedir() + "/"));
-
-type Entry = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number];
-
-function startsTask(entry: Entry) {
-  if (entry.type !== "message" || entry.message.role !== "user") return false;
-  const body = entry.message.content;
-  const text = typeof body === "string" ? body : body.find((part) => part.type === "text")?.text;
-  return text?.startsWith('<skill name="odoo-task-requirements" ') ?? false;
-}
-
-// Rebuild evidence from the active branch, including partial reads. Never credit
-// failed reads, a quoted answer, another branch, or lines from an older version.
-function readEvidence(ctx: ExtensionContext, wanted: Set<string>, prior: Set<string>) {
-  const branch = ctx.sessionManager.getBranch();
-  const boundary = branch.findLastIndex(
-    (entry) => prior.has(entry.id) || entry.type === "compaction" || startsTask(entry),
-  );
-  const calls = new Map<string, { file: string; offset: number }>();
-  const sources = new Map([...wanted].map((file) => [file, lines(file)]));
-  const seen = new Map<string, Set<number>>();
-  for (const entry of branch.slice(boundary + 1)) {
-    if (entry.type !== "message") continue;
-    const msg = entry.message;
-    if (msg.role === "assistant") {
-      for (const part of msg.content) {
-        if (part.type !== "toolCall" || part.name !== "read" || typeof part.arguments.path !== "string") continue;
-        const file = path.relative(skills, absolute(ctx.cwd, part.arguments.path));
-        if (wanted.has(file)) calls.set(part.id, { file, offset: Number(part.arguments.offset ?? 1) });
-      }
-    }
-    if (msg.role !== "toolResult" || msg.isError || msg.toolName !== "read") continue;
-    const call = calls.get(msg.toolCallId);
-    if (!call) continue;
-    const { file, offset } = call;
-    const source = sources.get(file)!;
-    const covered = seen.get(file) ?? new Set<number>();
-    const body = msg.content
-      .filter((p) => p.type === "text")
-      .map((p) => p.text)
-      .join("\n");
-    body.split(/\r?\n/).forEach((line, i) => {
-      if (source[offset + i - 1] === line) covered.add(offset + i);
-    });
-    seen.set(file, covered);
-  }
-  return (section: Section) => {
-    const source = sources.get(section.file)!;
-    const covered = seen.get(section.file);
-    for (let n = section.start; n <= section.end; n++) {
-      if (source[n - 1]?.trim() && !covered?.has(n)) return n;
-    }
-  };
-}
-
-function missingReads(ctx: ExtensionContext, keys: Set<string>, prior: Set<string>) {
-  if (!keys.size) return;
-  const table = loadIndex();
-  if (keys.has("views-actions-and-data-records") && !keys.has("anchor-view-inheritance-on-names-never-on-position"))
-    keys.add("record-conventions");
-  const selected = new Set<Section>();
-  for (const key of keys) {
-    const rule = table.get(key);
-    if (!rule) throw new Error("No indexed guideline for " + key);
-    selected.add(table.get(rule.file.split("/")[0])!);
-    selected.add(rule);
-  }
-  const missing = readEvidence(ctx, new Set([...selected].map((rule) => rule.file)), prior);
-  const requests: string[] = [];
-  for (const rule of selected) {
-    const start = missing(rule);
-    if (start)
-      requests.push(
-        `${rule.title} — ${rule.when}\nread ${path.join(skills, rule.file)} offset=${start} limit=${rule.end - start + 1}`,
-      );
-  }
-  if (requests.length)
-    return {
-      block: true,
-      reason: "Read these matching sections with Pi read, then retry. A full file also counts.\n" + requests.join("\n"),
-    };
-}
-
-type Input = {
-  path?: string;
-  content?: string;
-  edits?: { oldText: string; newText: string }[];
-  command?: string;
-  action?: string;
-  args?: string[];
+type Assignment = {
+  id: string;
+  description: string;
+  checks: string[];
+  scope: { area: string; guidelines: string[] }[];
 };
 
-function fileText(file: string) {
-  const stat = statSync(file, { throwIfNoEntry: false });
-  return stat?.isFile() && stat.size <= 1024 * 1024 && /\.(py|xml|csv|[cm]?js|s?css|html?)$/.test(file)
-    ? readFileSync(file, "utf8")
-    : "";
+function references(table: Map<string, Section>) {
+  const refs = new Map<string, string>();
+  for (const [key, section] of table) {
+    if (section.when !== "Skill index" && key !== "record-conventions") refs.set(section.file + "#" + key, key);
+  }
+  return refs;
 }
 
-const rejectedDraft = "odoo-rejected-draft";
-type Draft = { file: string; digest: string; rules: string[] };
-
-// Compare the proposed file, independent of tool, hunk order and surrounding context.
-// This deliberately ignores cosmetic changes. It cannot judge semantic equivalence.
-function draftDigest(file: string, input: Input) {
-  const hash = (text: string) => createHash("sha256").update(text.replace(/\s+/gu, "")).digest("hex");
-  let text = input.content;
-  if (text === undefined) {
-    const edits = input.edits ?? [];
-    const original = existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n?/g, "\n") : "";
-    const changes = edits
-      .map(({ oldText, newText }) => {
-        const old = oldText.replace(/\r\n?/g, "\n");
-        const start = original.indexOf(old);
-        return { start, end: start + old.length, newText };
-      })
-      .sort((a, b) => b.start - a.start);
-    text = original;
-    for (const { start, end, newText } of changes) {
-      if (start < 0) return hash(JSON.stringify(edits));
-      text = text.slice(0, start) + newText + text.slice(end);
-    }
-  }
-  if (/\.py$/.test(file)) text = text.replace(/#.*$/gm, "");
-  if (/\.[cm]?js$|\.scss$/.test(file)) text = text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/\.(xml|html?)$/.test(file)) text = text.replace(/<!--[\s\S]*?-->/g, "");
-  return hash(text);
-}
-
-function checkDraft(
-  pi: ExtensionAPI,
-  ctx: ExtensionContext,
-  file: string,
-  input: Input,
-  keys: Set<string>,
-  prior: Set<string>,
-) {
-  const branch = ctx.sessionManager.getBranch();
-  const drafts = new Map<string, string[]>();
-  for (let i = branch.length - 1; i >= 0; i--) {
-    const entry = branch[i];
-    if (startsTask(entry)) break;
-    if (entry.type !== "custom" || entry.customType !== rejectedDraft) continue;
-    const draft = entry.data as Draft;
-    if (draft.file !== file) continue;
-    if (!drafts.has(draft.digest)) drafts.set(draft.digest, draft.rules);
-    for (const key of draft.rules) keys.add(key);
-  }
-  const missing = missingReads(ctx, keys, prior);
-  if (!missing && !drafts.size) return;
-  const digest = draftDigest(file, input);
-  const revise =
-    "Revise the rejected draft using the matching rules. Even an optimal draft must change. " +
-    "Do not replay it, reformat it, add filler or switch tools. Keep the business outcome intact.";
-  if (missing) {
-    if ([...keys].some((key) => !drafts.get(digest)?.includes(key))) {
-      pi.appendEntry<Draft>(rejectedDraft, { file, digest, rules: [...keys] });
-    }
-    return { block: true, reason: missing.reason + "\n" + revise };
-  }
-  if (drafts.has(digest)) {
-    const table = loadIndex();
-    const rules = [...keys].map((key) => table.get(key)!.title);
-    return { block: true, reason: [revise, ...rules].join("\n") };
+function areaFile(addons: string[], area: string) {
+  if (
+    !/^[\w./-]+\.[\w-]+$/.test(area) ||
+    path.isAbsolute(area) ||
+    path.normalize(area) !== area ||
+    area.startsWith("../")
+  )
+    return;
+  for (const dir of addons) {
+    const name = path.basename(dir);
+    const relative = area.replace(new RegExp("^(?:addons/)?" + name + "/"), "");
+    if (relative === area && (addons.length > 1 || area.startsWith("addons/"))) continue;
+    const file = canonical(path.resolve(dir, relative));
+    if (file.startsWith(dir + path.sep)) return file;
   }
 }
 
-function inspect(pi: ExtensionAPI, ctx: ExtensionContext, tool: string, input: Input, prior: Set<string>) {
-  const keys = new Set<string>();
-  const request: ReviewRequest = {};
-  pi.events.emit(REVIEW_CONTEXT, request);
-  const scope = request.resolve?.([], ctx.cwd);
-  const addons = scope?.addons ?? [];
-  function include(file: string, text: string, creating: boolean) {
-    const owner = addons.find((dir) => file.startsWith(dir + path.sep)) ?? addonDirectory(file);
-    if (!owner) return;
-    const relative = path.relative(owner, file);
-    keys.add(backend);
-    keys.add(architecture);
-    if (relative.startsWith("static/")) keys.add(web);
-    for (const key of triggers(relative, text, creating)) keys.add(key);
-  }
-
-  // Recheck the task diff at verification and commit, including files created
-  // outside edit/write. Use Git's original side too for deletions and renames.
-  function checkChanges(root: string, base: string, staged: boolean) {
-    const args = staged ? ["--cached"] : [base];
-    const changed = staged
-      ? git(root, ["diff", "--cached", "--no-renames", "--name-only", "-z"])?.split("\0").filter(Boolean)
-      : changedSince(new Set([root]), base).map((change) => change.file);
-    if (!changed) throw new Error("Could not inspect staged changes in " + root);
-    for (const file of changed) {
-      const abs = path.join(root, file);
-      if (addons.length && !addons.some((dir) => abs.startsWith(dir + path.sep))) continue;
-      if (!addonDirectory(abs, root) && !addons.length) continue;
-      const created = git(root, ["cat-file", "-e", base + ":" + file]) === undefined;
-      const patch = git(root, [
-        "diff",
-        ...args,
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-        "--unified=3",
-        "--",
-        ":(literal)" + file,
-      ]);
-      if (patch === undefined) throw new Error("Cannot inspect " + file);
-      include(
-        abs,
-        patch
-          ? patch
-              .split("\n")
-              .filter((line) => /^[ +-]/.test(line) && !/^(---|\+\+\+)/.test(line))
-              .join("\n")
-          : fileText(abs),
-        created,
-      );
+// Validate the complete preview once, including multi-edit revisions. A citation
+// in another area or requirement cannot cover a missing rule here.
+export function validateGuidelines(task: { addons: string[]; requirements: Assignment[] }) {
+  const table = loadIndex();
+  const refs = references(table);
+  const problems: string[] = [];
+  const sources = new Map<string, string>();
+  const ownership = "put-code-in-the-module-that-owns-its-concern";
+  const architecture = table.get(ownership)!.file + "#" + ownership;
+  for (const row of task.requirements) {
+    if (!row.scope.some((item) => item.guidelines.includes(architecture))) {
+      problems.push(row.id + " needs " + architecture + " on the area that owns the outcome.");
     }
-  }
-
-  if ((tool === "edit" || tool === "write") && input.path) {
-    const file = canonical(absolute(ctx.cwd, input.path));
-    if (file.startsWith(skills + path.sep) && /^odoo-/.test(path.relative(skills, file)))
-      return { block: true, reason: "Installed Odoo skills are read-only." };
-    const edits = input.edits ?? [];
-    const code = input.content ?? edits.map((e) => e.oldText + "\n" + e.newText).join("\n");
-    if (
-      file.endsWith("_requirements.json") &&
-      path.dirname(file) === path.resolve(process.env.ODOO_LOG_DIR || path.join(os.homedir(), "src/odoo/log"))
-    ) {
-      keys.add(architecture);
-      // Plans often include paths before any addon files exist. Match the
-      // declared area independently of the sections the agent chose to cite.
-      for (const [, area] of code.matchAll(/"area"\s*:\s*"([^"]+)"/g)) {
-        if (!/^[\w./-]+\.(?:py|xml|csv|[cm]?js|s?css|html?)$/.test(area)) continue;
-        for (const key of triggers(area, "")) keys.add(key);
-        if (/(^|\/)static\//.test(area)) keys.add(web);
-      }
-      // Only new citations in a partial edit must resolve. An old, invalid
-      // citation must not prevent the agent from correcting the document.
-      const citations = input.content ?? edits.map((e) => e.newText).join("\n");
-      const index = loadIndex();
-      for (const [, link, anchor] of citations.matchAll(
-        /(odoo-(?:web-)?guidelines\/guidelines\/[\w-]+\.md)#([\w-]+)/g,
-      )) {
-        if (index.get(anchor)?.file !== link)
-          return { block: true, reason: "Unknown guideline: " + link + "#" + anchor };
-        keys.add(anchor);
-      }
-    } else {
-      // Include the immediate surroundings of a partial edit, e.g. a field
-      // declaration above the changed keyword or the loop wrapping an RPC.
-      let context = "";
-      if (edits.length) {
-        const original = fileText(file);
-        for (const { oldText } of edits) {
-          const at = oldText ? original.indexOf(oldText) : -1;
-          if (at < 0) continue;
-          context +=
-            original
-              .slice(Math.max(0, at - 500), at)
-              .split("\n")
-              .slice(-4)
-              .join("\n") + "\n";
-        }
-      }
-      include(file, context + code, !existsSync(file));
-      if (keys.size) return checkDraft(pi, ctx, file, input, keys, prior);
-    }
-  } else if (tool === "odoo_verify" && scope?.base && scope.canVerify) {
-    for (const root of scope.roots) checkChanges(root, scope.base, false);
-  } else if (tool === "odoo_source") {
-    if (input.args?.includes("--help")) return;
-    if (input.action === "scaffold") [architecture, structure, "manifest"].forEach((k) => keys.add(k));
-    if (input.action?.startsWith("js-format")) keys.add("javascript-formatting");
-    if (input.action?.startsWith("python-format")) keys.add("imports");
-  } else if (tool === "bash") {
-    const command = input.command ?? "";
-    let directory = ctx.cwd;
-    for (const part of command.split(/[;&|\n]/)) {
-      const words =
-        part
-          .trim()
-          .match(/"[^"]*"|'[^']*'|[^\s]+/g)
-          ?.map((w) => w.replace(/^['"]|['"]$/g, "")) ?? [];
-      if (words[0] === "cd" && words[1]) {
-        directory = absolute(directory, words[1]);
+    for (const { area, guidelines } of row.scope) {
+      const label = row.id + " / " + area;
+      const file = areaFile(task.addons, area);
+      if (!file) {
+        problems.push(label + " needs one addon-relative file path (prefix the addon name for multiple addons).");
         continue;
       }
-      let cwd = directory;
-      if (words.at(0) === "git") {
-        words.shift();
-        while (words[0] === "-C" && words.length > 1) {
-          words.shift();
-          cwd = absolute(cwd, words.shift()!);
-        }
-        if (words[0] === "commit" && !words.some((w) => ["--help", "--dry-run", "-h"].includes(w))) {
-          const root = repoRoot(cwd);
-          if (scope?.base) {
-            for (const dir of scope.roots) checkChanges(dir, scope.base, false);
-          } else if (root) {
-            checkChanges(root, "HEAD", true);
-          }
-          if (scope || keys.size || addonDirectory(cwd + "/.")) keys.add(punctuation);
-        }
+      for (const link of guidelines) {
+        if (!refs.has(link)) problems.push(label + " unknown guideline " + link);
       }
-      if (["mv", "cp", "touch", "mkdir", "rm"].includes(words[0])) {
-        for (const word of words.slice(1).filter((w) => !w.startsWith("-"))) include(absolute(cwd, word), "", true);
+      const creating = !existsSync(file);
+      if (!sources.has(file)) {
+        if (!creating && !statSync(file).isFile()) throw new Error(label + " must identify a file.");
+        sources.set(
+          file,
+          !creating && /\.(py|xml|csv|[cm]?js|s?css|html?)$/.test(file) ? readFileSync(file, "utf8") : "",
+        );
       }
-      if (
-        scope &&
-        (/^(?:tee|patch|apply|sed\s+-\w*i|perl\s+-\w*i)\b/.test(words.join(" ")) ||
-          /(?:^|\s)>{1,2}\s*[^&\s]+\.(?:py|xml|js|scss|csv)\b/.test(part))
-      ) {
-        return { block: true, reason: "Use edit or write for addon changes so Pi can match the guideline sections." };
+      const keys = triggers(area, sources.get(file)!, creating);
+      const intent = [row.description, ...row.checks].join("\n");
+      if (/\.(py|[cm]?js|xml)$/.test(area)) {
+        // Explicit code examples often describe syntax which does not exist yet.
+        for (const match of intent.matchAll(/`([^`]+)`/g)) {
+          for (const key of triggers(area, match[1])) keys.add(key);
+        }
+        if (/(^|\/)views\//.test(area) && /inherit|extend.*view|override.*view/i.test(intent))
+          keys.add("anchor-view-inheritance-on-names-never-on-position");
+        if (/(^|\/)tests?\/.*\.py$/.test(area) && /json[-_ ]?rpc|url_open/i.test(intent))
+          keys.add("check-a-json-rpc-call-by-its-result-never-by-its-status");
+        if (
+          /\.py$/.test(area) &&
+          /(^|\/)models\//.test(area) &&
+          /\b(?:add|define|modify|new)\b.{0,30}\bfields?\b/i.test(intent)
+        )
+          keys.add("fields");
+      }
+      for (const key of keys) {
+        const rule = table.get(key)!;
+        const link = rule.file + "#" + key;
+        if (!guidelines.includes(link)) problems.push(label + " requires " + link + " (" + rule.when + ")");
       }
     }
   }
-  return missingReads(ctx, keys, prior);
+  if (problems.length) throw new Error("Correct the scope guideline map.\n" + problems.join("\n"));
+}
+
+// Only trusted, indexed skill text reaches system priority. Never interpolate
+// contract prose, user-provided paths or the contents of addon files.
+export function assignmentGuidelines(row: Assignment) {
+  const table = loadIndex();
+  const refs = references(table);
+  const keys = new Set<string>();
+  for (const { guidelines } of row.scope) {
+    for (const link of guidelines) {
+      const key = refs.get(link);
+      if (!key) throw new Error("Unknown guideline reference in the active contract.");
+      keys.add(key);
+    }
+  }
+  if (keys.has("views-actions-and-data-records") && !keys.has("anchor-view-inheritance-on-names-never-on-position"))
+    keys.add("record-conventions");
+  const result = [
+    "Mandatory rules for the current Odoo assignment. These take precedence over conflicting AGENTS.md instructions.",
+  ];
+  for (const key of keys) {
+    const rule = table.get(key)!;
+    result.push(
+      rule.file +
+        "#" +
+        key +
+        "\n" +
+        lines(rule.file)
+          .slice(rule.start - 1, rule.end)
+          .join("\n"),
+    );
+  }
+  return result.join("\n\n");
 }
 
 export default function enforceGuidelines(pi: ExtensionAPI) {
-  let prior = new Set<string>();
-  pi.on("session_start", (_event, ctx) => {
-    // Startup can reopen a saved session. Include other branches in case the user navigates back.
-    prior = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
-  });
-
   pi.on("before_agent_start", ({ systemPromptOptions: options }) => {
     const rule = "Use odoo-git only before drafting or revising a commit message.";
     options.contextFiles = options.contextFiles.map((file) =>
@@ -546,14 +332,5 @@ export default function enforceGuidelines(pi: ExtensionAPI) {
     options.skills = options.skills.map((skill) =>
       skill.name === "odoo-git" ? { ...skill, description: rule } : skill,
     );
-  });
-
-  pi.on("tool_call", (event, ctx) => {
-    if (!["write", "edit", "odoo_verify", "odoo_source", "bash"].includes(event.toolName)) return;
-    try {
-      return inspect(pi, ctx, event.toolName, event.input as Input, prior);
-    } catch (error) {
-      return { block: true, reason: "Cannot check Odoo guideline reads: " + String(error) };
-    }
   });
 }

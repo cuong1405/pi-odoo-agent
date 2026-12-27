@@ -6,13 +6,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { agent, injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
+import { ai, agent, injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
 const example = JSON.parse(readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.example.json"), "utf8"));
 const extensionUrl = new URL("../extensions/require-review-gate.ts", import.meta.url);
+const guidelineSource = withTaskScope(stripTypeScriptTypes(readFileSync(path.join(project, "extensions/odoo-guidelines.ts"), "utf8")))
+    .replace("process.env.PI_SKILLS_DIR", JSON.stringify(path.join(project, "skills")));
 const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "utf8")))
+    .replace('"./odoo-guidelines.ts"', '"data:text/javascript;base64,' + Buffer.from(guidelineSource).toString("base64") + '"')
     .replace(/import \{ createEditTool.*from "@earendil-works\/pi-coding-agent";/, `
         const createEditTool = (_cwd, { operations }) => ({
             async execute(_id, { path, edits }) {
@@ -24,6 +27,17 @@ const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "ut
     `)
     .replace('import { Type } from "typebox";', 'const Type = new Proxy({}, {get: () => () => ({})});')
     .replaceAll("import.meta.url", JSON.stringify(extensionUrl.href));
+const architecture = "odoo-guidelines/guidelines/architecture.md#put-code-in-the-module-that-owns-its-concern";
+const pythonRules = [
+    "odoo-guidelines/guidelines/module_structure.md#module-structure-and-file-naming",
+    architecture,
+    "odoo-guidelines/guidelines/python.md#imports",
+    "odoo-guidelines/guidelines/python.md#naming-and-model-layout",
+];
+const testRule = "odoo-guidelines/guidelines/tests.md#tests";
+const viewRule = "odoo-guidelines/guidelines/xml.md#views-actions-and-data-records";
+const controllerRule = "odoo-guidelines/guidelines/controllers.md#controllers";
+example.requirements[0].scope[0].guidelines = [...pythonRules, "odoo-guidelines/guidelines/orm.md#methods-and-extension-points"];
 const guideline = "odoo-guidelines/guidelines/orm.md";
 const reviewSkill = "odoo-review/SKILL.md";
 const schemaReference = "odoo-task-requirements/requirements.schema.json";
@@ -58,6 +72,9 @@ async function harness(t, {
     task.requirements = Array.from({ length: count }, (_, index) => ({ ...structuredClone(example.requirements[0]), id: String(index + 1) }));
     task.base.commit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     configureTask?.(task);
+    if (task.addons.length > 1) {
+        for (const row of task.requirements) for (const item of row.scope) item.area = path.basename(task.addons[0]) + "/" + item.area;
+    }
     const h = { root, repo, skills, upstream, file, config, task, messages: [], notices: [], entries: [], decisions: [], compactions: 0,
         contextUsage: { tokens: contextTokens, contextWindow },
     };
@@ -701,7 +718,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
     const extra = { ...h.task.requirements[0], id: "2", description: "Batch send skips leads without a user ID." };
     h.task.requirements.push(extra);
     h.task.requirements[0].checks.push("Verify the original values are preserved.");
-    h.task.requirements[0].scope[0].guidelines.push("odoo-guidelines/guidelines/tests.md");
+    h.task.requirements[0].scope[0].guidelines.push(testRule);
     h.task.requirements[0].scope = [{ ...h.task.requirements[0].scope[0], area: "addons/repo/tests/test_batch.py" }];
     h.task.changes.push("Added the missing ID scenario after inspecting the composer.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
@@ -971,7 +988,7 @@ test("technical plans can change across reloads while business checks stay pinne
     h.task.changes.push("1: Test the denied write via the ORM.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.reload();
-    h.task.requirements[0].scope = [{ area: "controllers/portal.py", guidelines: ["odoo-security/SKILL.md#access-control"] }];
+    h.task.requirements[0].scope = [{ area: "controllers/portal.py", guidelines: [...pythonRules, controllerRule] }];
     h.task.changes.push("1: Exercise the portal route instead and verify the saved value.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const changed = structuredClone(h.task);
@@ -1386,7 +1403,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
             task.task = requirement;
             task.requirements[0] = {
                 id: "1", priority: "must", description: requirement, source: requirement,
-                scope: [{ area: "tests/test_upgrade.py", guidelines: [guideline] }],
+                scope: [{ area: "tests/test_upgrade.py", guidelines: [...pythonRules, testRule] }],
                 checks: ["TestUpgrade.test_partner_survives finds the committed QA partner."],
             };
         },
@@ -1649,7 +1666,7 @@ test("reloading a compacted task does not block contract writes", async t => {
 test("assignment formats business fields and omits unrelated or empty sections", async t => {
     const h = await harness(t, { planning: true, count: 2, configureTask(task) {
         task.requirements[1].source = "Original planning context.";
-        task.requirements[1].scope = [{ area: "views/form.xml", guidelines: ["odoo-guidelines/guidelines/xml.md"] }];
+        task.requirements[1].scope = [{ area: "views/form.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
     } });
     const first = (await h.turn()).entries[1].content;
     assert.ok(first.includes("read the full contract at " + h.file));
@@ -1774,7 +1791,7 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     assert.match(next.entries[1].content, /Requirement #2 \(MUST\)/);
     const current = JSON.parse(readFileSync(h.file));
     assert.deepEqual(current.changes.at(-1), { id: "1", handoff: "Committed: " + evidence });
-    current.requirements[1].scope[0].guidelines = ["odoo-guidelines/guidelines/tests.md"];
+    current.requirements[1].scope[0].guidelines.push(testRule);
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
@@ -1979,4 +1996,48 @@ test("a correction commit survives shell verdict edits and proceeds to a fresh r
     await h.scriptPlan({ ...saved, review: h.review() });
     await h.finish();
     assert.equal(h.state().status, "complete");
+});
+
+test("planning checks each area on writes and full previews of partial edits", async t => {
+    const h = await harness(t, { beforeContract: true });
+    const row = h.task.requirements[0];
+    row.scope[0].guidelines.push(controllerRule);
+    row.scope.push({ area: "controllers/main.py", guidelines: [...pythonRules] });
+    const missing = await h.write(h.file, JSON.stringify(h.task));
+    assert.match(missing, /1 \/ controllers\/main.py requires .*controllers.md#controllers/);
+    assert.equal(existsSync(h.file), false);
+    row.scope[1].guidelines.push(controllerRule);
+    row.scope[0].guidelines.pop();
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    assert.match(await h.editPlan(controllerRule, controllerRule + "-bogus"), /unknown guideline/);
+    assert.match(await h.editPlan(controllerRule, testRule), /controllers.md#controllers/);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+});
+
+test("assigned rules lead the rendered prompt and rotate across handoff, reload and review", async t => {
+    const h = await harness(t, { count: 2, planning: true, configureTask(task) {
+        task.requirements[0].scope = [{ area: "controllers/main.py", guidelines: [...pythonRules, controllerRule] }];
+        task.requirements[1].scope = [{ area: "views/loan.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
+    } });
+    const { getCurrentSystemPrompt } = await import(new URL("./utils/transcript.js", ai));
+    const input = [{ role: "system", timestamp: 1, content: "", sections: { preamble: "Pi", project_context: "AGENTS.md workspace" } }];
+    const project = async (messages) => (await h.emit("context_with_system", { messages }))?.messages ?? messages;
+    assert.doesNotMatch(getCurrentSystemPrompt(await project(input)), /Mandatory rules/);
+    await h.turn();
+    const first = await project(input);
+    const rendered = getCurrentSystemPrompt(first);
+    assert.match(rendered, /^Mandatory rules/);
+    assert.ok(rendered.indexOf("Routes are methods") >= 0);
+    assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));
+    assert.doesNotMatch(rendered, /## Record conventions/);
+    assert.equal(getCurrentSystemPrompt(await project(first)), rendered);
+    assert.equal(input[0].sections.odoo_assignment, undefined);
+    await h.reload();
+    assert.equal(getCurrentSystemPrompt(await project(input)), rendered);
+    await h.turn("Handoff: controller verified");
+    const next = await project(first);
+    assert.match(getCurrentSystemPrompt(next), /## Record conventions/);
+    assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
+    await h.turn("Handoff: form verified");
+    assert.equal(getCurrentSystemPrompt(await project(next)), getCurrentSystemPrompt(input));
 });

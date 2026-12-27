@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
+import { assignmentGuidelines, validateGuidelines } from "./odoo-guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -418,6 +419,7 @@ export default function (pi: ExtensionAPI) {
     } else if (contractDigest(next) !== plan?.digest) {
       throw new Error("Restore the original contract before updating the plan.");
     }
+    if (authorized || !previous || contractDigest(previous) !== contractDigest(next)) validateGuidelines(next);
   };
 
   const pinPlan = (file: string, current: Task) => {
@@ -541,20 +543,42 @@ export default function (pi: ExtensionAPI) {
 
   // Pi can compact and continue within one run. Project each request separately
   // so the next assignment and the final reviewer get the right declarations.
+  // Project onto the first system message on every request, including turns
+  // continued by compaction. No assignment text is persisted in the transcript.
+  let cached: { row: Requirement; text: string } | undefined;
   pi.on("context_with_system", ({ messages }) => {
-    if (canVerify()) return;
-    return { messages: messages.map(message => {
+    const row = inTask() && !trackRequirementsWrites && !dispatch && !reviewRequested && task.status !== "complete"
+      ? acceptedPlan?.requirements.find(item => item.id === work?.pending[0]) : undefined;
+    if (cached?.row !== row) cached = undefined;
+    if (row && !cached) {
+      try {
+        cached = { row, text: assignmentGuidelines(row) };
+      } catch {
+        cached = { row, text: "Stop implementation. The assigned guideline references cannot be resolved. Report the contract or installation problem." };
+      }
+    }
+    const reviewing = canVerify();
+    if (reviewing && !messages.some(m => m.role === "system" && m.sections?.odoo_assignment)) return;
+    let first = true;
+    const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
       const sections = { ...message.sections };
-      for (const key of ["tools", "rules"]) {
-        if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
+      delete sections.odoo_assignment;
+      if (!reviewing) {
+        for (const key of ["tools", "rules"]) {
+          if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
+        }
       }
+      const rules = first && cached ? { odoo_assignment: cached.text } : {};
+      first = false;
       return {
-        ...message, sections,
-        toolsAdded: message.toolsAdded?.filter(tool => tool.name !== "odoo_verify"),
-        toolsRemoved: message.toolsRemoved?.filter(tool => tool.name !== "odoo_verify"),
+        ...message, sections: { ...rules, ...sections },
+        toolsAdded: message.toolsAdded?.filter(tool => reviewing || tool.name !== "odoo_verify"),
+        toolsRemoved: message.toolsRemoved?.filter(tool => reviewing || tool.name !== "odoo_verify"),
       };
-    }) };
+    });
+    if (first && cached) projected.unshift({ role: "system", content: "", sections: { odoo_assignment: cached.text }, timestamp: Date.now() });
+    return { messages: projected };
   });
 
   const noteSkillRead = (abs: string) => {
@@ -881,7 +905,7 @@ export default function (pi: ExtensionAPI) {
       "Preserve other outcomes, data, access and unrelated work. Apply each guideline to the resulting diff and retest the final revision.",
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
-      "Use read on every listed section before edits.",
+      "Apply the assigned system guidelines throughout this outcome. Check the indexes for additional relevant rules.",
       ...row.scope.flatMap(({ area, guidelines }) => [
         "Area: " + area,
         "Guidelines: " + guidelines.join(", "),

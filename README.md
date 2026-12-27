@@ -20,7 +20,7 @@ be at that revision. Local edits and existing `config/odoo.conf` are preserved.
 
 The six Community skills in [skills](skills/) are read-only copies from that commit.
 Pi checks the [addon](skills/odoo-guidelines/SKILL.md) and [web](skills/odoo-web-guidelines/SKILL.md)
-indexes against proposed changes. See [guideline checks](docs/odoo-workflow.md#guideline-checks).
+indexes against contract scope and puts the assigned rules first in the implementation prompt. See [guideline checks](docs/odoo-workflow.md#guideline-checks).
 
 Use `pi-new` to start a sandboxed tmux session in `~/src/odoo`. Detach with
 `Ctrl-b d` and reconnect with `pi-continue`. The alias mounts no extra projects.
