@@ -18,6 +18,10 @@ It creates `~/src/odoo/{community,config,log}` and checks out Community at
 `530bc2789e2f5df794cc30f6daa50624db65e5c0`. Existing checkouts must already
 be at that revision. Local edits and existing `config/odoo.conf` are preserved.
 
+The six Community skills in [skills](skills/) are read-only copies from that commit.
+Pi checks the [addon](skills/odoo-guidelines/SKILL.md) and [web](skills/odoo-web-guidelines/SKILL.md)
+indexes against proposed changes. See [guideline checks](docs/odoo-workflow.md#guideline-checks).
+
 Use `pi-new` to start a sandboxed tmux session in `~/src/odoo`. Detach with
 `Ctrl-b d` and reconnect with `pi-continue`. The alias mounts no extra projects.
 Add custom repositories under the workspace or pass `--add-dir` to

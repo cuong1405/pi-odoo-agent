@@ -13,12 +13,14 @@ Every resume or compaction: reread these rules, skills and assignment. Recheck G
 
 - Requested plan or revision only → odoo-task-requirements
 - Branch, commit, PR → odoo-git
-- Upstream stable contribution only → odoo-stable-policy
+- Only upstream Odoo Community or Enterprise changes on a released branch → odoo-stable-policy. Never apply it to custom addons, including those targeting a released version. Upstream sibling checks also apply only to upstream work.
 - Addon planning, edits, review → odoo-guidelines outside static/, odoo-web-guidelines inside
 - Access, controllers, public methods, privileges, SQL, untrusted input → odoo-security
 - Checks, implementation, failures, review → odoo-verification
 - Every UI requirement → odoo-browser-tests
 - Diff, commit, PR or module review → odoo-review
+
+Pi checks matching “Read it when” sections before changes, commits and managed verification. Read the listed paths using the supplied offset and limit, or read the complete files. Recheck the table for conditions Pi cannot infer. A read proves only that the text was returned. Apply each rule and verify the outcome.
 
 ## Workspace
 

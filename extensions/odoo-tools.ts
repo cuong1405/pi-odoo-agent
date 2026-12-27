@@ -9,6 +9,8 @@ const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(c
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = [
   "Pass absolute addon directories in addons.",
+  "For custom addons ignore upstream stable policy and sibling-branch checks, including on released versions.",
+  "Use Pi read for the matching sections in the addon and web guideline tables. Complete any ranges requested by the guideline check.",
   "Only selected options in args. Omit empty args.",
   "Per requirement, verify the affected behavior with focused unit or integration tests. UI requires odoo-browser-tests.",
 ].join("\n");

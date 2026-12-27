@@ -260,6 +260,7 @@ function resultIndex(review: Review) {
 
 function reviewRequest(requirementsFile: string): string {
   return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
+Only upstream Community or Enterprise changes on released branches use odoo-stable-policy. Never apply it to custom addons. Skip upstream sibling checks for custom work.
 Enforce business scope. Challenge technical assumptions.
 Run odoo_verify. Retest every check end to end.
 Record all findings in review.results in ${requirementsFile}. One verdict per ID. Failures need scenario, expected, actual. Never fix code. Stop.

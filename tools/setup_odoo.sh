@@ -187,15 +187,7 @@ if (( ! check )); then
     install -m 644 "$repo/AGENTS.md" "$workspace/AGENTS.md"
     cp -R "$repo"/extensions/*.ts "$repo/extensions/odoo_tools" "$agent/extensions/"
     rm -f "$agent/extensions/no-shell-file-edits.ts"
-    for skill in "$checkout"/skills/odoo-*; do
-        target=$agent/skills/${skill##*/}
-        if [[ -d $target && ! -L $target ]]; then
-            cp -R "$skill/." "$target/"
-        else
-            ln -sfnT "$skill" "$target"
-        fi
-    done
-    cp -R "$repo"/skills/odoo-* "$agent/skills/"
+    bash "$here/install_skills.sh" "$checkout"
     if [[ ! -f $agent/settings.json ]] || ! rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json"; then
         "$agent/bin/pi" install git:github.com/Kilo-Org/kilo-pi-provider
     fi
@@ -224,12 +216,13 @@ while IFS= read -r line; do
     [[ -z $line ]] || rg -qxF "$line" "$HOME/.bashrc" 2>/dev/null || missing "Bash setting $line"
 done < "$here/pi.bashrc"
 cmp -s "$repo/AGENTS.md" "$workspace/AGENTS.md" || missing "workspace rules"
-for file in "$repo"/extensions/*.ts "$repo"/extensions/odoo_tools/*.{ts,py,json} "$repo"/skills/odoo-*/*; do
+for file in "$repo"/extensions/*.ts "$repo"/extensions/odoo_tools/*.{ts,py,json}; do
     [[ -f $file ]] || continue
     cmp -s "$file" "$agent/${file#"$repo/"}" || missing "Pi file ${file##*/}"
 done
-for skill in "$checkout"/skills/odoo-*; do
-    [[ -f $agent/skills/${skill##*/}/SKILL.md ]] || missing "Pi skill ${skill##*/}"
+for skill in "$repo"/skills/odoo-*; do
+    target="$agent/skills/${skill##*/}"
+    [[ -d $target && ! -L $target ]] && diff -qr --no-dereference "$skill" "$target" >/dev/null || missing "Pi skill ${skill##*/}"
 done
 if (( failures )); then
     echo "Resolve the reported issues and rerun bash tools/setup_odoo.sh on the host." >&2

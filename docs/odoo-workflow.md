@@ -12,7 +12,7 @@ Run host commands from the pi-setup repository. See the [quick start](../README.
 | Python | Install CPython 3.13 in `~/src/odoo/.uv-python` and create `.venv`. Install both Community requirements files, Ruff, websocket-client and watchdog. |
 | PostgreSQL | Use Ubuntu's `18/main` cluster in `/var/lib/postgresql/18/main`, port 5432, socket `/var/run/postgresql`. Create the local `ubuntu` role with CREATEDB if absent. Leave existing roles unchanged. |
 | Browser | Use `/snap/chromium/current/usr/lib/chromium-browser/chrome` inside the sandbox. |
-| Pi | Install the launcher in `~/.local/bin`, configure Bash paths and tmux aliases, copy the workspace rules, extensions and custom skills, and link Community skills. |
+| Pi | Install the launcher in `~/.local/bin`, configure Bash paths and tmux aliases, copy the workspace rules, extensions, custom skills and pinned Community skills. |
 | Verifier | Check Pylint 4, Pygments and Community's npm packages. Rebuild missing or incompatible packages outside the source trees. |
 
 By default the private verifier lives at
@@ -30,10 +30,33 @@ then `codex-lb/gpt-6.2-sol`. Configure the image-capable `codex-lb` model
 and credentials in Pi's model registry. Override the order with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
 
+## Guideline checks
+
+The six Community skills and their README are unchanged copies of Community
+`530bc278`. The installer replaces managed Community links with local copies.
+Keep those sources read-only. Use `bash tools/install_skills.sh ~/src/odoo/community`
+to refresh only skills on an existing installation.
+
+`odoo-guidelines.ts` resolves the “Read it when” rows from both installed
+indexes. Paths, extensions, edits and code patterns select sections by anchor.
+For example, an XML inheritance edit requires both XML rules. A Hoot test
+using `toHaveCount(0)` needs the absence-check section. A sort comparator
+needs the unique-key section. Read the listed index and section ranges with
+Pi's `read` tool. A full file works too. Failed reads never count. Partial reads count only
+for lines actually returned in the current branch after
+the last task start or compaction.
+
+The check covers addon edits, cited requirements, scaffolding and formatting,
+common moves, Git commits and the managed verification diff. It is a heuristic.
+Dynamic scripts, unrecognized shell commands, surrounding code and business
+intent still need manual review. Successful reads do not establish compliance.
+Only upstream changes to released Odoo Community or Enterprise branches use
+`odoo-stable-policy`. A custom module stays custom on every Odoo version.
+
 ## Running Odoo operations
 
-Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
-`require-review-gate.ts` together. Reload Pi after copying them. The tools
+Install `odoo-tools.ts`, the complete `odoo_tools/` directory,
+`odoo-guidelines.ts` and `require-review-gate.ts` together. Reload Pi after copying them. The tools
 extension owns execution and shell routing. Migration rehearsals require
 a pinned contract base. Diff checks use HEAD until a contract
 is recorded. After that, operations use the accepted addon list and Git
