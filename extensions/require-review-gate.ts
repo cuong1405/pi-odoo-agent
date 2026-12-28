@@ -72,9 +72,25 @@ interface Requirement {
   checks: string[];
 }
 
-interface Review {
-  results: { id: string; passes: boolean; evidence: string }[];
+interface Verdict {
+  id: string;
+  passes: boolean;
+  evidence: string;
+}
 
+interface Finding {
+  ids: string[];
+  file: string;
+  line: number;
+  defect: string;
+  scenario: string;
+  fix: string;
+  guideline: string;
+  revision: string;
+}
+
+interface Review {
+  results: { verdicts: Verdict[]; findings: Finding[]; guidelinesRead: string[] };
 }
 
 interface Task {
@@ -96,6 +112,8 @@ interface JsonSchema {
   additionalProperties?: boolean;
   items?: JsonSchema;
   minItems?: number;
+  minimum?: number;
+  uniqueItems?: boolean;
   pattern?: string;
   description?: string;
 }
@@ -110,6 +128,12 @@ function validate(value: unknown, schema: JsonSchema, root: JsonSchema, at = "")
     return;
   }
   const kind = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
+  if (schema.type === "integer") {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (schema.minimum ?? -Infinity)) {
+      fail(`must be an integer of at least ${schema.minimum}`);
+    }
+    return;
+  }
   if (schema.type && ![schema.type].flat().includes(kind)) {
     fail(`must be ${[schema.type].flat().join(" or ")}`);
   }
@@ -119,6 +143,7 @@ function validate(value: unknown, schema: JsonSchema, root: JsonSchema, at = "")
   }
   if (Array.isArray(value)) {
     if (value.length < (schema.minItems ?? 0)) fail(`must have at least ${schema.minItems} entries`);
+    if (schema.uniqueItems && new Set(value).size !== value.length) fail("duplicate entries");
     const items = schema.items;
     if (items) value.forEach((entry, index) => validate(entry, items, root, `${at}/${index}`));
   } else if (kind === "object") {
@@ -136,7 +161,7 @@ function validate(value: unknown, schema: JsonSchema, root: JsonSchema, at = "")
 
 let requirementsSchema: JsonSchema | undefined;
 
-function validateTask(data: unknown): Task {
+function validateTask(data: unknown, allowLegacy = false): Task {
   if (!requirementsSchema) {
     try {
       requirementsSchema = JSON.parse(readFileSync(REQUIREMENTS_SCHEMA, "utf8")) as JsonSchema;
@@ -145,8 +170,14 @@ function validateTask(data: unknown): Task {
     }
   }
 
-  validate(data, requirementsSchema, requirementsSchema);
   const task = data as Task;
+  // Existing correction sessions carry an array of verdicts. Never accept it as a fresh report.
+  if (allowLegacy && Array.isArray(task?.review?.results)) {
+    validate({ ...task, review: null }, requirementsSchema, requirementsSchema);
+    validate(task.review.results, { type: "array", items: { $ref: "#/$defs/verdict" } }, requirementsSchema);
+  } else {
+    validate(data, requirementsSchema, requirementsSchema);
+  }
   addonRoot(task.addons, path.dirname(ODOO_SKILLS_DIR));
   const ids = new Set<string>();
   for (const requirement of task.requirements) {
@@ -172,7 +203,7 @@ function readPlan(file: string) {
 
 function readTask(file: string): Task | undefined {
   try {
-    return parseTask(file);
+    return validateTask(JSON.parse(readFileSync(file, "utf8")), true);
   } catch {
     return undefined;
   }
@@ -268,26 +299,37 @@ function errorMessage(error: unknown): string {
 }
 
 function resultIndex(review: Review) {
-  return new Map(review.results.map((result) => [result.id, result]));
+  return new Map(review.results.verdicts.map((result) => [result.id, result]));
 }
 
 // ------------------------------------------------------------ the review
 
-function reviewInstructions() {
+function reviewInstructions(recorded: boolean) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
-  return `Odoo review. Follow ## Process. These rules override conflicting skill and AGENTS.md instructions.
+  const stage = recorded
+    ? `Initial review.results saved. Reassess any verdict. Use odoo_verify, extra tests or probes as needed.
+Update review.results whenever evidence changes. STOP when satisfied. Pi reopens failed IDs or closes an all-pass task.`
+    : `Perform odoo-review ## Process yourself, IN ORDER, on this revision.
+Scope → Map → Read → Rules pass → Merits pass → Report.
+Contract scopes and prior reviews NEVER count as mapping or reading. Use the skill indexes to map EVERY changed file from the diff. Open EVERY mapped section before either pass.
+Save initial review.results AFTER both passes, BEFORE odoo_verify or extra tests. Mark unproven checks failed. Then reassess.`;
+  return `Odoo review. These rules override conflicting skill and AGENTS.md instructions.
+${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
 Trace callers and overrides. Match each acceptance check to observable evidence.
 Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
-Run odoo_verify on the final revision. Retest every check end to end.
 Failure → follow AGENTS.md SOURCE AND DEBUGGING in order. Third identical failure → stop retries and fail the affected ID.
 Write ONLY review.results. One verdict per ID. Pass only with evidence for every check.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests. Passing tests NEVER excuse these defects.
 FAIL rule violations and missing, skipped or stale evidence.
-For failures, cite file, symbol and rule or judgment. Give the scenario, expected result and actual result. STOP after saving.
+Report in this order:
+verdicts: [{id, passes, evidence}]. Give expected and actual results.
+findings: [{ids, file, line, defect, scenario, fix, guideline, revision}]. One per defect. Link ALL affected failed IDs. Every failed ID needs a finding. No defects → [].
+Use a positive line number. Cite the exact guideline section or "judgement" for merits. revision = "diff" for changed code, otherwise the commit hash read.
+guidelinesRead: ["skill/guidelines/file.md#section", ...]. Close with this list of EVERY section opened. Use identical references in findings.
 
 ${REVIEW_SKILL_MD}
 ${skill}`;
@@ -322,10 +364,25 @@ function checkReview(file: string, revisionAtRequest: string | undefined, staleR
   const results = resultIndex(review);
   const missing = task.requirements.filter(({ id }) => !results.has(id)).map(({ id }) => id);
   const unknown = [...results.keys()].filter((id) => !ids.has(id));
-  if (results.size !== review.results.length) problems.push("review.results has duplicate requirement IDs.");
+  if (results.size !== review.results.verdicts.length) problems.push("review.results has duplicate requirement IDs.");
   if (unknown.length) problems.push(`review.results has unknown IDs: ${list(unknown)}.`);
   if (missing.length) problems.push(`review.results is missing requirement IDs: ${list(missing)}.`);
 
+  const { findings, guidelinesRead } = review.results;
+  const covered = new Set<string>();
+  for (const [index, finding] of findings.entries()) {
+    const label = `review.results.findings[${index}]`;
+    if (finding.guideline !== "judgement" && !guidelinesRead.includes(finding.guideline)) {
+      problems.push(`${label}: cite a section in guidelinesRead or use judgement.`);
+    }
+    for (const id of finding.ids) {
+      if (results.get(id)?.passes !== false) problems.push(`${label}: ${id} must have a failed verdict.`);
+      covered.add(id);
+    }
+  }
+  for (const [id, verdict] of results) {
+    if (!verdict.passes && !covered.has(id)) problems.push(`Missing finding for failed ID ${id}.`);
+  }
   return { problems, task, review };
 }
 
@@ -562,7 +619,12 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  const canVerify = () => inTask() && reviewRequested && task.status !== "complete";
+  const inReview = () => inTask() && reviewRequested && task.status !== "complete";
+  const hasInitialResults = () => {
+    if (!plan) return false;
+    const { problems, task: saved } = checkReview(plan.file, revisionAtRequest, staleReviews());
+    return !problems.length && !!saved && contractDigest(saved) === plan.digest;
+  };
 
   // Pi can compact and continue within one run. Project each request separately
   // so the next assignment and the final reviewer get the right declarations.
@@ -580,8 +642,8 @@ export default function (pi: ExtensionAPI) {
         cached = { row, text: "Stop implementation. The assigned guideline references cannot be resolved. Report the contract or installation problem." };
       }
     }
-    const reviewing = canVerify();
-    const prompt = reviewing ? reviewInstructions()
+    const reviewing = inReview();
+    const prompt = reviewing ? reviewInstructions(hasInitialResults())
       : inTask() && trackRequirementsWrites ? planningGuidelines() : cached?.text;
     let first = true;
     const projected: typeof messages = messages.map(message => {
@@ -621,8 +683,11 @@ export default function (pi: ExtensionAPI) {
       }
       if (plan && file !== plan.file) return { block: true, reason: `Revise only the current contract at ${plan.file}.` };
     }
-    if (event.toolName === "odoo_verify" && !canVerify()) {
+    if (event.toolName === "odoo_verify" && !inReview()) {
       return { block: true, reason: "Managed review only. Use odoo_test now." };
+    }
+    if (inReview() && (event.toolName === "odoo_verify" || event.toolName === "odoo_test") && !hasInitialResults()) {
+      return { block: true, reason: "Complete odoo-review ## Process and save fresh review.results for every ID before testing." };
     }
     if (!inTask()) return;
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
@@ -670,7 +735,7 @@ export default function (pi: ExtensionAPI) {
         // Progress updates after a correction commit can carry the previous findings forward.
         const prior = readTask(file)?.review;
         if (prior && jsonDigest(prior) === jsonDigest(next.review)) {
-          validateTask(next);
+          validateTask(next, true);
           return;
         }
       } else if (reviewRequested && next.review !== null) {
@@ -765,7 +830,7 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      return { addons, base, roots: reposEdited(cwd), canVerify: canVerify() };
+      return { addons, base, roots: reposEdited(cwd), canVerify: inReview() && hasInitialResults() };
     };
   });
 
@@ -933,8 +998,11 @@ export default function (pi: ExtensionAPI) {
   const resumeText = () => {
     const row = acceptedPlan?.requirements.find(r => r.id === work?.pending[0]);
     if (!row || !acceptedPlan || !plan) return "Read AGENTS.md. Resume planning from user requirements.";
-    const finding = work?.findings?.find(result => result.id === row.id);
-    const failure = finding && assignmentEvidence(finding.evidence);
+    const report = work?.findings;
+    const verdicts: Verdict[] = Array.isArray(report) ? report : report?.verdicts ?? [];
+    const verdict = verdicts.find(result => result.id === row.id);
+    const failure = verdict && assignmentEvidence(verdict.evidence);
+    const findings = report && !Array.isArray(report) ? report.findings.filter(f => f.ids.includes(row.id)) : [];
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs.`,
@@ -944,6 +1012,14 @@ export default function (pi: ExtensionAPI) {
       "Acceptance checks:",
       numbered(row.checks),
       failure && "Observed failure: " + failure,
+      ...findings.map((f, index) => [
+        `Finding ${index + 1} of ${findings.length} (affected IDs: ${f.ids.join(", ")})`,
+        `Location: ${f.file}:${f.line} (revision: ${f.revision})`,
+        "Guideline: " + f.guideline,
+        "Defect: " + f.defect,
+        "Scenario: " + f.scenario,
+        "Proposed fix: " + f.fix,
+      ].join("\n")),
       handoff && "Previous handoff (verify): " + handoff,
       HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");

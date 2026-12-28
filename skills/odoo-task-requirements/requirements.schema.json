@@ -57,7 +57,22 @@
       "required": ["area", "guidelines"],
       "additionalProperties": false
     },
-    "result": {
+    "finding": {
+      "type": "object",
+      "properties": {
+        "ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/nonblank"}},
+        "file": {"$ref": "#/$defs/nonblank"},
+        "line": {"type": "integer", "minimum": 1},
+        "defect": {"$ref": "#/$defs/nonblank"},
+        "scenario": {"$ref": "#/$defs/nonblank"},
+        "fix": {"$ref": "#/$defs/nonblank"},
+        "guideline": {"description": "A section listed in guidelinesRead or judgement.", "type": "string", "pattern": "\\S"},
+        "revision": {"description": "Use diff for changed code or the commit read for code outside the diff.", "type": "string", "pattern": "^(diff|[0-9a-f]{7,40})$"}
+      },
+      "required": ["ids", "file", "line", "defect", "scenario", "fix", "guideline", "revision"],
+      "additionalProperties": false
+    },
+    "verdict": {
       "type": "object",
       "properties": {
         "id": {"$ref": "#/$defs/nonblank"},
@@ -70,7 +85,21 @@
     "review": {
       "type": ["object", "null"],
       "properties": {
-        "results": {"type": "array", "items": {"$ref": "#/$defs/result"}}
+        "results": {
+          "type": "object",
+          "properties": {
+            "verdicts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/verdict"}},
+            "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+            "guidelinesRead": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^[^#]+[.]md#[^# ]+$", "description": "Use a Markdown path and section anchor."}
+            }
+          },
+          "required": ["verdicts", "findings", "guidelinesRead"],
+          "additionalProperties": false
+        }
       },
       "required": ["results"]
     }

@@ -30,7 +30,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 /** [provider, modelId] in priority order. Edit to taste; entries must accept image input. */
 const DEFAULT_CHAIN: Array<[string, string]> = [
   ["kilo", "nvidia/nemotron-3.5-super-vl:free"],
-  ["codex-lb", "gpt-6.2-sol"],
+  ["codex-lb", "gpt-6-luna"],
 ];
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;

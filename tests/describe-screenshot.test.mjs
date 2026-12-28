@@ -49,7 +49,7 @@ for (const [name, map, expected, reject] of [
     const run = tool.execute("test", { path: "fixture.png", question: "Is the form visible?" },
         undefined, undefined, { cwd, modelRegistry });
     if (reject) await assert.rejects(run, /reasoning\.effort/);
-    else assert.equal((await run).details.model, "codex-lb/gpt-6.2-sol");
+    else assert.equal((await run).details.model, "codex-lb/gpt-6-luna");
     assert.deepEqual(calls, ["kilo", "codex-lb"]);
     assert.deepEqual(efforts, [expected]);
 });

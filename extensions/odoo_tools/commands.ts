@@ -476,7 +476,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (source && action.endsWith("-diff")) input.base = base;
         const verify = name === "odoo_verify";
         if (verify) {
-          if (!review?.canVerify) throw new Error("Full verification is available only during managed review.");
+          if (!review?.canVerify) throw new Error("Full verification is available only during managed review after saving initial verdicts.");
           if (JSON.stringify(value) !== JSON.stringify(review.addons)) {
             throw new Error("Full verification requires all contract addons in order.");
           }
@@ -530,7 +530,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
   }
 
   operation("odoo_verify", "Verify final addon changes",
-    "Run odoo_verify only during managed review.",
+    "Run odoo_verify only during managed review after saving initial verdicts.",
     "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
     visual: flag("Require a Test...Visual browser class to run."),
     screencasts: option("Directory for browser recordings. Omit to inherit."),

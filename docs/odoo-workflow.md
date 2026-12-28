@@ -26,7 +26,7 @@ repo would dangle inside it. The agent can edit both locations (read-write mount
 session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGENTS.md /home/ubuntu/src/odoo/AGENTS.md`.
 
 `describe_screenshot` tries `kilo/nvidia/nemotron-3.5-super-vl:free` first,
-then `codex-lb/gpt-6.2-sol`. Configure the image-capable `codex-lb` model
+then `codex-lb/gpt-6-luna`. Configure the image-capable `codex-lb` model
 and credentials in Pi's model registry. Override the order with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
 
@@ -122,7 +122,7 @@ and workflow limits.
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
 | `odoo_test` | Run one Python class, its methods or a focused HOOT selection. Use `run`, `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan","mode":"upgrade"}` |
-| `odoo_verify` | Run final checks during each requested review. | `{}` |
+| `odoo_verify` | Run optional checks after saving initial review results. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
@@ -283,8 +283,8 @@ During implementation choose the relevant checks for the selected `addons`.
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.
 When the gate requests `odoo-review`, review the diff against the business scope.
-Run `odoo_verify` on the integrated task with all contract
-addons in order.
+Save the initial verdicts before running tests. If needed, run `odoo_verify`
+with all contract addons in order.
 The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. It is unavailable outside managed review. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Screenshot inspection is optional.
@@ -372,13 +372,50 @@ Manual and overflow compaction remain available.
 
 ### Review and corrections
 
-After the last assignment, follow `odoo-review` across all declared addons,
-run `odoo_verify` and test affected workflows end to end. Save all findings in
-`review.results` and stop. Every ID needs a verdict and evidence.
+Follow the `odoo-review` process from scratch. Map every changed file from the
+diff using the guideline indexes. Open each mapped section even if the contract
+already lists it. Complete the rules and merits passes before recording findings.
+
+Save the initial report in `review.results`. Record one verdict per requirement.
+Mark unproven checks failed. Link each defect to every failed ID it affects.
+Use the exact section from `guidelinesRead` or `judgement` for a merits finding.
+Use `diff` for changed code and the commit hash read for code outside the diff.
+The final `guidelinesRead` array represents the skill’s **Guidelines read:** line.
+
+```json
+{
+  "verdicts": [
+    {"id": "AUTH-01", "passes": false, "evidence": "Expected access denied. The portal user changed the loan."}
+  ],
+  "findings": [
+    {
+      "ids": ["AUTH-01"],
+      "file": "models/loan.py",
+      "line": 42,
+      "defect": "The action writes through sudo before checking access.",
+      "scenario": "A portal user confirms another customer's loan by RPC.",
+      "fix": "Write as the caller and enforce the loan record rules.",
+      "guideline": "judgement",
+      "revision": "diff"
+    }
+  ],
+  "guidelinesRead": ["odoo-guidelines/guidelines/orm.md#recordsets-domains-and-context"]
+}
+```
+
+For an all-pass report, save an empty `findings` array. Keep the list of sections
+read. Older verdict arrays remain readable during corrections. Replace them
+with a structured report at the next review.
+
+A fresh, complete report unlocks `odoo_verify` and `odoo_test`. Run checks as
+needed and revise verdicts as evidence changes. When the reviewer stops, Pi
+uses the latest saved results.
 
 The gate checks for verdicts saved after review started and verifies Git scope. Invalid reports
 stay with the reviewer. Failed outcomes return to implementation in contract
-order. After all corrections, review the full task again. Three correction
+order. Each correction’s `task-resume` includes every finding whose `ids` contains
+the assigned ID, in report order. Shared findings include all affected IDs.
+After all corrections, review the full task again. Three correction
 rounds or repeated invalid reports can exhaust automatic retries. The task
 stays open. Send a plain message to resume.
 
