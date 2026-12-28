@@ -240,6 +240,9 @@ test("planning survives steering, failed saves and reload until the contract is 
         const messages = [{ role: "system", timestamp: 1, content: "", sections: { project_context: "AGENTS.md workspace" } }];
         const rendered = getCurrentSystemPrompt((await h.emit("context_with_system", { messages })).messages);
         assert.match(rendered, /^Odoo planning/);
+        assert.match(rendered, /NEVER invent checks to cover code paths/);
+        assert.match(rendered, /obsolete business logic and tests/);
+        assert.match(rendered, /files to create, rewrite or delete, including tests/);
         assert.match(rendered, /ONLY the task requirements contract/);
         assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*exactly PLAN_READY and STOP/);
         assert.equal(rendered.match(/\| Guideline \| Read it when/g).length, 2);
@@ -2080,7 +2083,14 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const first = await project(input);
     const rendered = getCurrentSystemPrompt(first);
     assert.match(rendered, /^Odoo implementation/);
-    assert.match(rendered, /Implement ONLY the assigned outcome.*Replace obsolete code and tests/);
+    assert.match(rendered, /Implement ONLY the assigned outcome/);
+    assert.match(rendered, /BEFORE editing, inspect EVERY file.*Map each test/);
+    assert.match(rendered, /REWRITE affected business logic and tests.*NEVER append/);
+    assert.match(rendered, /DELETE dead code/);
+    assert.match(rendered, /DELETE obsolete tests.*MERGE overlapping cases/);
+    assert.match(rendered, /assigned acceptance checks.*distinct business failure.*NEVER chase line or branch coverage/);
+    assert.match(rendered, /STOP adding tests.*NEVER weaken expectations/);
+    assert.match(rendered, /BLOCK handoff for dead code, redundant tests/);
     assert.match(rendered, /Run focused tests after the final edit/);
     assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
@@ -2099,6 +2109,11 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const review = await project(next);
     const prompt = getCurrentSystemPrompt(review);
     assert.match(prompt, /^Odoo review/);
+    assert.match(prompt, /Audit ALL business logic and tests.*unchanged files/);
+    assert.match(prompt, /Match each acceptance check to observable evidence/);
+    assert.match(prompt, /NEVER demand line or branch coverage/);
+    assert.match(prompt, /FAIL affected IDs for dead code/);
+    assert.match(prompt, /FAIL obsolete, duplicated or implementation-coupled tests/);
     assert.ok(prompt.includes(reviewText));
     assert.ok(prompt.indexOf(reviewText) < prompt.indexOf("AGENTS.md workspace"));
     assert.doesNotMatch(prompt, /\| Guideline \| Read it when|Odoo implementation/);

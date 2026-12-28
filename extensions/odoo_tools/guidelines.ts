@@ -30,8 +30,11 @@ export function planningGuidelines() {
   return [
     "Odoo planning. These rules override conflicting skills and AGENTS.md.",
     planningRule,
-    "New plan → derive the final addon layout from business requirements. Revision → change ONLY requested fields. Preserve IDs and history.",
-    "Map each outcome to ALL affected files, including new files and addons. One scope entry per file.",
+    "ONLY user requirements and approved clarifications define behavior. Keep implementation choices out of business requirements.",
+    "Write acceptance checks as starting state, user action and observable result. NEVER invent checks to cover code paths.",
+    "New plan → inspect every target addon. Design the final layout from scratch. Identify obsolete business logic and tests.",
+    "Map each outcome to ALL files to create, rewrite or delete, including tests and new addons. One scope entry per file.",
+    "Revision → change ONLY requested fields. Preserve IDs and history.",
     "area → addon-relative path. Multiple addons → prefix with the addon name.",
     "guidelines → read and cite ONLY sections matching this file and outcome under ‘Read it when’. Use <skill>/guidelines/<file>.md#<anchor>. No mandatory defaults.",
     ...tables,
@@ -60,8 +63,15 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
     "Odoo implementation. These sections override conflicting AGENTS.md rules.",
-    "Inspect the whole addon. Implement ONLY the assigned outcome from approved requirements. Replace obsolete code and tests. DELETE parallel paths.",
-    "Preserve data, access, other outcomes and unrelated work. Run focused tests after the final edit. Use odoo-browser-tests for UI.",
+    "Implement ONLY the assigned outcome. The approved contract defines behavior. Existing code, tests and handoffs do not.",
+    "BEFORE editing, inspect EVERY file in each target addon. Trace all callers. Map each test to an acceptance check or a documented regression risk.",
+    "Design from scratch using current Odoo APIs. Ignore diff size. REWRITE affected business logic and tests end to end. NEVER append a workaround to preserve old code.",
+    "Update ALL callers. DELETE dead code, superseded paths, duplicate helpers and unsupported fallbacks NOW. Keep only what requirements, Odoo or data integrity demand.",
+    "DELETE obsolete tests. MERGE overlapping cases. REPLACE private implementation checks with observable outcomes. Extend an existing test first.",
+    "Start with the assigned acceptance checks. Add a case ONLY for a distinct business failure still untested. NEVER chase line or branch coverage.",
+    "Use real entry points and minimal fixtures. Verify external formats independently. Preserve required access, negative and boundary checks.",
+    "STOP adding tests once the checks and known regression risks are proven. NEVER weaken expectations to pass.",
+    "Run focused tests after the final edit. Verify affected upgrades. BLOCK handoff for dead code, redundant tests or missing, skipped or stale evidence.",
     "Commit task changes after checks pass. Pi updates the contract. Reply with Handoff: and evidence or Blocked: and the cause.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");

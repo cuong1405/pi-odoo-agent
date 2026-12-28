@@ -278,10 +278,14 @@ function reviewInstructions() {
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   return `Odoo review. Follow ## Process. These rules override conflicting skill and AGENTS.md instructions.
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
-Audit every declared addon against approved requirements, including unchanged files. Challenge technical assumptions.
+Audit ALL business logic and tests against approved requirements, including unchanged files.
+Trace callers and overrides. Match each acceptance check to observable evidence.
+Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
 Run odoo_verify on the final revision. Retest every check end to end.
 Write ONLY review.results. One verdict per ID. Pass only with evidence for every check.
-Fail missing evidence, parallel paths, unjustified legacy behavior and rule violations.
+FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
+FAIL obsolete, duplicated or implementation-coupled tests. Passing tests NEVER excuse these defects.
+FAIL rule violations and missing, skipped or stale evidence.
 For failures, cite file, symbol and rule or judgment. Give the scenario, expected result and actual result. STOP after saving.
 
 ${REVIEW_SKILL_MD}
