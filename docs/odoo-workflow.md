@@ -337,7 +337,15 @@ Deliver the rewrite one assigned outcome at a time. Remove superseded paths
 as each replacement lands. Review the final addon against the requirements
 and applicable rules, including behavior retained from the old implementation.
 
-Saving the plan clears planning history. Each assignment contains one outcome,
+Planning stays active across contract saves, tool calls and compaction.
+Ask for missing information and wait. A question leaves planning active,
+even after saving a draft. After all edits, reread the contract and verify
+the requested changes. Reply with exactly `PLAN_READY` to finish. Pi checks
+the saved contract at settlement before starting the next phase. Queued
+messages take priority over dispatch. A failed contract edit requires a successful save before
+dispatch. Interruptions leave planning active.
+
+Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure
 for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
 sections. Pi lists the affected paths in `task-resume` and supplies the assigned

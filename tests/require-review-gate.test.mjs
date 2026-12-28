@@ -187,8 +187,10 @@ async function harness(t, {
             content: [{ type: "text", text: fail ? "Read failed" : readFileSync(target, "utf8") }],
         });
     };
-    h.finish = async (outcome = "completed") => {
-        const decision = await h.emit("agent_before_settle", { outcome, entries: [] });
+    h.finish = async (outcome = "completed", reply = "PLAN_READY", pendingMessages = []) => {
+        const assistant = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: reply }] };
+        const context = { contextMessages: [assistant], pendingMessages };
+        const decision = await h.emit("agent_before_settle", { outcome, entries: [], context });
         h.decisions.push(decision);
         if (decision?.continue) h.messages.push(...decision.entries.filter(entry => entry.type === "custom_message"));
         else await h.emit("agent_settled", { aborted: outcome !== "completed" });
@@ -207,7 +209,7 @@ async function harness(t, {
         return decision;
     };
     h.implement = async () => {
-        await h.turn();
+        await h.finish();
         let step;
         for (const row of task.requirements) {
             step = await h.turn("Handoff: fixture outcome " + row.id);
@@ -238,6 +240,8 @@ test("planning survives steering, failed saves and reload until the contract is 
         const messages = [{ role: "system", timestamp: 1, content: "", sections: { project_context: "AGENTS.md workspace" } }];
         const rendered = getCurrentSystemPrompt((await h.emit("context_with_system", { messages })).messages);
         assert.match(rendered, /^Odoo planning/);
+        assert.match(rendered, /ONLY the task requirements contract/);
+        assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*exactly PLAN_READY and STOP/);
         assert.equal(rendered.match(/\| Guideline \| Read it when/g).length, 2);
         assert.ok(rendered.indexOf("odoo-web-guidelines/SKILL.md") < rendered.indexOf("AGENTS.md workspace"));
         assert.doesNotMatch(rendered, /Routes are methods/);
@@ -275,23 +279,73 @@ test("planning survives steering, failed saves and reload until the contract is 
     await blocked("write", { path: link, content: JSON.stringify(h.task) });
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await blocked("write", { path: addon, content: "pass" });
-    assert.match((await h.turn("", [{}])).entries[1].content, /Requirement #1/);
+    assert.equal(await h.turn("", [{}]), undefined);
+    await planningPrompt();
+    assert.match((await h.finish()).entries[1].content, /Requirement #1/);
     assert.equal(await h.write(addon, "pass"), undefined);
+});
+
+test("planning accepts multiple edits and dispatches only the final scope at settlement", async t => {
+    const h = await harness(t, { planning: true });
+    assert.equal(await h.turn("", [{}]), undefined);
+    assert.equal(await h.editPlan("models/library_loan.py", "controllers/main.py"), undefined);
+    assert.equal(await h.turn("", [{}]), undefined);
+    assert.equal(await h.editPlan(pythonRules[2], controllerRule), undefined);
+    assert.equal(await h.turn("Plan ready"), undefined);
+    await h.emit("session_compact");
+    assert.match(h.messages.at(-1).content, /Planning only[\s\S]*exactly PLAN_READY and STOP/);
+    assert.equal(await h.finish("aborted"), undefined);
+    await h.reload();
+    assert.equal(await h.turn("", [{}]), undefined);
+    const step = await h.finish();
+    assert.match(step.entries[1].content, /controllers\/main.py/);
+    const result = await h.emit("context_with_system", { messages: [] });
+    assert.ok(result.messages[0].sections.odoo_assignment.includes(controllerRule));
+    assert.equal(await h.finish(), undefined);
+});
+
+test("clarifications after a valid save keep planning active until explicit completion", async t => {
+    const h = await harness(t, { planning: true });
+    for (const reply of ["Which roles can edit?", "Please confirm the roles.", "PLAN_READY\nOne more question", ""]) {
+        assert.equal(await h.finish("completed", reply), undefined);
+    }
+    const answer = { role: "user", content: "Only managers" };
+    assert.equal(await h.finish("completed", "PLAN_READY", [answer]), undefined);
+    await h.reload(false);
+    await h.emit("before_agent_start", { messageType: "user", prompt: answer.content });
+    const prompt = await h.emit("context_with_system", { messages: [] });
+    assert.match(prompt.messages[0].sections.odoo_assignment, /Ask the user and STOP/);
+    assert.match(await h.write(path.join(h.repo, "models/loan.py"), "pass"), /Planning only/);
+    assert.equal(await h.editPlan("Portal users cannot edit", "Only managers can edit"), undefined);
+    const step = await h.finish("completed", "PLAN_READY");
+    assert.match(step.entries[1].content, /Only managers can edit/);
+});
+
+test("failed planning edits prevent dispatch of an earlier partial save", async t => {
+    const h = await harness(t, { planning: true });
+    assert.match(await h.write(h.file, "{"), /requirements JSON/);
+    assert.equal(await h.finish(), undefined);
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    await h.write(h.file, JSON.stringify(h.task), true);
+    assert.equal(await h.finish(), undefined);
+    assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
+    assert.equal((await h.finish()).entries[1].customType, "task-resume");
 });
 
 test("a results-only review needs no guideline or file inventory", async t => {
     const h = await harness(t);
     const request = h.messages.at(-1).content;
-    assert.match(request, /^Read AGENTS\.md\. Follow the system review instructions/);
+    assert.ok(request.includes(`Read AGENTS.md and the full contract at ${h.file}`));
     const stale = [{ role: "system", content: "", sections: { odoo_assignment: "old tables", preamble: "Pi" } }];
     const review = await h.emit("context_with_system", { messages: stale });
     assert.equal(review.messages[0].sections.preamble, "Pi");
     assert.ok(review.messages[0].sections.odoo_assignment.includes(reviewText));
     assert.doesNotMatch(review.messages[0].sections.odoo_assignment, /old tables|\| Guideline \| Read it when/);
-    assert.match(request, /business scope.*technical assumptions/);
-    assert.match(request, /odoo_verify.*end to end/);
-    assert.ok(request.includes(`Record all findings in review.results in ${h.file}.`));
-    assert.match(request, /Default to passes: false.*passes: true only with evidence of the required business outcome/);
+    const instructions = review.messages[0].sections.odoo_assignment;
+    assert.match(instructions, /NEVER fix code.*skip stable policy and upstream sibling checks/);
+    assert.match(instructions, /odoo_verify.*end to end/);
+    assert.match(instructions, /Write ONLY review.results.*One verdict per ID.*evidence for every check/);
+    assert.doesNotMatch(request, /odoo_verify|review\.results/);
     await h.saveReview({ results: h.review().results });
     await h.finish();
     assert.equal(h.state().status, "complete");
@@ -655,7 +709,7 @@ test("an injected contract write can update the baseline before upgrade and veri
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     const updated = { ...h.task, changes: ["Installed baseline", "Verified CRM registry"] };
     assert.equal(await h.write(h.file, JSON.stringify(updated)), undefined);
-    await h.turn();
+    await h.finish();
     await h.write(path.join(h.repo, "__manifest__.py"), "{}");
     const calls = [];
     h.exec = (_cmd, args) => {
@@ -685,7 +739,7 @@ test("an injected edit can revise commitments once and cannot switch the target"
     const revised = structuredClone(h.task);
     revised.requirements[0].description = "Show the refusal to the portal user.";
     assert.equal(await h.editPlan(h.task.requirements[0].description, revised.requirements[0].description), undefined);
-    await h.turn();
+    await h.finish();
     const accepted = digest();
     assert.notEqual(accepted, before);
     await h.scriptPlan(h.task);
@@ -703,7 +757,7 @@ test("a stale or failed revision requires a successful contract save under the i
     const h = await harness(t, { planning: true });
     const revised = { ...h.task, task: "New user request" };
     const before = h.entries.at(-1).data.plan.digest;
-    await h.turn();
+    await h.finish();
     await h.scriptPlan(revised);
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
@@ -723,6 +777,7 @@ test("a stale or failed revision requires a successful contract save under the i
 
 test("new checks and requirements survive revision, compaction and reload and need final evidence", async t => {
     const h = await harness(t, { planning: true });
+    await h.finish();
     const extra = { ...h.task.requirements[0], id: "2", description: "Batch send skips leads without a user ID." };
     h.task.requirements.push(extra);
     h.task.requirements[0].checks.push("Verify the original values are preserved.");
@@ -732,7 +787,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.emit("session_compact");
     assert.equal(h.messages.at(-1).customType, "task-resume");
-    assert.match(h.messages.at(-1).content, /Implement only this business outcome/);
+    assert.match(h.messages.at(-1).content, /Requirement #1/);
     await h.reload();
     for (const remove of [
         plan => plan.requirements.pop(),
@@ -759,6 +814,7 @@ test("new checks and requirements survive revision, compaction and reload and ne
 
 test("adaptive writes protect the contract against replacement and mixed edits", async t => {
     const h = await harness(t, { planning: true });
+    await h.finish();
     for (const change of [
         plan => plan.task = "Different objective",
         plan => plan.base.branch = "other",
@@ -786,6 +842,7 @@ test("adaptive writes protect the contract against replacement and mixed edits",
 
 test("overlapping plan edits cannot overwrite a newly accepted check", async t => {
     const h = await harness(t, { planning: true });
+    await h.finish();
     const checks = h.task.requirements[0].checks;
     const proposed = ["Check the invoice.", "Check the receipt."];
     const attempts = await Promise.all(proposed.map(check =>
@@ -799,7 +856,7 @@ test("overlapping plan edits cannot overwrite a newly accepted check", async t =
 
 test("failed writes do not bind a revision and script additions get the same protection", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     assert.equal(await h.write(path.join(h.repo, "__manifest__.py"), "{}"), undefined);
     const updated = structuredClone(h.task);
     updated.requirements[0].checks.push("Reopen the form to check persisted values.");
@@ -858,7 +915,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     const h = await harness(t, { planning: true, configureTask(task) {
         task.addons = ["fs_attachment", "fs_storage"].map(name => path.join(task.addons[0], name));
     } });
-    await h.turn();
+    await h.finish();
     const { addons } = h.task;
     const database = "test_fs_attachment";
     const reviewedFiles = [];
@@ -916,7 +973,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
 
 test("managed tasks allow scratch writes and edits without opening paths outside /tmp", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     const file = path.join(h.root, "scratch", "update_req.py");
     assert.equal(await h.write(file, "# temporary script"), undefined);
     await h.finish();
@@ -988,6 +1045,7 @@ test("an in-scope discovery proceeds through verification and review without an 
 
 test("technical plans can change across reloads while business checks stay pinned", async t => {
     const h = await harness(t, { planning: true });
+    await h.finish();
     h.task.changes.push("1: Test the denied write via the ORM.");
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     await h.reload();
@@ -1027,7 +1085,7 @@ test("a mention cannot start a new contract and a failed planning write can be r
     assert.equal(await h.write(h.file, content), undefined);
     assert.equal(h.entries.at(-1).data.plan.file, h.file);
     await h.finish();
-    assert.match(h.messages.at(-1).content, /Implement only this business outcome/);
+    assert.match(h.messages.at(-1).content, /Requirement #1/);
 });
 
 test("injected steering revises an open plan and starts a new review without a manual skill read", async t => {
@@ -1086,7 +1144,7 @@ for (const origin of ["review finding", "verification failure"]) {
 
 test("plain follow-ups resume a blocked assignment across reload without redispatch or revision rights", async t => {
     const h = await harness(t, { planning: true, count: 2 });
-    await h.turn();
+    await h.finish();
     await h.turn("Blocked: stale finding");
     await h.finish();
     await h.reload(false);
@@ -1094,7 +1152,7 @@ test("plain follow-ups resume a blocked assignment across reload without redispa
         h.entries.push({ type: "message", message: { role: "user", content: prompt } });
         await h.emit("before_agent_start", { messageType: "user", prompt });
         await h.emit("message_start", { message: { role: "user", content: prompt } });
-        assert.match(h.rules.odoo_workflow, /Per requirement/);
+        assert.match(h.rules.odoo_workflow, /absolute addon directories/);
         assert.equal((await h.emit("tool_call", { toolName: "odoo_verify", input: {} })).block, true);
         assert.match(await h.write(h.file, JSON.stringify({ ...h.task, task: "Different task" })), /Keep contract field task/);
         assert.equal(await h.turn("", [{}]), undefined);
@@ -1102,13 +1160,13 @@ test("plain follow-ups resume a blocked assignment across reload without redispa
     }
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "auto-recover" } });
-    assert.match(h.rules.odoo_workflow, /Per requirement/);
+    assert.match(h.rules.odoo_workflow, /absolute addon directories/);
     assert.match((await h.turn("Handoff: existing behavior confirmed")).entries[1].content, /Requirement #2/);
 });
 
 test("reinjection alone does not compact a pending assignment", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.turn("", [{}]), undefined);
     assert.equal(await h.finish(), undefined);
@@ -1475,7 +1533,7 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
         }
         for (const [file, content] of Object.entries(storage)) files["storage/" + file] = content;
     }
-    assert.equal((await h.turn()).entries[1].customType, "task-resume");
+    assert.equal((await h.finish()).entries[1].customType, "task-resume");
     for (const [file, content] of Object.entries(files)) {
         assert.equal(await h.write(path.join(h.repo, file), content), undefined);
     }
@@ -1619,7 +1677,7 @@ test("fresh review drops implementation history once and keeps follow-up context
 
 test("a full context without a commit never triggers a managed checkpoint", async t => {
     const h = await harness(t, { planning: true, contextTokens: 524_288, contextWindow: 524_288 });
-    await h.turn();
+    await h.finish();
     h.messages.length = 0;
     const turn = toolBoundary(h);
     await h.emit("tool_call", { toolName: "bash", toolCallId: "status", input: { command: "git status" } });
@@ -1664,9 +1722,9 @@ test("assignment formats business fields and omits unrelated or empty sections",
         task.requirements[1].source = "Original planning context.";
         task.requirements[1].scope = [{ area: "views/form.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
     } });
-    const first = (await h.turn()).entries[1].content;
-    assert.equal(first.split("\n")[0], `Read AGENTS.md, the full contract at ${h.file} and required skills. Check Git, source and logs. Assess the entire addon before editing.`);
-    assert.match(first, /Rewrite the whole custom addon across assignments/);
+    const first = (await h.finish()).entries[1].content;
+    assert.equal(first.split("\n")[0], `Read AGENTS.md, the full contract at ${h.file} and required skills. Check Git, source and logs.`);
+    assert.doesNotMatch(first, /Replace obsolete code|Run focused tests/);
     assert.ok(first.includes("Requirement #1 (MUST): " + h.task.requirements[0].description));
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
@@ -1698,7 +1756,7 @@ test("planning, commits and corrections isolate each outcome and keep only the l
         assert.doesNotMatch(message.content, /review-gate|odoo-review|odoo_verify/);
         return message.content;
     };
-    check(await h.turn("", [{}]), 1);
+    check(await h.finish(), 1);
     assert.equal(await h.turn("Blocked: missing registry"), undefined);
     assert.equal(await h.finish(), undefined);
     assert.match((await h.turn("Handoff: ")).entries[0].content, /Handoff:/);
@@ -1740,7 +1798,7 @@ test("planning, commits and corrections isolate each outcome and keep only the l
 
 test("one plain handoff advances verified work without a commit", async t => {
     const h = await harness(t, { planning: true, count: 2 });
-    const prompt = (await h.turn()).entries[1].content;
+    const prompt = (await h.finish()).entries[1].content;
     assert.match(prompt, /Handoff:/);
     assert.match(prompt, /Blocked:/);
     assert.doesNotMatch(prompt, /Verified:|JSON/);
@@ -1759,7 +1817,7 @@ test("one plain handoff advances verified work without a commit", async t => {
 
 test("oversized verification requests a shorter reply without requiring a commit", async t => {
     const h = await harness(t, { planning: true, count: 2 });
-    await h.turn();
+    await h.finish();
     const retry = await h.turn("Handoff: first line\n" + "x".repeat(990));
     assert.equal(retry?.continue, true);
     assert.match(retry.entries[0].content, /1001.*1000/);
@@ -1768,7 +1826,7 @@ test("oversized verification requests a shorter reply without requiring a commit
 
 test("a bare commit waits for evidence across reload and technical revisions keep the cursor", async t => {
     const h = await harness(t, { planning: true, count: 2 });
-    await h.turn();
+    await h.finish();
     await h.write(path.join(h.repo, "loan.py"), "pass");
     await h.emit("tool_call", { toolName: "bash", input: { command: "git commit" } });
     execFileSync("git", ["-C", h.repo, "add", "."]);
@@ -1819,7 +1877,7 @@ test("the gate rejects superseded fields and does not require a commit plan", as
 
 test("script corrections to progress cannot strand the gate on an earlier feature", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     h.task.changes = ["Verified, pending hash"];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     const digest = h.entries.at(-1).data.plan.digest;
@@ -1905,7 +1963,7 @@ test("migration requires a contract and separates long addon names", async t => 
             names.push(JSON.parse(args.at(-3)).database);
             return { code: 0, stdout: "OK" };
         };
-        await h.turn();
+        await h.finish();
         await h.tools.odoo_migration({ addons: h.task.addons, action: "upgrade" });
     }
     assert.equal(names.length, 2);
@@ -1915,7 +1973,7 @@ test("migration requires a contract and separates long addon names", async t => 
 
 test("implementation keeps the workspace and review skill available without final verdict instructions", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     const { buildSystemPromptSections } = await import(new URL("./core/system-prompt.js", agent));
     const system = {
         role: "system", content: "", toolsAdded: [{ name: "odoo_test" }, { name: "odoo_verify" }],
@@ -1956,7 +2014,7 @@ test("implementation keeps the workspace and review skill available without fina
 
 test("scripts cannot prefill results during implementation, even on failure", async t => {
     const h = await harness(t, { planning: true });
-    await h.turn();
+    await h.finish();
     for (const failed of [false, true]) {
         const next = { ...h.task, changes: ["Saved progress"], review: h.review() };
         await h.scriptPlan(next, failed);
@@ -2017,11 +2075,14 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const { getCurrentSystemPrompt } = await import(new URL("./utils/transcript.js", ai));
     const input = [{ role: "system", timestamp: 1, content: "", sections: { preamble: "Pi", project_context: "AGENTS.md workspace" } }];
     const project = async (messages) => (await h.emit("context_with_system", { messages }))?.messages ?? messages;
-    assert.doesNotMatch(getCurrentSystemPrompt(await project(input)), /Mandatory rules/);
-    await h.turn();
+    assert.doesNotMatch(getCurrentSystemPrompt(await project(input)), /Odoo implementation/);
+    await h.finish();
     const first = await project(input);
     const rendered = getCurrentSystemPrompt(first);
-    assert.match(rendered, /^Mandatory rules/);
+    assert.match(rendered, /^Odoo implementation/);
+    assert.match(rendered, /Implement ONLY the assigned outcome.*Replace obsolete code and tests/);
+    assert.match(rendered, /Run focused tests after the final edit/);
+    assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
     assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));
     assert.doesNotMatch(rendered, /## Record conventions|Read it when|Odoo planning/);
@@ -2037,10 +2098,10 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     await h.turn("Handoff: form verified");
     const review = await project(next);
     const prompt = getCurrentSystemPrompt(review);
-    assert.match(prompt, /^Mandatory Odoo review/);
+    assert.match(prompt, /^Odoo review/);
     assert.ok(prompt.includes(reviewText));
     assert.ok(prompt.indexOf(reviewText) < prompt.indexOf("AGENTS.md workspace"));
-    assert.doesNotMatch(prompt, /\| Guideline \| Read it when|Mandatory rules for the current Odoo assignment/);
+    assert.doesNotMatch(prompt, /\| Guideline \| Read it when|Odoo implementation/);
     assert.equal(getCurrentSystemPrompt(await project(review)), prompt);
     assert.equal(getCurrentSystemPrompt(await project(input)), prompt);
     const failed = h.review();

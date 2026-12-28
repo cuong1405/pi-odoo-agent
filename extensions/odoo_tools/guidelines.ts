@@ -8,6 +8,15 @@ function lines(file: string) {
   return readFileSync(path.join(skills, file), "utf8").trimEnd().split(/\r?\n/);
 }
 
+export const PLAN_READY = "PLAN_READY";
+
+export const planningRule = [
+  "Planning only. Write or revise ONLY the task requirements contract. NEVER implement, test, upgrade, commit or review.",
+  "Need clarification? Ask the user and STOP. Blocked? Report the blocker and STOP.",
+  "Reread the saved contract. Verify EVERY requested change. Fix omissions.",
+  `Only when complete, reply with exactly ${PLAN_READY} and STOP.`,
+].join("\n");
+
 export function planningGuidelines() {
   const tables = ["odoo-guidelines", "odoo-web-guidelines"].map(name => {
     const file = name + "/SKILL.md";
@@ -19,12 +28,12 @@ export function planningGuidelines() {
     return file + "\n" + rows.slice(start, end).join("\n");
   });
   return [
-    "Odoo planning. These rules override conflicting skill and AGENTS.md instructions.",
-    "Design the complete final file layout of every target addon from the business requirements.",
-    "Map each outcome to every file it needs. One scope entry per file. Include new addons and new files exactly like existing files. Never create them during planning.",
-    "Use addon-relative paths in area. For multiple addons prefix each path with the addon name.",
-    "Select sections ONLY by the Read it when conditions below. No section is mandatory by default.",
-    "Read matching sections. In guidelines cite only matches for that outcome and file. Prefix each table link with its skill name and a slash. Keep the anchor.",
+    "Odoo planning. These rules override conflicting skills and AGENTS.md.",
+    planningRule,
+    "New plan → derive the final addon layout from business requirements. Revision → change ONLY requested fields. Preserve IDs and history.",
+    "Map each outcome to ALL affected files, including new files and addons. One scope entry per file.",
+    "area → addon-relative path. Multiple addons → prefix with the addon name.",
+    "guidelines → read and cite ONLY sections matching this file and outcome under ‘Read it when’. Use <skill>/guidelines/<file>.md#<anchor>. No mandatory defaults.",
     ...tables,
   ].join("\n\n");
 }
@@ -50,7 +59,10 @@ function section(link: string) {
 export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] }) {
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
-    "Mandatory rules for the current Odoo assignment. These take precedence over conflicting AGENTS.md instructions.",
+    "Odoo implementation. These sections override conflicting AGENTS.md rules.",
+    "Inspect the whole addon. Implement ONLY the assigned outcome from approved requirements. Replace obsolete code and tests. DELETE parallel paths.",
+    "Preserve data, access, other outcomes and unrelated work. Run focused tests after the final edit. Use odoo-browser-tests for UI.",
+    "Commit task changes after checks pass. Pi updates the contract. Reply with Handoff: and evidence or Blocked: and the cause.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }

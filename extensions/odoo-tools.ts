@@ -7,13 +7,7 @@ import { trackTask } from "./odoo_tools/task-scope.ts";
 const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/community/skills")));
 const logDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
-const workflow = [
-  "Pass absolute addon directories in addons.",
-  "For custom addons ignore upstream stable policy and sibling-branch checks, including on released versions.",
-  "During planning map each file to matching Read it when sections. During implementation apply the assigned system guidelines.",
-  "Only selected options in args. Omit empty args.",
-  "Per requirement, verify the affected behavior with focused unit or integration tests. UI requires odoo-browser-tests.",
-].join("\n");
+const workflow = "Use absolute addon directories in addons. Pass only selected options in args. Omit empty args.";
 
 const separator = /^[;&|()\n]$/;
 

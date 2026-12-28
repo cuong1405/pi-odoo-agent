@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { assignmentGuidelines, planningGuidelines } from "./odoo_tools/guidelines.ts";
+import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -38,8 +38,7 @@ function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
 }
 
-const PLANNING_RULE = `Planning only. Inspect read-only. `
-  + `Write or edit only ${LOG_DIR}/<task>_requirements.json.`;
+const PLANNING_RULE = `${planningRule}\nWrite or edit only ${LOG_DIR}/<task>_requirements.json.`;
 
 // Scratch files are allowed even during review. A checkout under /tmp
 // still follows addon scope. Reject dangling links that canonical() cannot resolve.
@@ -277,21 +276,20 @@ function resultIndex(review: Review) {
 function reviewInstructions() {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
-  return `Mandatory Odoo review. Follow the full Process below. These instructions take precedence over conflicting AGENTS.md instructions.
-For custom addons, NEVER apply stable policy or check upstream sibling branches. This exception overrides the skill.
-Resolve relative links from ${REVIEW_SKILL_MD}.
+  return `Odoo review. Follow ## Process. These rules override conflicting skill and AGENTS.md instructions.
+NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
+Audit every declared addon against approved requirements, including unchanged files. Challenge technical assumptions.
+Run odoo_verify on the final revision. Retest every check end to end.
+Write ONLY review.results. One verdict per ID. Pass only with evidence for every check.
+Fail missing evidence, parallel paths, unjustified legacy behavior and rule violations.
+For failures, cite file, symbol and rule or judgment. Give the scenario, expected result and actual result. STOP after saving.
 
+${REVIEW_SKILL_MD}
 ${skill}`;
 }
 
 function reviewRequest(requirementsFile: string): string {
-  return `Read AGENTS.md. Follow the system review instructions for every addon in ${requirementsFile}.
-Enforce business scope. Challenge technical assumptions.
-For custom addons, audit the whole rewrite against the approved business requirements. Inspect unchanged files too.
-Fail affected outcomes for parallel legacy paths, unjustified retained behavior, or guideline violations. Cite the rule, file and symbol. Verify the final revision after all edits.
-Run odoo_verify. Retest every check end to end.
-Record all findings in review.results in ${requirementsFile}. One verdict per ID. Failures need scenario, expected, actual. Never fix code. Stop.
-Default to passes: false. Set passes: true only with evidence of the required business outcome. Any gap fails the ID.`;
+  return `Read AGENTS.md and the full contract at ${requirementsFile}. Follow the system review instructions.`;
 }
 
 function list(items: string[], cap = 25): string {
@@ -335,7 +333,7 @@ const nextSteps = (steps: string[]) =>
 
 const HANDOFF_MAX_LENGTH = 1000;
 const HANDOFF_FORMAT =
-  "Reply with one line:\n" +
+  "Reply with ONE of these lines.\n" +
   `Handoff: <outcome + evidence, max ${HANDOFF_MAX_LENGTH} characters>\n` +
   "Blocked: <unresolved check and cause>";
 
@@ -450,13 +448,13 @@ export default function (pi: ExtensionAPI) {
       dispatch = true;
       resetReview();
     }
-    if (trackRequirementsWrites && work.pending.length) dispatch = true;
+    // A save makes the plan eligible for dispatch. Keep planning through all tool turns.
+    if (trackRequirementsWrites) dispatch = true;
     requirementsTouched = true;
     plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
     acceptedPlan = current;
     lastPlanRevision = fileRevision(file);
     if (task.status === "reopened") task = { ...task, file };
-    clearSkillInvocation();
   };
 
   // A shell command can bypass edit/write previews. Recover from the gate's
@@ -641,6 +639,11 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
+    // A failed follow-up edit must not launch the earlier, partial plan.
+    if (trackRequirementsWrites && dispatch) {
+      dispatch = false;
+      persist();
+    }
     syncPlan();
     const beforePreview = plan;
     try {
@@ -811,7 +814,24 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (!inTask() || task.status === "complete") return undefined;
-    if (trackRequirementsWrites) return;
+    if (trackRequirementsWrites) {
+      if (event.outcome !== "completed" || ctx.signal?.aborted || !dispatch || plannedWrites.size || !plan || !work) return;
+      // Questions also end successfully. Only a standalone final signal releases the plan.
+      const last = event.context.contextMessages.at(-1);
+      if (event.continue || event.context.pendingMessages.length || last?.role !== "assistant" || last.stopReason !== "stop") return;
+      const reply = last.content.map(part => part.type === "text" ? part.text : "").join("").trim();
+      if (reply !== PLAN_READY) return;
+      const saved = readPlan(plan.file);
+      if (!acceptedPlan || !saved || contractDigest(saved) !== plan.digest) {
+        ctx.ui?.notify?.("Planning paused. Repair and save the contract before implementation.", "warning");
+        return;
+      }
+      if (work.pending.length) return assign(event.entries);
+      dispatch = false;
+      const review = startReview(event.entries, plan.file);
+      persist();
+      return review;
+    }
     if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
     if (event.outcome !== "completed") return undefined; // errors/aborts are hard exits (provider errors: auto-recover.ts)
@@ -912,10 +932,7 @@ export default function (pi: ExtensionAPI) {
     const failure = finding && assignmentEvidence(finding.evidence);
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
-      `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs. Assess the entire addon before editing.`,
-      "Rewrite the whole custom addon across assignments. Derive behavior solely from approved business requirements.",
-      "Implement only this business outcome in this assignment. Replace its old paths and tests in place. Never append a parallel implementation or minimize the diff for its own sake.",
-      "Preserve other outcomes, data, access and unrelated work. Retest the final revision.",
+      `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs.`,
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       ...row.scope.map(({ area }) => "Area: " + area),
@@ -923,7 +940,6 @@ export default function (pi: ExtensionAPI) {
       numbered(row.checks),
       failure && "Observed failure: " + failure,
       handoff && "Previous handoff (verify): " + handoff,
-      "Run focused checks. Commit task changes. Pi updates the contract.",
       HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");
   };
