@@ -40,14 +40,12 @@ to refresh only skills on an existing installation.
 During planning, map each affected file to the matching “Read it when” rows
 in the addon and web indexes. Use one addon-relative path per `area`, such
 as `controllers/main.py`. Prefix the addon name when declaring multiple
-addons. Cite the architecture section on the owning area of each requirement. Use exact references such as
+addons. Use exact references such as
 `odoo-guidelines/guidelines/controllers.md#controllers`.
 
-The gate checks the full proposed contract before accepting it, including
-partial edits. It matches file paths, existing source and selected requirement
-patterns. Each area must carry its own matching citations. The error lists
-missing paths and anchors by requirement and area. Check the tables manually
-for planned behavior that cannot be inferred from the current source.
+The gate validates area paths and indexed references on writes and partial
+edits. Only sections explicitly cited in the active requirement's scope are
+injected. Repeated references appear once. No section is mandatory by default.
 
 On each implementation request Pi puts the active requirement's indexed
 section text first in the structured system prompt, ahead of AGENTS.md.

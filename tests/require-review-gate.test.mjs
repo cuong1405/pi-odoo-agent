@@ -2004,23 +2004,20 @@ test("a correction commit survives shell verdict edits and proceeds to a fresh r
 test("planning checks each area on writes and full previews of partial edits", async t => {
     const h = await harness(t, { beforeContract: true });
     const row = h.task.requirements[0];
-    row.scope[0].guidelines.push(controllerRule);
-    row.scope.push({ area: "controllers/main.py", guidelines: [...pythonRules] });
-    const missing = await h.write(h.file, JSON.stringify(h.task));
-    assert.match(missing, /1 \/ controllers\/main.py requires .*controllers.md#controllers/);
+    row.scope.push({ area: "controllers/main.py", guidelines: [controllerRule + "-bogus"] });
+    assert.match(await h.write(h.file, JSON.stringify(h.task)), /unknown guideline/);
     assert.equal(existsSync(h.file), false);
-    row.scope[1].guidelines.push(controllerRule);
-    row.scope[0].guidelines.pop();
+    row.scope[1].guidelines = [controllerRule];
     assert.equal(await h.write(h.file, JSON.stringify(h.task)), undefined);
     assert.match(await h.editPlan(controllerRule, controllerRule + "-bogus"), /unknown guideline/);
-    assert.match(await h.editPlan(controllerRule, testRule), /controllers.md#controllers/);
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+    assert.equal(await h.editPlan(controllerRule, testRule), undefined);
 });
 
 test("assigned rules lead the rendered prompt and rotate across handoff, reload and review", async t => {
     const h = await harness(t, { count: 2, planning: true, configureTask(task) {
-        task.requirements[0].scope = [{ area: "controllers/main.py", guidelines: [...pythonRules, controllerRule] }];
-        task.requirements[1].scope = [{ area: "views/loan.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
+        task.requirements[0].scope = [{ area: "controllers/main.py", guidelines: [controllerRule] }];
+        task.requirements[1].scope = [{ area: "views/loan.xml", guidelines: [viewRule] }];
     } });
     const { getCurrentSystemPrompt } = await import(new URL("./utils/transcript.js", ai));
     const input = [{ role: "system", timestamp: 1, content: "", sections: { preamble: "Pi", project_context: "AGENTS.md workspace" } }];
@@ -2039,7 +2036,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.equal(getCurrentSystemPrompt(await project(input)), rendered);
     await h.turn("Handoff: controller verified");
     const next = await project(first);
-    assert.match(getCurrentSystemPrompt(next), /## Record conventions/);
+    assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
+    assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
     assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
     await h.turn("Handoff: form verified");
     assert.equal(getCurrentSystemPrompt(await project(next)), getCurrentSystemPrompt(input));

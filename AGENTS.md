@@ -33,8 +33,8 @@ Exercise real entry points. Preserve positive, negative, access and boundary cas
 ## PLANNING
 
 - Only on request. Exclude implementation choices from business requirements.
-- Read “Read it when” tables and matching sections. Check planned behavior, new files and triggers Pi misses.
-- One addon-relative file per area. Prefix addon name for multiple addons. Cite exact skill-relative paths and anchors per area. Cite architecture on each outcome's owning area.
+- Read “Read it when” tables and matching sections. Cite only sections relevant to the assigned outcome.
+- One addon-relative file per area. Prefix addon name for multiple addons. Cite exact skill-relative paths and anchors per area.
 
 ## MANDATORY SKILLS
 

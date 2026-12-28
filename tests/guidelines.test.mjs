@@ -24,83 +24,20 @@ const source = withTaskScope(stripTypeScriptTypes(readFileSync("extensions/odoo-
 );
 const {
   default: guard,
-  triggers,
   loadIndex,
   validateGuidelines,
   assignmentGuidelines,
 } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 const table = loadIndex();
 
-// Each row has an independent positive example. Compare their union with the
-// Markdown links so a new condition cannot silently ship without a detector.
-const cases = [
-  ["module-structure-and-file-naming", "models/new.py", "", true],
-  ["manifest", "__manifest__.py"],
-  ["imports", "demo.py", "import os"],
-  ["naming-and-model-layout", "models/loan.py", "class Loan(models.Model):"],
-  ["translate-only-static-literals", "wizard.py", "raise UserError(_('Denied'))"],
-  ["recordsets-domains-and-context", "loan.py", "books.with_context(active_test=False)"],
-  ["computes-onchange-and-constraints", "loan.py", "@api.depends('amount')"],
-  ["end-_order-on-a-unique-field", "loan.py", "_order = 'amount, id'"],
-  ["methods-and-extension-points", "loan.py", "def _prepare_values(self):"],
-  ["set-a-state-never-flip-it", "views/book.xml", '<button name="action_publish"/>'],
-  ["transactions-and-exceptions", "loan.py", "with self.env.cr.savepoint():"],
-  ["fields", "loan.py", "name = fields.Char()"],
-  ["controllers", "controllers/portal.py"],
-  ["views-actions-and-data-records", "data/example.xml"],
-  ["anchor-view-inheritance-on-names-never-on-position", "views/book.xml", '<field name="inherit_id"/>'],
-  ["qweb-pdf-reports", "report/book.xml"],
-  ["access-rights", "security/ir.model.access.csv"],
-  ["batch-orm-calls", "loan.py", "for rec in self:\n  rec.search_count([])"],
-  ["use-search_fetch-when-the-domain-and-the-rules-are-simple", "loan.py", "books.search([]).mapped('name')"],
-  ["do-not-read-an-x2many-that-grows-without-bound", "loan.py", "book.message_ids"],
-  ["performance-conventions", "loan.py", "records.filtered('active')"],
-  ["tests", "tests/test_book.py"],
-  ["freeze-the-cursor-time-with-mock_datetime_and_now", "tests/test_book.py", "book.write_date"],
-  ["check-a-json-rpc-call-by-its-result-never-by-its-status", "tests/test_book.py", "self.url_open('/')"],
-  ["run-the-postcommit-hooks-a-test-depends-on", "tests/test_book.py", "cr.postcommit.run()"],
-  ["clear-the-cache-before-acting-as-a-restricted-user", "tests/test_book.py", "book.with_user(portal)"],
-  ["plain-ascii-punctuation-in-comments-and-messages", "loan.py", "# Compute tax"],
-  ["comment-a-deviation-the-requirements-force", "loan.py", "# workaround for caller"],
-  ["organize-files-by-feature-not-by-type", "static/src/loan.xml", "", true],
-  ["end-a-sort-comparator-on-a-unique-key", "static/src/book.js", "rows.toSorted(compare)"],
-  ["batch-rpcs", "static/src/book.js", "for (const row of rows) await this.orm.read(row)"],
-  ["give-every-icon-roleimg-and-a-label-or-aria-hidden", "static/src/book.xml", '<i class="fa fa-check"/>'],
-  ["avoid-getters", "static/src/book.js", "get total() {"],
-  ["avoid-patching-javascript-code", "static/src/book.js", "patch(Book.prototype, {})"],
-  ["use-window-members-directly-not-the-browser-object", "static/src/book.js", "browser.setTimeout(fn)"],
-  ["use-the-owl-3-hooks-not-the-owl-2-compatibility-ones", "static/src/book.js", "useEffect(fn)"],
-  ["order-concurrent-calls-with-the-concurrency-helpers", "static/src/book.js", "load().then(fn)"],
-  ["javascript-formatting", "static/src/book.js"],
-  ["pair-every-absence-check-with-a-positive-one", "static/tests/book.test.js", "expect('.x').not.toBeVisible()"],
-  ["freeze-the-time-when-a-test-meets-a-timer", "static/tests/book.test.js", "await advanceTime(20)"],
-  ["scss-and-css", "static/src/book.scss"],
-  ["assets", "static/lib/foo/a.js"],
-];
-
-for (const [key, file, code = "", creating = false] of cases) {
-  test("Read it when: " + key, () => {
-    assert.ok(triggers(file, code, creating).has(key));
-    const rule = table.get(key);
-    assert.ok(rule?.when && rule.end >= rule.start);
-    assert.ok(readFileSync(path.join(skills, rule.file), "utf8").split("\n")[rule.start - 1].startsWith("# "));
-  });
-}
-
-test("all 43 pinned links map to their own heading and trigger", () => {
-  const anchors = [...table.keys()].filter(
-    (k) => !["odoo-guidelines", "odoo-web-guidelines", "record-conventions"].includes(k),
-  );
-  assert.equal(anchors.length, 43);
-  assert.deepEqual(
-    new Set([...cases.map((c) => c[0]), "put-code-in-the-module-that-owns-its-concern"]),
-    new Set(anchors),
-  );
-  assert.deepEqual([...triggers("static/description/example.js", "patch(foo)")], []);
-  assert.deepEqual([...triggers("static/lib/vendor.js", "patch(foo)")], ["assets"]);
-  assert.deepEqual([...triggers("static/src/foo.js", "const n = 1")], ["javascript-formatting"]);
-  assert.deepEqual([...triggers("foo.py", "import os")], ["imports", "naming-and-model-layout"]);
-  assert.ok(!triggers("static/src/foo.js", "rpc('/x')").has("batch-rpcs"));
+test("every indexed guideline can be assigned independently", () => {
+  const sections = [...table].filter(([, section]) => section.when !== "Skill index");
+  assert.equal(sections.length, 43);
+  for (const [key, section] of sections) {
+    const link = section.file + "#" + key;
+    const text = assignmentGuidelines({ scope: [{ guidelines: [link] }] });
+    assert.ok(text.includes(link + "\n# "));
+  }
 });
 
 function fixture(t) {
@@ -192,7 +129,7 @@ test("install managed skills as copies without writing through old Community lin
   assert.notEqual(install().status, 0);
 });
 
-test("scope matching checks existing source, new web files and exact indexed references", (t) => {
+test("only explicit references are required and injected once across areas", (t) => {
   const { addon } = fixture(t);
   mkdirSync(join(addon, "views"));
   writeFileSync(join(addon, "views/form.xml"), "<xpath expr='//field'/>");
@@ -200,19 +137,17 @@ test("scope matching checks existing source, new web files and exact indexed ref
   const scope = [
     {
       area: "views/form.xml",
-      guidelines: [link("put-code-in-the-module-that-owns-its-concern"), link("views-actions-and-data-records")],
+      guidelines: [link("views-actions-and-data-records")],
     },
-    { area: "static/src/list.js", guidelines: [link("javascript-formatting")] },
+    { area: "static/src/list.js", guidelines: [link("javascript-formatting"), link("views-actions-and-data-records")] },
   ];
   const row = { id: "ROW", description: "Do not insert this prose", checks: [], scope };
   const validate = () => validateGuidelines({ addons: [addon], requirements: [row] });
-  assert.throws(validate, /anchor-view-inheritance[\s\S]*organize-files-by-feature/);
-  scope[0].guidelines.push(link("anchor-view-inheritance-on-names-never-on-position"));
-  scope[1].guidelines.push(link("organize-files-by-feature-not-by-type"));
   validate();
   const text = assignmentGuidelines(row);
   assert.doesNotMatch(text, /Do not insert this prose|<xpath expr='\/\/field'\/>/);
-  assert.equal(text.match(/## Record conventions/g).length, 1);
+  assert.doesNotMatch(text, /## Record conventions|#put-code-in-the-module|^# Anchor view inheritance|#organize-files/m);
+  assert.equal(text.match(/#views-actions-and-data-records/g).length, 1);
   assert.match(text, /# JavaScript formatting/);
   scope[1].guidelines.push("../../untrusted#javascript-formatting");
   assert.throws(validate, /unknown guideline/);
