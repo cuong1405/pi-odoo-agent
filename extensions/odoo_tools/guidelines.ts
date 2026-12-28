@@ -71,6 +71,7 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
     "Start with the assigned acceptance checks. Add a case ONLY for a distinct business failure still untested. NEVER chase line or branch coverage.",
     "Use real entry points and minimal fixtures. Verify external formats independently. Preserve required access, negative and boundary checks.",
     "STOP adding tests once the checks and known regression risks are proven. NEVER weaken expectations to pass.",
+    "Failure → follow AGENTS.md SOURCE AND DEBUGGING in order. NEVER patch or retry on a guess. Third identical failure → block that check.",
     "Run focused tests after the final edit. Verify affected upgrades. BLOCK handoff for dead code, redundant tests or missing, skipped or stale evidence.",
     "Commit task changes after checks pass. Pi updates the contract. Reply with Handoff: and evidence or Blocked: and the cause.",
     ...Array.from(links, link => link + "\n" + section(link)),

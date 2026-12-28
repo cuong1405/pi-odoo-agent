@@ -4,8 +4,28 @@
 
 - Resume or compaction → recheck instructions, contract, assignment, handoff, Git, source and logs.
 - Check Community first. Search `/home/ubuntu/src/odoo/community/odoo/` and `/home/ubuntu/src/odoo/community/addons/`. Trace definitions, callers and overrides across ALL configured addon roots. Cite absolute file paths and symbols.
-- Failure → read the full log and failing test. Trace the real entry point through Odoo and custom code. Reproduce with Pi Odoo tools. Prove the cause BEFORE editing code or expectations.
-- NEVER invent APIs, historical IDs, migration states or fixtures to justify a fix. Check source, Git history and runtime evidence. Report unresolved gaps. Continue independent work.
+- NEVER invent APIs, historical IDs, migration states or fixtures. Verify against source, Git history and runtime evidence.
+
+### FAILURE → STOP EDITING. DO THESE STEPS IN ORDER.
+
+1. Read the FULL log, traceback, failing test, helpers and fixtures. Record the failing check, role, company, input, expected result and actual result. Redact sensitive values.
+2. Trace EXPECTED back to the acceptance check and fixture. Trace ACTUAL from the real entry point through Odoo, overrides and custom code. Compare type, meaning and value at each boundary. NEVER infer meaning from a field name.
+3. Locate the FIRST divergence. State one possible cause and one observation that would disprove it. Check existing evidence first. Run the smallest probe below if evidence is missing.
+4. Record the cause, absolute source path, symbol and observed result. Classify it as code, test, fixture or environment. No proof → NO FIX. NEVER derive expected values from the output under test.
+5. Implementation only → fix ONE proven cause. Remove temporary diagnostics. Rerun the failing case first. Confirm it actually ran and passed. THEN run affected checks. Review → record the finding. NEVER patch.
+
+**Choose the probe by failure.**
+
+- ORM or access → `odoo_shell` as the failing user. Check database, company, context, groups, record IDs, loaded overrides and computed values. NEVER elevate the user to pass.
+- Browser → inspect the failed step, screenshot and console. Trace DOM values to the renderer and model. Compare selected fixtures with the request and response. Client `record.id` and database `record.resId` differ. NEVER change selectors or timeouts without proof.
+- Upgrade → check database and before/after versions in logs. Use `odoo_migration` to compare seeded records, XML IDs, bindings and permissions. Separate addon records from unrelated records.
+- Lint or tool error → check the exact rule, configuration, command arguments and target. Run the narrowest matching check. Zero tests executed → fix the selector.
+
+**Count failures per check and symptom across retries and compaction. Ignore changing IDs and timestamps.**
+
+- First failure → follow steps 1–5. A logged reproduction counts. NEVER rerun unchanged work without new evidence or a specific measurement.
+- Second identical failure → STOP patching. Recheck the assumption against Community source. Test a different explanation with a smaller probe BEFORE another run.
+- Third identical failure → STOP retries for that check. Report evidence, rejected causes and missing proof. Continue independent checks. Implementation → `Blocked:` with cause. Review → fail the affected ID.
 
 ## MANDATORY SKILLS
 

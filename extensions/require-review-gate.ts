@@ -282,6 +282,7 @@ Audit ALL business logic and tests against approved requirements, including unch
 Trace callers and overrides. Match each acceptance check to observable evidence.
 Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
 Run odoo_verify on the final revision. Retest every check end to end.
+Failure → follow AGENTS.md SOURCE AND DEBUGGING in order. Third identical failure → stop retries and fail the affected ID.
 Write ONLY review.results. One verdict per ID. Pass only with evidence for every check.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests. Passing tests NEVER excuse these defects.

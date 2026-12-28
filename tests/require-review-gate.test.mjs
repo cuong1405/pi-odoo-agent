@@ -2091,6 +2091,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(rendered, /assigned acceptance checks.*distinct business failure.*NEVER chase line or branch coverage/);
     assert.match(rendered, /STOP adding tests.*NEVER weaken expectations/);
     assert.match(rendered, /BLOCK handoff for dead code, redundant tests/);
+    assert.match(rendered, /SOURCE AND DEBUGGING.*NEVER patch or retry on a guess.*Third identical failure/);
     assert.match(rendered, /Run focused tests after the final edit/);
     assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
@@ -2109,6 +2110,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const review = await project(next);
     const prompt = getCurrentSystemPrompt(review);
     assert.match(prompt, /^Odoo review/);
+    assert.match(prompt, /SOURCE AND DEBUGGING.*stop retries and fail the affected ID/);
     assert.match(prompt, /Audit ALL business logic and tests.*unchanged files/);
     assert.match(prompt, /Match each acceptance check to observable evidence/);
     assert.match(prompt, /NEVER demand line or branch coverage/);
