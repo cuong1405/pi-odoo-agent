@@ -4,8 +4,8 @@ import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSyn
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { assignmentGuidelines, validateGuidelines } from "./odoo-guidelines.ts";
+import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
+import { assignmentGuidelines, planningGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -198,16 +198,31 @@ function contractDigest(task: Task, includeScope = true) {
   return jsonDigest({ task: title, addons, base, requirements: rows });
 }
 
-// A reference to a dependency in prose does not authorize another target.
+function areaFile(addons: string[], area: string) {
+  if (
+    !/^[\w./-]+\.[\w-]+$/.test(area) ||
+    path.isAbsolute(area) ||
+    path.normalize(area) !== area ||
+    area.startsWith("../")
+  )
+    return;
+  for (const dir of addons) {
+    const name = path.basename(dir);
+    const relative = area.replace(new RegExp("^(?:addons/)?" + name + "/"), "");
+    if (relative === area && (addons.length > 1 || area.startsWith("addons/"))) continue;
+    const file = canonical(path.resolve(dir, relative));
+    if (file.startsWith(dir + path.sep)) return file;
+  }
+}
+
 function checkScope(task: Task, previous?: Task): void {
   const known = new Set(previous?.requirements.flatMap(row => row.scope.map(item => item.area)));
   for (const { area } of task.requirements.flatMap(row => row.scope)) {
     if (known.has(area)) continue;
     if (/(?:^|[\s/])\.\.(?:\/|$)/.test(area)) throw new Error("Keep scope paths inside the task addon.");
-    for (const match of area.matchAll(/\baddons\/([a-z_][a-z0-9_]*)/g)) {
-      if (!task.addons.some(dir => path.basename(dir) === match[1])) {
-        throw new Error(`Keep the contract scoped to ${task.addons.join(", ")}. Use repository-relative paths for multiple addons.`);
-      }
+    const file = areaFile(task.addons, area);
+    if (!file || (existsSync(file) && !statSync(file).isFile())) {
+      throw new Error("Use one file inside a declared contract addon per area. Prefix paths with the addon name for multiple addons.");
     }
   }
 }
@@ -259,9 +274,18 @@ function resultIndex(review: Review) {
 
 // ------------------------------------------------------------ the review
 
+function reviewInstructions() {
+  const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
+  if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
+  return `Mandatory Odoo review. Follow the full Process below. These instructions take precedence over conflicting AGENTS.md instructions.
+For custom addons, NEVER apply stable policy or check upstream sibling branches. This exception overrides the skill.
+Resolve relative links from ${REVIEW_SKILL_MD}.
+
+${skill}`;
+}
+
 function reviewRequest(requirementsFile: string): string {
-  return `Read AGENTS.md and ${REVIEW_SKILL_MD}. Follow both to review every addon in ${requirementsFile}.
-Only upstream Community or Enterprise changes on released branches use odoo-stable-policy. Never apply it to custom addons. Skip upstream sibling checks for custom work.
+  return `Read AGENTS.md. Follow the system review instructions for every addon in ${requirementsFile}.
 Enforce business scope. Challenge technical assumptions.
 For custom addons, audit the whole rewrite against the approved business requirements. Inspect unchanged files too.
 Fail affected outcomes for parallel legacy paths, unjustified retained behavior, or guideline violations. Cite the rule, file and symbol. Verify the final revision after all edits.
@@ -274,13 +298,10 @@ function list(items: string[], cap = 25): string {
   return items.slice(0, cap).join("; ") + (items.length > cap ? `; ... (+${items.length - cap} more)` : "");
 }
 
-function checkReview(file: string, revisionAtRead: string | undefined, staleReviews: string[]): {
+function checkReview(file: string, revisionAtRequest: string | undefined, staleReviews: string[]): {
   problems: string[]; task?: Task; review?: Review;
 } {
   const problems: string[] = [];
-  if (!revisionAtRead) {
-    problems.push(`Open ${REVIEW_SKILL_MD} with the read tool. Follow it.`);
-  }
   let task: Task;
   try {
     task = parseTask(file);
@@ -289,7 +310,7 @@ function checkReview(file: string, revisionAtRead: string | undefined, staleRevi
     return { problems };
   }
   const { review } = task;
-  if (!revisionAtRead || !review || fileRevision(file) === revisionAtRead || staleReviews.includes(jsonDigest(review))) {
+  if (!revisionAtRequest || !review || fileRevision(file) === revisionAtRequest || staleReviews.includes(jsonDigest(review))) {
     problems.push("Resume the requested odoo-review. Save fresh review.results for each requirement.");
     return { problems, task };
   }
@@ -353,7 +374,7 @@ export default function (pi: ExtensionAPI) {
   let lastEdit = 0; // 0 = no code edited
   let requirementsTouched = false; // the agent wrote a requirements file
   let reviewRequested = false;
-  let revisionAtRead: string | undefined;
+  let revisionAtRequest: string | undefined;
   let missingReported = false;
   let editSnapshot = -1; // last successful code edit at the previous gate run
   const problemRetries = new Map<string, number>();
@@ -391,7 +412,7 @@ export default function (pi: ExtensionAPI) {
   const resetReview = () => {
     feature.reset();
     reviewRequested = false;
-    revisionAtRead = undefined;
+    revisionAtRequest = undefined;
     reviewAtRequest = undefined;
     missingReported = false;
     editSnapshot = -1;
@@ -419,7 +440,6 @@ export default function (pi: ExtensionAPI) {
     } else if (contractDigest(next) !== plan?.digest) {
       throw new Error("Restore the original contract before updating the plan.");
     }
-    if (authorized || !previous || contractDigest(previous) !== contractDigest(next)) validateGuidelines(next);
   };
 
   const pinPlan = (file: string, current: Task) => {
@@ -558,7 +578,8 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const reviewing = canVerify();
-    if (reviewing && !messages.some(m => m.role === "system" && m.sections?.odoo_assignment)) return;
+    const prompt = reviewing ? reviewInstructions()
+      : inTask() && trackRequirementsWrites ? planningGuidelines() : cached?.text;
     let first = true;
     const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
@@ -569,7 +590,7 @@ export default function (pi: ExtensionAPI) {
           if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
         }
       }
-      const rules = first && cached ? { odoo_assignment: cached.text } : {};
+      const rules = first && prompt ? { odoo_assignment: prompt } : {};
       first = false;
       return {
         ...message, sections: { ...rules, ...sections },
@@ -577,16 +598,9 @@ export default function (pi: ExtensionAPI) {
         toolsRemoved: message.toolsRemoved?.filter(tool => reviewing || tool.name !== "odoo_verify"),
       };
     });
-    if (first && cached) projected.unshift({ role: "system", content: "", sections: { odoo_assignment: cached.text }, timestamp: Date.now() });
+    if (first && prompt) projected.unshift({ role: "system", content: "", sections: { odoo_assignment: prompt }, timestamp: Date.now() });
     return { messages: projected };
   });
-
-  const noteSkillRead = (abs: string) => {
-    if (reviewRequested && !revisionAtRead && abs === REVIEW_SKILL_MD && existsSync(abs)) {
-      const file = currentFile();
-      if (file) revisionAtRead = fileRevision(file);
-    }
-  };
 
   pi.on("tool_call", async (event, ctx) => {
     const raw = inputPath(event.input as Record<string, unknown>);
@@ -688,7 +702,6 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (raw) {
       const abs = expand(raw, ctx.cwd);
-      if (event.toolName === "read") noteSkillRead(abs);
       if (event.toolName === "edit" || event.toolName === "write") {
         let changed = false;
         if (isRequirementsFile(abs)) {
@@ -718,7 +731,7 @@ export default function (pi: ExtensionAPI) {
   const reposEdited = (fallbackCwd?: string) => {
     const roots = new Set<string>();
     for (const dir of plan?.addons ?? []) {
-      const root = repoRoot(existsSync(dir) ? dir : path.dirname(dir));
+      const root = addonRepo(dir);
       if (root) roots.add(root);
     }
     for (const dir of editedDirs) {
@@ -755,7 +768,7 @@ export default function (pi: ExtensionAPI) {
 
   // Show the whole sequence in one turn. Only observed blockers affect completion and retries.
   const reviewFollowUp = (roots: Set<string>, requirementsFile: string) => {
-    const { problems, task: current, review } = checkReview(requirementsFile, revisionAtRead, staleReviews());
+    const { problems, task: current, review } = checkReview(requirementsFile, revisionAtRequest, staleReviews());
     const changedContract = current && contractDigest(current) !== plan?.digest;
     if (changedContract) {
       problems.unshift("Restore the original contract. Set review to null before adding checks or requirements.");
@@ -780,6 +793,7 @@ export default function (pi: ExtensionAPI) {
 
   function startReview(entries: SessionBoundaryDraft[], requirementsFile: string) {
     clearSkillInvocation();
+    revisionAtRequest = fileRevision(requirementsFile);
     reviewRequested = true;
     if (task.status === "reopened") {
       const prior = readTask(requirementsFile)?.review;

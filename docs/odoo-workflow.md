@@ -37,22 +37,23 @@ The six Community skills and their README are unchanged copies of Community
 Keep those sources read-only. Use `bash tools/install_skills.sh ~/src/odoo/community`
 to refresh only skills on an existing installation.
 
-During planning, map each affected file to the matching “Read it when” rows
-in the addon and web indexes. Use one addon-relative path per `area`, such
-as `controllers/main.py`. Prefix the addon name when declaring multiple
-addons. Use exact references such as
+When Pi receives the task planning skill, the review gate places both
+“Read it when” tables first in the system prompt. Design the final layout of
+all target addons. Map each outcome to one scope entry per affected file,
+including planned files and addons. Use addon-relative paths such as
+`controllers/main.py`. Prefix each path with its addon name for multiple
+addons. Cite only matching sections, for example
 `odoo-guidelines/guidelines/controllers.md#controllers`.
+The gate checks paths. No guideline is mandatory by default.
 
-The gate validates area paths and indexed references on writes and partial
-edits. Only sections explicitly cited in the active requirement's scope are
-injected. Repeated references appear once. No section is mandatory by default.
+Implementation replaces the tables with the active outcome's cited sections
+ahead of AGENTS.md. Each section appears once. Unresolvable references
+produce a stop instruction. The next assignment replaces the selection.
 
-On each implementation request Pi puts the active requirement's indexed
-section text first in the structured system prompt, ahead of AGENTS.md.
-Those guidelines take precedence over conflicting workspace instructions.
-Duplicate references share one copy. The next assignment replaces the
-previous selection. Planning and final review receive no assignment sections.
-Only installed guideline text enters this section, never contract prose.
+Review replaces both tables and assignment sections with the complete
+installed `odoo-review/SKILL.md` at the start of every system prompt, including
+after compaction. Follow its `## Process` section. No separate read is required.
+Returning to implementation removes the review instructions.
 
 There are no guideline read or draft comparison blocks on addon edits,
 writes, commits or verification. Existing task scope and review controls
@@ -62,8 +63,9 @@ Only upstream changes to released Odoo Community or Enterprise branches use
 
 ## Running Odoo operations
 
-Install `odoo-tools.ts`, the complete `odoo_tools/` directory,
-`odoo-guidelines.ts` and `require-review-gate.ts` together. Reload Pi after copying them. The tools
+Install `odoo-tools.ts`, the complete `odoo_tools/` directory and
+`require-review-gate.ts` together. Remove the obsolete standalone
+`odoo-guidelines.ts` when upgrading manually. Reload Pi. The tools
 extension owns execution and shell routing. Migration rehearsals require
 a pinned contract base. Diff checks use HEAD until a contract
 is recorded. After that, operations use the accepted addon list and Git
@@ -366,7 +368,7 @@ After the last assignment, follow `odoo-review` across all declared addons,
 run `odoo_verify` and test affected workflows end to end. Save all findings in
 `review.results` and stop. Every ID needs a verdict and evidence.
 
-The gate checks the skill read, fresh verdicts and Git scope. Invalid reports
+The gate checks for verdicts saved after review started and verifies Git scope. Invalid reports
 stay with the reviewer. Failed outcomes return to implementation in contract
 order. After all corrections, review the full task again. Three correction
 rounds or repeated invalid reports can exhaust automatic retries. The task

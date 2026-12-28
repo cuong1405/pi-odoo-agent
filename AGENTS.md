@@ -42,7 +42,8 @@ Before acting, read and follow EVERY matching skill. Use Pi `read` on `/home/ubu
 
 - Plan or revise a task → `odoo-task-requirements`
 - Draft or revise a commit message ONLY → `odoo-git`
-- Plan, edit or review addon files → `odoo-guidelines` outside `static/`, `odoo-web-guidelines` inside. Both areas → read both.
+- Implement a task assignment → use only its assigned guideline sections. Skip both guideline indexes.
+- Plan, review or edit outside an assignment → `odoo-guidelines` outside `static/`, `odoo-web-guidelines` inside. Both areas → read both.
 - Handle access, controllers, public methods, privileges, SQL or untrusted input → `odoo-security`
 - Implement, write or run tests, debug failures, verify upgrades or review changes → `odoo-verification`
 - ANY UI requirement → `odoo-browser-tests`

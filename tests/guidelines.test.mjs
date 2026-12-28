@@ -15,69 +15,39 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import test from "node:test";
-import { agent, withTaskScope } from "./task-scope.mjs";
+import { agent } from "./task-scope.mjs";
 
 const skills = path.resolve("skills");
-const source = withTaskScope(stripTypeScriptTypes(readFileSync("extensions/odoo-guidelines.ts", "utf8"))).replace(
-  "process.env.PI_SKILLS_DIR",
-  JSON.stringify(skills),
+const source = stripTypeScriptTypes(readFileSync("extensions/odoo_tools/guidelines.ts", "utf8")).replace(
+  "process.env.PI_SKILLS_DIR", JSON.stringify(skills),
 );
-const {
-  default: guard,
-  loadIndex,
-  validateGuidelines,
-  assignmentGuidelines,
-} = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
-const table = loadIndex();
+const { planningGuidelines, assignmentGuidelines } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
-test("every indexed guideline can be assigned independently", () => {
-  const sections = [...table].filter(([, section]) => section.when !== "Skill index");
-  assert.equal(sections.length, 43);
-  for (const [key, section] of sections) {
-    const link = section.file + "#" + key;
-    const text = assignmentGuidelines({ scope: [{ guidelines: [link] }] });
-    assert.ok(text.includes(link + "\n# "));
+test("both complete planning tables map to independently assignable sections", () => {
+  const prompt = planningGuidelines();
+  let count = 0;
+  for (const name of ["odoo-guidelines", "odoo-web-guidelines"]) {
+    const rows = readFileSync(join(skills, name, "SKILL.md"), "utf8").split("\n").filter(row => row.startsWith("|"));
+    assert.ok(prompt.includes(rows.join("\n")));
+    for (const row of rows.slice(2)) {
+      const link = name + "/" + row.match(/\]\((guidelines\/[^)]+)\)/)[1];
+      const text = assignmentGuidelines({ scope: [{ guidelines: [link] }] });
+      assert.ok(text.includes(link + "\n# "));
+      assert.doesNotMatch(text, /\| Guideline \| Read it when/);
+      count++;
+    }
   }
-});
-
-function fixture(t) {
-  const repo = mkdtempSync(path.join(tmpdir(), "pi-odoo-guides-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const addon = path.join(repo, "custom");
-  mkdirSync(addon);
-  writeFileSync(path.join(addon, "__manifest__.py"), "{'version':'19.0.1.0.0'}");
-  const hooks = {};
-  guard({
-    on: (name, fn) => {
-      hooks[name] = fn;
-    },
-  });
-  return { repo, addon, hooks, prompt: (systemPromptOptions) => hooks.before_agent_start({ systemPromptOptions }) };
-}
-
-test("Pi limits the Git skill requirement to drafting commit messages", (t) => {
-  const f = fixture(t);
-  const options = {
-    contextFiles: [{ path: "/workspace/AGENTS.md", content: "Workspace rules\n- Branch, commit, PR → odoo-git" }],
-    skills: [{ name: "odoo-git", description: "Branch, commit, PR" }],
-  };
-  f.prompt(options);
-  const prompt = options.contextFiles[0].content;
-  assert.ok(prompt.includes(options.skills[0].description));
-  assert.ok(prompt.startsWith("Workspace rules"));
-  assert.doesNotMatch(prompt, /Branch, commit, PR/);
-  assert.match(prompt, /odoo-git only before drafting or revising a commit message/);
-  assert.equal(f.hooks.tool_call, undefined, "No guideline blocks during implementation");
+  assert.equal(count, 43);
 });
 
 test("Pi loads the real extension", async () => {
   const { loadExtensions } = await import(new URL("./core/extensions/loader.js", agent));
   const { errors, extensions } = await loadExtensions(
-    [path.resolve("extensions/odoo-guidelines.ts"), path.resolve("extensions/require-review-gate.ts")],
+    [path.resolve("extensions/require-review-gate.ts")],
     process.cwd(),
   );
   assert.deepEqual(errors, []);
-  assert.equal(extensions.length, 2);
+  assert.equal(extensions.length, 1);
 });
 test("vendored Community skills match 530bc278", () => {
   const root = process.cwd();
@@ -102,9 +72,10 @@ test("vendored Community skills match 530bc278", () => {
 });
 
 test("install managed skills as copies without writing through old Community links", (t) => {
-  const f = fixture(t);
-  const checkout = join(f.repo, "community");
-  const dst = join(f.repo, ".pi/agent/skills");
+  const repo = mkdtempSync(join(tmpdir(), "pi-odoo-guides-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const checkout = join(repo, "community");
+  const dst = join(repo, ".pi/agent/skills");
   const src = join(checkout, "skills/odoo-guidelines");
   mkdirSync(src, { recursive: true });
   mkdirSync(dst, { recursive: true });
@@ -112,7 +83,7 @@ test("install managed skills as copies without writing through old Community lin
   symlinkSync(src, join(dst, "odoo-guidelines"));
   const install = () =>
     spawnSync("bash", ["tools/install_skills.sh", checkout], {
-      env: { ...process.env, HOME: f.repo },
+      env: { ...process.env, HOME: repo },
       encoding: "utf8",
     });
   for (let i = 0; i < 2; i++) {
@@ -129,11 +100,10 @@ test("install managed skills as copies without writing through old Community lin
   assert.notEqual(install().status, 0);
 });
 
-test("only explicit references are required and injected once across areas", (t) => {
-  const { addon } = fixture(t);
-  mkdirSync(join(addon, "views"));
-  writeFileSync(join(addon, "views/form.xml"), "<xpath expr='//field'/>");
-  const link = (key) => table.get(key).file + "#" + key;
+test("only explicit references are required and injected once across areas", () => {
+  const link = key => key === "javascript-formatting"
+    ? "odoo-web-guidelines/guidelines/javascript.md#" + key
+    : "odoo-guidelines/guidelines/xml.md#" + key;
   const scope = [
     {
       area: "views/form.xml",
@@ -142,14 +112,12 @@ test("only explicit references are required and injected once across areas", (t)
     { area: "static/src/list.js", guidelines: [link("javascript-formatting"), link("views-actions-and-data-records")] },
   ];
   const row = { id: "ROW", description: "Do not insert this prose", checks: [], scope };
-  const validate = () => validateGuidelines({ addons: [addon], requirements: [row] });
-  validate();
   const text = assignmentGuidelines(row);
   assert.doesNotMatch(text, /Do not insert this prose|<xpath expr='\/\/field'\/>/);
   assert.doesNotMatch(text, /## Record conventions|#put-code-in-the-module|^# Anchor view inheritance|#organize-files/m);
   assert.equal(text.match(/#views-actions-and-data-records/g).length, 1);
   assert.match(text, /# JavaScript formatting/);
   scope[1].guidelines.push("../../untrusted#javascript-formatting");
-  assert.throws(validate, /unknown guideline/);
+  assert.throws(() => assignmentGuidelines({ scope: [{ guidelines: [link("missing")] }] }), /Unknown guideline/);
   assert.throws(() => assignmentGuidelines(row), /Unknown guideline/);
 });

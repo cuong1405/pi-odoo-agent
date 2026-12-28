@@ -38,6 +38,16 @@ export function canonical(file: string): string {
   return path.join(canonical(path.dirname(file)), path.basename(file));
 }
 
+// A planned addon and its parent directories may not exist yet.
+export function addonRepo(dir: string) {
+  while (!existsSync(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return;
+    dir = parent;
+  }
+  return repoRoot(dir);
+}
+
 export function addonRoot(addons: string[], checkout: string): string {
   if (!Array.isArray(addons) || !addons.length) throw new Error("Supply addons as a nonempty array.");
   const names = new Set<string>();
@@ -52,7 +62,7 @@ export function addonRoot(addons: string[], checkout: string): string {
       throw new Error("Use distinct, non-overlapping addons with unique module names.");
     }
     names.add(name);
-    const root = repoRoot(existsSync(dir) ? dir : path.dirname(dir));
+    const root = addonRepo(dir);
     if (!root) throw new Error("Each addon must belong to a Git repository.");
     roots.add(root);
   }

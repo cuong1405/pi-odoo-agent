@@ -186,7 +186,7 @@ if (( ! check )); then
     install -m 755 "$here/bwrap-pi.sh" "$HOME/.local/bin/bwrap-pi.sh"
     install -m 644 "$repo/AGENTS.md" "$workspace/AGENTS.md"
     cp -R "$repo"/extensions/*.ts "$repo/extensions/odoo_tools" "$agent/extensions/"
-    rm -f "$agent/extensions/no-shell-file-edits.ts"
+    rm -f "$agent/extensions/no-shell-file-edits.ts" "$agent/extensions/odoo-guidelines.ts"
     bash "$here/install_skills.sh" "$checkout"
     if [[ ! -f $agent/settings.json ]] || ! rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json"; then
         "$agent/bin/pi" install git:github.com/Kilo-Org/kilo-pi-provider
