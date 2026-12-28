@@ -898,18 +898,13 @@ export default function (pi: ExtensionAPI) {
     const failure = finding && assignmentEvidence(finding.evidence);
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
-      "Read AGENTS.md and required skills. Check Git, source, logs.",
-      "For custom addons, read the full contract at " + plan.file + " and assess the entire addon before editing.",
+      `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs. Assess the entire addon before editing.`,
       "Rewrite the whole custom addon across assignments. Derive behavior solely from approved business requirements.",
       "Implement only this business outcome in this assignment. Replace its old paths and tests in place. Never append a parallel implementation or minimize the diff for its own sake.",
-      "Preserve other outcomes, data, access and unrelated work. Apply each guideline to the resulting diff and retest the final revision.",
+      "Preserve other outcomes, data, access and unrelated work. Retest the final revision.",
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
-      "Apply the assigned system guidelines throughout this outcome. Check the indexes for additional relevant rules.",
-      ...row.scope.flatMap(({ area, guidelines }) => [
-        "Area: " + area,
-        "Guidelines: " + guidelines.join(", "),
-      ]),
+      ...row.scope.map(({ area }) => "Area: " + area),
       "Acceptance checks:",
       numbered(row.checks),
       failure && "Observed failure: " + failure,

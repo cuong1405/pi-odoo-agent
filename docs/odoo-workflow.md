@@ -340,8 +340,8 @@ and applicable rules, including behavior retained from the old implementation.
 Saving the plan clears planning history. Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure
 for that ID. Each requirement’s `scope` maps each affected `area` to `guidelines`
-sections. Pi includes only that requirement’s map in
-`task-resume`. Apply the assigned system sections and read AGENTS.md and any additional applicable skills.
+sections. Pi lists the affected paths in `task-resume` and supplies the assigned
+guidelines only in the system prompt. Read AGENTS.md and any additional applicable skills.
 Trace additional callers and overrides as needed.
 
 Run focused checks and commit any changes. On success, start the final reply with

@@ -1669,20 +1669,21 @@ test("assignment formats business fields and omits unrelated or empty sections",
         task.requirements[1].scope = [{ area: "views/form.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
     } });
     const first = (await h.turn()).entries[1].content;
-    assert.ok(first.includes("read the full contract at " + h.file));
+    assert.equal(first.split("\n")[0], `Read AGENTS.md, the full contract at ${h.file} and required skills. Check Git, source and logs. Assess the entire addon before editing.`);
     assert.match(first, /Rewrite the whole custom addon across assignments/);
     assert.ok(first.includes("Requirement #1 (MUST): " + h.task.requirements[0].description));
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
     assert.match(first, /Area: models\/library_loan.py/);
-    assert.ok(first.includes("odoo-guidelines/guidelines/orm.md#methods-and-extension-points"));
+    assert.doesNotMatch(first, /guideline/i);
     assert.doesNotMatch(first, /Community:|xml.md/);
     assert.doesNotMatch(first, /form.xml/);
     assert.doesNotMatch(first, /## |Source: |Previous handoff|Observed failure|Original planning context|review-gate|odoo_verify/);
     assert.ok(!first.includes(h.task.task));
     const second = (await h.turn("Handoff: draft remained editable")).entries[1].content;
     assert.doesNotMatch(second, /Source: |Original planning context|library_loan|orm.md|Community:/);
-    assert.ok(second.includes("odoo-guidelines/guidelines/xml.md"));
+    assert.ok(second.includes("Area: views/form.xml"));
+    assert.doesNotMatch(second, /guideline/i);
     assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
     assert.match(second, /Previous handoff \(verify\): draft remained editable/);
 });
@@ -1795,7 +1796,9 @@ test("a bare commit waits for evidence across reload and technical revisions kee
     assert.equal(await h.write(h.file, JSON.stringify(current)), undefined);
     await h.emit("session_compact");
     assert.match(h.messages.at(-1).content, /Requirement #2 \(MUST\)/);
-    assert.ok(h.messages.at(-1).content.includes("odoo-guidelines/guidelines/tests.md"));
+    assert.doesNotMatch(h.messages.at(-1).content, /guideline/i);
+    const projected = await h.emit("context_with_system", { messages: [{ role: "system", content: "" }] });
+    assert.ok(projected.messages[0].sections.odoo_assignment.includes(testRule));
     assert.equal((await h.turn("Handoff: draft editable")).entries[1].customType, "review-gate");
 });
 
