@@ -1,41 +1,46 @@
 ---
 name: odoo-verification
-description: Verify Odoo 20 business outcomes, tests, access and upgrades.
+description: Diagnose Odoo 20 failures. Verify business outcomes, access, browser behavior and upgrades.
 ---
 
-# Write tests
+# FAILURE → STOP EDITING
 
-- Automate repeated workflows. Cover addon defaults, computes, methods and overrides. Skip ordinary ORM behavior and dependency assertions.
-- Test success, refusal and boundaries. Check every business consequence. Use `assertRecordValues` for recordsets and `with self.assertRaises(ExpectedError):` for refusals.
-- Use literal expectations. Never repeat production calculations. Freeze dates with `@freeze_time("2024-06-01")`. Expect September 1 for three months later.
-- Regression? Write the failing test first. Fix, rerun, refactor. During review, rerun without the fix and confirm failure. Review generated tests too.
+1. Read the failing test, helpers, fixtures, full traceback and logs. Reproduce with `odoo_test`. Record role, company, input, expected and actual results.
+2. Follow the AGENTS.md source checks. Trace each `super()` call from the failing entry point.
+3. Use `odoo_shell` as the failing user. Check loaded overrides, method resolution, groups, companies, context, records and computed values. Locate the FIRST divergence from the requirement.
+4. Prove the cause with source and runtime evidence. Distinguish addon defect, bad fixture, wrong expectation and environment failure.
+5. Fix ONLY the proven cause. Rerun the failing case first, then affected workflows and dependency tests.
 
-# Fixtures and access
+**No proof → NO FIX.** NEVER patch from an error message, weaken assertions, skip failures or elevate the tested user to get green.
 
-- Import `tests/test_*.py` in `tests/__init__.py`. Define `test_*` methods on `odoo.addons.base.tests.common.BaseCommon`. Keep Odoo 20's default `post_install` except for install-time checks.
-- Create shared fixtures once after `super().setUpClass()`. Never depend on demo data. Each method rolls back to its savepoint.
-- BaseCommon class setup and teardown run as OdooBot. Test methods and class recordsets switch to the test user. Default group is `base.group_user`. Never disable access checks with `_test_user_groups = None`.
-- Set `_test_user_groups` to a tuple of minimum group XML IDs. Start with one application group. Justify every extra group. Test allowed and denied operations per role.
-- Privileged fixture inside a test? Use `Model.sudo().create(vals).with_env(self.env)`. Exercise the flow as the user.
+# ASSERTIONS MUST DIRECT INVESTIGATION
 
-# Run tests
+- EVERY supported assertion → `msg=`. Otherwise wrap in `self.subTest(msg=...)`.
+- State scenario, violated rule and investigation target. Name the model, method, field or route to trace. Add expected and actual values missing from native output.
+- NEVER repeat the assertion, guess the cause, prescribe a fix or print secrets and private data.
+- Example → `msg="Anonymous recipient with a valid link must receive the VCF. Trace /vcard dispatch and employee selection."`
 
-- Use `HttpCase` for routes. Start public. Call `self.authenticate(login, password)` for private routes. Use `self.url_open` or `self.make_jsonrpc_request`.
-- Use JS tours for UI and onchanges. Target stable IDs or classes. Call `self.start_tour(url, tour_name, login=user.login)`. Check saved records afterward. Debug with `debug=True, step_delay=2000`.
-- During development use `odoo_test` with `:TestOffer` or `:TestOffer.test_accept,:TestOffer.test_refuse`. Run affected dependency tests. Reserve full runs for review and CI. Run costly performance tests separately on populated data.
-- Never commit test transactions. Wrap cron calls opening cursors in `with self.registry_test_mode():`. Exercise commit hooks directly. Concurrency requires overlapping transactions.
+# PROVE THE TEST WORKS
 
-# Pi workspace checks
+- Regression → prove failure BEFORE fixing. During review, confirm failure without the fix on an isolated baseline.
+- Derive literal expectations from approved requirements. NEVER copy production calculations. Use `assertRecordValues` and `with self.assertRaises(ExpectedError, msg=...)`.
+- Follow links to the final response. External formats → read the spec, inspect raw output and import independently.
+- Set `_test_user_groups` to a tuple of minimum group XML IDs. Justify each extra group. NEVER set it to `None`.
+- Privileged fixture → `Model.sudo().create(vals).with_env(self.env)`. Exercise as the user.
+- Concurrency → overlap transactions.
 
-- Derive expected values from requirements first. Already correct? Verify. Skip edits.
-- Supply `msg=` on every supported assertion. Otherwise use `self.subTest(msg=...)`. State scenario, rule and where to investigate. Include missing expected and actual values. Reject generic messages.
-- Exercise real entry points with required roles and data. Follow links to the final response. For absence checks, inject the forbidden value and prove failure.
-- External format or protocol? Read the specification. Verify raw output and independent import. Never infer conformance from parser success.
-- Independently rerun every check on the final revision. Missing, skipped, conflicting or inconclusive evidence fails the requirement. Record scenario, expected and actual. Never pass on lint or counts alone.
+# BROWSER TESTS AND SCREENSHOTS
 
-## Upgrades
+- Before writing UI or onchange tests, read and follow [odoo-browser-tests](../odoo-browser-tests/SKILL.md) for tour creation, screenshot capture and inspection with `describe_screenshot`.
+- Verify saved records after the tour. Report each visible criterion against its inspected PNG. NEVER claim visual success from a passing tour alone.
 
-- Trace standard updates in Community. Run `odoo_migration` prepare, upgrade, check from the shipped revision before adding a migration.
-- Add a migration only for a reproduced failure or explicit mandate. Never substitute a same-version update.
-- Delete only owned records by stable ID. Never select deletions by label, age or position.
-- Seed unrelated records with matching names. Compare IDs and field values before and after. Repeat cleanup. Verify fresh install separately.
+# EXECUTION
+
+- Development → focused `odoo_test` runs. Review and CI → full suite. Isolate expensive performance tests on populated data.
+- Record scenario, expected and actual results per outcome. Conflicting or inconclusive evidence → FAIL. Lint and counts prove no business outcome.
+
+# UPGRADES
+
+- Trace Community update behavior. Run `odoo_migration` prepare, upgrade and check from the shipped revision. NEVER substitute a same-version update.
+- Add migrations ONLY for reproduced failures or explicit mandates. Delete only owned records by stable ID. NEVER by label, age or position.
+- Seed unrelated namesakes. Compare IDs and values before and after. Repeat cleanup. Verify fresh install separately.
