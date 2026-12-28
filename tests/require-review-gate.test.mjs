@@ -2092,7 +2092,12 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(rendered, /STOP adding tests.*NEVER weaken expectations/);
     assert.match(rendered, /BLOCK handoff for dead code, redundant tests/);
     assert.match(rendered, /SOURCE AND DEBUGGING.*NEVER patch or retry on a guess.*Third identical failure/);
-    assert.match(rendered, /Run focused tests after the final edit/);
+    assert.match(rendered, /Before EVERY odoo_test call.*SKIP the run.*Reuse passing evidence/);
+    assert.match(rendered, /ONLY affected methods.*Business logic.*Assertion → that test only.*dependent tests only/);
+    assert.match(rendered, /formatting and behavior-neutral import changes → static checks only/);
+    assert.match(rendered, /Verify upgrades ONLY.*Full suite ONLY during final verification or review.*NEVER cycle through all classes/);
+    assert.match(rendered, /Only changes affecting what a check exercises or asserts make its result stale/);
+    assert.doesNotMatch(rendered, /Run focused tests after the final edit/);
     assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
     assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));

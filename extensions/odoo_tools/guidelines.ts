@@ -72,7 +72,11 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
     "Use real entry points and minimal fixtures. Verify external formats independently. Preserve required access, negative and boundary checks.",
     "STOP adding tests once the checks and known regression risks are proven. NEVER weaken expectations to pass.",
     "Failure → follow AGENTS.md SOURCE AND DEBUGGING in order. NEVER patch or retry on a guess. Third identical failure → block that check.",
-    "Run focused tests after the final edit. Verify affected upgrades. BLOCK handoff for dead code, redundant tests or missing, skipped or stale evidence.",
+    "Before EVERY odoo_test call, identify the unproven acceptance check or the change that invalidated a result. Neither → SKIP the run. Reuse passing evidence.",
+    "Batch related edits. After the last relevant change, run ONLY affected methods (:Class.test_method). Business logic → tests exercising that logic. Assertion → that test only. Shared fixture or helper behavior → dependent tests only.",
+    "Documentation, comments, formatting and behavior-neutral import changes → static checks only. NEVER rerun passing tests just to be safe.",
+    "Verify upgrades ONLY when upgrade behavior changed or required upgrade evidence is missing. Full suite ONLY during final verification or review. NEVER cycle through all classes to bypass this rule.",
+    "BLOCK handoff for dead code, redundant tests or missing, skipped or stale required evidence. Only changes affecting what a check exercises or asserts make its result stale.",
     "Commit task changes after checks pass. Pi updates the contract. Reply with Handoff: and evidence or Blocked: and the cause.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
