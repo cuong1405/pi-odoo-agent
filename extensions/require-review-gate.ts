@@ -1,11 +1,11 @@
 /** Require a fresh odoo-review verdict for every business requirement. */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule } from "./odoo_tools/guidelines.ts";
+import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_IDLE_RUNS = 3;
@@ -38,7 +38,17 @@ function isRequirementsFile(abs: string): boolean {
   return abs.startsWith(LOG_DIR + path.sep) && abs.endsWith(REQUIREMENTS_SUFFIX);
 }
 
-const PLANNING_RULE = `${planningRule}\nWrite or edit only ${LOG_DIR}/<task>_requirements.json.`;
+const TASKS = path.resolve(process.env.PI_ODOO_TASKS_DIR || path.join(os.homedir(), ".pi/agent/odoo-tasks"));
+const taskFile = (id: string, name: string) => path.join(TASKS, id, name);
+const managed = (file: string) => path.dirname(path.dirname(file)) === TASKS;
+const sibling = (file: string, name: string) => path.join(path.dirname(file), name);
+const reportFile = (file: string) => managed(file) ? sibling(file, "review.json") : file;
+
+function checkFile(file: string) {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) throw new Error("Missing file " + file);
+  if (!stat.isFile() || stat.nlink !== 1 || canonical(file) !== file) throw new Error("Use a regular, unlinked file at " + file);
+}
 
 // Scratch files are allowed even during review. A checkout under /tmp
 // still follows addon scope. Reject dangling links that canonical() cannot resolve.
@@ -187,8 +197,18 @@ function validateTask(data: unknown, allowLegacy = false): Task {
   return task;
 }
 
+// Old sessions use one document. New tasks keep evidence outside the accepted plan.
+function loadTask(file: string): Task {
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  if (managed(file)) {
+    data.changes = JSON.parse(readFileSync(sibling(file, "progress.json"), "utf8"));
+    data.review = JSON.parse(readFileSync(reportFile(file), "utf8"));
+  }
+  return data;
+}
+
 function parseTask(file: string): Task {
-  return validateTask(JSON.parse(readFileSync(file, "utf8")));
+  return validateTask(loadTask(file));
 }
 
 function readPlan(file: string) {
@@ -203,7 +223,7 @@ function readPlan(file: string) {
 
 function readTask(file: string): Task | undefined {
   try {
-    return validateTask(JSON.parse(readFileSync(file, "utf8")), true);
+    return validateTask(loadTask(file), true);
   } catch {
     return undefined;
   }
@@ -215,7 +235,7 @@ function fileRevision(file: string) {
   return stat && `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
-function saveContract(file: string, data: Task) {
+function saveContract(file: string, data: unknown) {
   const temp = file + "." + randomUUID() + ".tmp";
   writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   renameSync(temp, file);
@@ -304,7 +324,7 @@ function resultIndex(review: Review) {
 
 // ------------------------------------------------------------ the review
 
-function reviewInstructions(recorded: boolean) {
+function reviewInstructions(recorded: boolean, file?: string) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   const stage = recorded
@@ -318,7 +338,7 @@ ${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
 Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
-Contract file: write ONLY review.results. One verdict per ID. Match each acceptance check to observable evidence.
+${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)} as {"results":{"verdicts":[],"findings":[],"guidelinesRead":[]}}. Leave requirements.json untouched.` : "Contract file: write ONLY review.results."} One verdict per ID. Match each acceptance check to observable evidence.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests.
 FAIL rule violations and missing, skipped or stale evidence.
@@ -357,11 +377,11 @@ function checkReview(file: string, revisionAtRequest: string | undefined, staleR
   try {
     task = parseTask(file);
   } catch (error) {
-    problems.push(`Repair ${file} using the requirements schema. ${errorMessage(error)}`);
+    problems.push(`Repair ${reportFile(file)} using the requirements schema. ${errorMessage(error)}`);
     return { problems };
   }
   const { review } = task;
-  if (!revisionAtRequest || !review || fileRevision(file) === revisionAtRequest || staleReviews.includes(jsonDigest(review))) {
+  if (!revisionAtRequest || !review || fileRevision(reportFile(file)) === revisionAtRequest || staleReviews.includes(jsonDigest(review))) {
     problems.push("Resume the requested odoo-review. Save fresh review.results for each requirement.");
     return { problems, task };
   }
@@ -406,9 +426,7 @@ const HANDOFF_FORMAT =
   `Handoff: <outcome + evidence, max ${HANDOFF_MAX_LENGTH} characters>\n` +
   "Blocked: <unresolved check and cause>";
 
-const MISSING_REQUIREMENTS =
-  `Missing task contract (${LOG_DIR}/<task>_requirements.json). Stop work. ` +
-  `Report changes and gaps.`;
+const MISSING_REQUIREMENTS = "Missing task contract. Stop work. Report changes and gaps.";
 
 // ------------------------------------------------------------ extension
 
@@ -426,6 +444,11 @@ interface Work {
 }
 
 interface GateState {
+  id?: string;
+  rejection?: { reason: string; count: number };
+  reviewing?: boolean;
+  revisionAtRequest?: string;
+  reviewAtRequest?: string;
   planning?: boolean;
   dispatch?: boolean;
   work?: Work;
@@ -455,12 +478,17 @@ export default function (pi: ExtensionAPI) {
   // The trusted body is available on reload only when the saved digest matches.
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
-  let trackRequirementsWrites = false;
+  let planningActive = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
 
-  const persist = () =>
-    pi.appendEntry<GateState>(STATE_ENTRY, {
-      planning: trackRequirementsWrites,
+  let id: string | undefined;
+  let rejection: GateState["rejection"];
+  const draft = () => id ? taskFile(id, "requirements.json") : plan!.file;
+  const planningPrompt = () => planningRule + "\nEdit ONLY the current contract at " + draft();
+  const persist = () => {
+    const state: GateState = {
+      id, rejection, reviewing: reviewRequested, revisionAtRequest, reviewAtRequest,
+      planning: planningActive,
       dispatch,
       codeEdited: lastEdit > 0,
       requirementsTouched,
@@ -468,7 +496,20 @@ export default function (pi: ExtensionAPI) {
       task,
       plan,
       work: structuredClone(work),
-    });
+    };
+    if (id) saveContract(taskFile(id, "state.json"), state);
+    pi.appendEntry<GateState>(STATE_ENTRY, state);
+  };
+
+  function newWorkspace(source?: string) {
+    const next = randomUUID();
+    mkdirSync(taskFile(next, "revisions"), { recursive: true, mode: 0o700 });
+    if (source && existsSync(source)) {
+      checkFile(source);
+      writeFileSync(taskFile(next, "requirements.json"), readFileSync(source), { mode: 0o600, flag: "wx" });
+    }
+    id = next;
+  }
 
   const markComplete = (file: string, review: Review) => {
     task = { status: "complete", file, reviewDigest: jsonDigest(review) };
@@ -488,7 +529,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   const clearSkillInvocation = () => {
-    trackRequirementsWrites = false;
+    planningActive = false;
     plannedWrites.clear();
   };
 
@@ -497,11 +538,11 @@ export default function (pi: ExtensionAPI) {
     const sameFile = plan?.file === file;
     const previous = sameFile ? acceptedPlan : undefined;
     if (authorized) {
-      const target = sameFile ? plan?.addons ?? previous?.addons : undefined;
+      const target = plan?.addons;
       if (target && JSON.stringify(next.addons) !== JSON.stringify(target)) {
         throw new Error(`This task targets ${target.join(", ")}. Keep the addons and their order unchanged.`);
       }
-      checkScope(next, previous);
+      checkScope(next);
     } else if (previous) {
       checkPlanUpdate(previous, next);
     } else if (contractDigest(next) !== plan?.digest) {
@@ -517,8 +558,6 @@ export default function (pi: ExtensionAPI) {
       dispatch = true;
       resetReview();
     }
-    // A save makes the plan eligible for dispatch. Keep planning through all tool turns.
-    if (trackRequirementsWrites) dispatch = true;
     requirementsTouched = true;
     plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
     acceptedPlan = current;
@@ -529,7 +568,16 @@ export default function (pi: ExtensionAPI) {
   // A shell command can bypass edit/write previews. Recover from the gate's
   // saved findings, never from the version the command just wrote.
   const restoreFindings = () => {
-    if (reviewRequested || !plan || !work?.pending.length) return;
+    if (planningActive || reviewRequested || !plan || !work?.pending.length) return;
+    if (id) {
+      const file = reportFile(plan.file);
+      const expected = work.findings ? { results: work.findings } : null;
+      try {
+        if (jsonDigest({ report: JSON.parse(readFileSync(file, "utf8")) }) === jsonDigest({ report: expected })) return;
+      } catch { /* Restore invalid reports from the correction queue. */ }
+      saveContract(file, expected);
+      return true;
+    }
     const revision = fileRevision(plan.file);
     if (!revision) return;
     let current: Task;
@@ -539,7 +587,7 @@ export default function (pi: ExtensionAPI) {
       return; // A malformed contract still fails the handoff checks.
     }
     if (!current || typeof current !== "object" || Array.isArray(current)) return;
-    if (trackRequirementsWrites && current.review === null && contractDigest(current) !== plan.digest) return;
+
     if (work.findings) {
       if (current.review && jsonDigest(current.review.results ?? []) === jsonDigest(work.findings)) return;
       current.review = { ...current.review, results: work.findings };
@@ -554,7 +602,7 @@ export default function (pi: ExtensionAPI) {
 
   // Outside planning, scripts can only make ordinary in-scope updates.
   const syncPlan = () => {
-    if (trackRequirementsWrites) return;
+    if (planningActive || id) return;
     if (!plan || task.status === "complete") return;
     const revision = fileRevision(plan.file);
     if (revision === lastPlanRevision) return;
@@ -573,21 +621,26 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
-  const restore = (ctx: ExtensionContext) => {
+  const restore = (ctx: ExtensionContext, state?: GateState) => {
     seq = lastEdit = 0;
     requirementsTouched = false;
     editedDirs.clear();
     resetReview();
     clearSkillInvocation();
-    let saved: GateState | undefined;
-    try {
+    let saved = state;
+    if (!saved) {
       const entry = ctx.sessionManager
         .getBranch()
         .filter((e) => e.type === "custom" && e.customType === STATE_ENTRY)
         .at(-1);
       if (entry?.type === "custom") saved = entry.data as GateState | undefined;
-    } catch {
-      // a session without a readable branch simply starts with no remembered work
+    }
+    id = saved?.id;
+    rejection = saved?.rejection;
+    if (id && saved?.reviewing) {
+      reviewRequested = true;
+      revisionAtRequest = saved.revisionAtRequest;
+      reviewAtRequest = saved.reviewAtRequest;
     }
     if (saved?.codeEdited) lastEdit = ++seq;
     requirementsTouched = saved?.requirementsTouched === true;
@@ -596,17 +649,26 @@ export default function (pi: ExtensionAPI) {
     task = saved?.task ?? { status: "open" };
     plan = saved?.plan;
     work = structuredClone(saved?.work);
-    trackRequirementsWrites = saved?.planning === true;
+    planningActive = saved?.planning === true;
     dispatch = saved?.dispatch === true;
-    const restored = plan && readPlan(plan.file);
+    const restored = plan && readPlan(id ? taskFile(id, "revisions/" + plan.digest + ".json") : plan.file);
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
     lastPlanRevision = plan && fileRevision(plan.file);
+    // Upgrade an interrupted planning session without overwriting its log file.
+    if (planningActive && !id) {
+      newWorkspace(plan?.file);
+      if (plan) plan = { ...plan, file: draft() };
+      acceptedPlan = undefined;
+      work = undefined;
+      dispatch = false;
+      persist();
+    }
   };
 
   const { active: inTask } = trackTask(pi, {
     reset: restore,
     user(planning) {
-      if (trackRequirementsWrites) return;
+      if (planningActive) return;
       if (work && (planning || stalledReported)) work.failures = 0;
       if (!planning) {
         // Steering keeps the current assignment, commit tracking and review evidence.
@@ -620,7 +682,9 @@ export default function (pi: ExtensionAPI) {
       if (task.status === "complete") {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
       }
-      trackRequirementsWrites = true;
+      if (!plan && !id) newWorkspace();
+      rejection = undefined;
+      planningActive = true;
       dispatch = false;
       persist();
     },
@@ -642,7 +706,7 @@ export default function (pi: ExtensionAPI) {
   // continued by compaction. No assignment text is persisted in the transcript.
   let cached: { row: Requirement; text: string } | undefined;
   pi.on("context_with_system", ({ messages }) => {
-    const row = inTask() && !trackRequirementsWrites && !dispatch && !reviewRequested && task.status !== "complete"
+    const row = inTask() && !planningActive && !dispatch && !reviewRequested && task.status !== "complete"
       ? acceptedPlan?.requirements.find(item => item.id === work?.pending[0]) : undefined;
     if (cached?.row !== row) cached = undefined;
     if (row && !cached) {
@@ -653,8 +717,8 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const reviewing = inReview();
-    const prompt = reviewing ? reviewInstructions(reviewBlockers().length === 0)
-      : inTask() && trackRequirementsWrites ? planningGuidelines() : cached?.text;
+    const prompt = reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
+      : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
     let first = true;
     const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
@@ -665,7 +729,7 @@ export default function (pi: ExtensionAPI) {
           if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
         }
       }
-      const rules = first && prompt ? { odoo_assignment: prompt } : {};
+      const rules: Record<string, string> = first && prompt ? { odoo_assignment: prompt } : {};
       first = false;
       return {
         ...message, sections: { ...rules, ...sections },
@@ -679,19 +743,18 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     const raw = inputPath(event.input as Record<string, unknown>);
-    if (trackRequirementsWrites || dispatch) {
+    if (planningActive) {
       if (["read", "ls", "grep", "find", "bash"].includes(event.toolName)) return;
       if (event.toolName.startsWith("odoo_") && event.toolName !== "odoo_verify") return;
       if (!inTask() || !raw || (event.toolName !== "write" && event.toolName !== "edit")) {
-        return { block: true, reason: PLANNING_RULE };
+        return { block: true, reason: planningPrompt() };
       }
       const file = expand(raw, ctx.cwd);
       const existing = lstatSync(file, { throwIfNoEntry: false });
-      if (!isRequirementsFile(file) || path.dirname(file) !== LOG_DIR ||
-          (existing && (!existing.isFile() || existing.nlink !== 1))) {
-        return { block: true, reason: PLANNING_RULE };
+      if (file !== draft() || (existing && (!existing.isFile() || existing.nlink !== 1))) {
+        return { block: true, reason: planningPrompt() };
       }
-      if (plan && file !== plan.file) return { block: true, reason: `Revise only the current contract at ${plan.file}.` };
+      return;
     }
     if (event.toolName === "odoo_verify" && !inReview()) {
       return { block: true, reason: "Managed review only. Use odoo_test now." };
@@ -708,6 +771,14 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName !== "edit" && event.toolName !== "write") return;
     if (!raw) return;
     const file = expand(raw, ctx.cwd);
+    if (id && plan && file === reportFile(plan.file) && inReview()) {
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat || (stat.isFile() && stat.nlink === 1)) return;
+      return { block: true, reason: "Restore the regular review.json file." };
+    }
+    if (id && (isRequirementsFile(file) || file.startsWith(TASKS + path.sep))) {
+      return { block: true, reason: "Accepted contract locked. Revise via /skill:odoo-task-requirements." };
+    }
     if (!isRequirementsFile(file)) {
       const targets = plan?.addons ?? acceptedPlan?.addons;
       if (targets) {
@@ -720,11 +791,6 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
-    // A failed follow-up edit must not launch the earlier, partial plan.
-    if (trackRequirementsWrites && dispatch) {
-      dispatch = false;
-      persist();
-    }
     syncPlan();
     const beforePreview = plan;
     try {
@@ -736,8 +802,7 @@ export default function (pi: ExtensionAPI) {
       }
       const next = JSON.parse(text) as Task;
       const digest = contractDigest(next);
-      const revision = trackRequirementsWrites && next.review === null && digest !== plan?.digest;
-      if (!reviewRequested && work?.pending.length && !revision &&
+      if (!reviewRequested && work?.pending.length &&
           jsonDigest({ results: next.review?.results }) !== jsonDigest({ results: work.findings })) {
         return { block: true, reason: "Leave the contract to Pi. Keep the recorded findings intact." };
       }
@@ -752,11 +817,11 @@ export default function (pi: ExtensionAPI) {
       } else if (reviewRequested && next.review !== null) {
         return { block: true, reason: "Keep the contract intact when submitting verdicts. Set review to null before adding checks or requirements." };
       }
-      if (!trackRequirementsWrites && plan?.file !== file) {
+      if (plan?.file !== file) {
         return { block: true, reason: "Keep the original contract file. A new task requires the injected odoo-task-requirements skill." };
       }
       validateTask(next);
-      checkPlanWrite(file, next, trackRequirementsWrites);
+      checkPlanWrite(file, next, false);
       plannedWrites.set(event.toolCallId, { file, digest });
     } catch (error) {
       return { block: true, reason: `Repair the proposed requirements JSON using ${REQUIREMENTS_SCHEMA}. ${errorMessage(error)}` };
@@ -764,8 +829,18 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    if (!inTask()) return;
-    if (plan && fileRevision(plan.file) !== lastPlanRevision && restoreFindings()) {
+    if (!inTask() || planningActive) return;
+    if (id && plan && acceptedPlan && event.toolName === "bash" && fileRevision(plan.file) !== lastPlanRevision) {
+      const current = readPlan(plan.file);
+      if (!current || jsonDigest(current) !== jsonDigest(acceptedPlan)) {
+        saveContract(plan.file, acceptedPlan);
+        ctx.ui?.notify?.("Restored accepted requirements. Request a revision to change them.", "warning");
+      }
+      lastPlanRevision = fileRevision(plan.file);
+    }
+    const target = inputPath(event.input as Record<string, unknown>);
+    if (id && target && expand(target, ctx.cwd).startsWith(TASKS + path.sep)) return;
+    if (plan && (id || fileRevision(plan.file) !== lastPlanRevision) && restoreFindings()) {
       ctx.ui?.notify?.("Restored protected contract results.", "warning");
     }
     if (event.toolName === "bash") {
@@ -877,12 +952,13 @@ export default function (pi: ExtensionAPI) {
 
   function startReview(entries: SessionBoundaryDraft[], requirementsFile: string) {
     clearSkillInvocation();
-    revisionAtRequest = fileRevision(requirementsFile);
+    revisionAtRequest = fileRevision(reportFile(requirementsFile));
     reviewRequested = true;
     if (task.status === "reopened") {
       const prior = readTask(requirementsFile)?.review;
       if (prior) reviewAtRequest = jsonDigest(prior);
     }
+    persist();
     return {
       entries: [
         ...entries,
@@ -895,23 +971,50 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (!inTask() || task.status === "complete") return undefined;
-    if (trackRequirementsWrites) {
-      if (event.outcome !== "completed" || ctx.signal?.aborted || !dispatch || plannedWrites.size || !plan || !work) return;
+    if (planningActive) {
+      if (event.outcome !== "completed" || ctx.signal?.aborted) return;
       // Questions also end successfully. Only a standalone final signal releases the plan.
       const last = event.context.contextMessages.at(-1);
       if (event.continue || event.context.pendingMessages.length || last?.role !== "assistant" || last.stopReason !== "stop") return;
       const reply = last.content.map(part => part.type === "text" ? part.text : "").join("").trim();
       if (reply !== PLAN_READY) return;
-      const saved = readPlan(plan.file);
-      if (!acceptedPlan || !saved || contractDigest(saved) !== plan.digest) {
-        ctx.ui?.notify?.("Planning paused. Repair and save the contract before implementation.", "warning");
-        return;
+      const file = draft();
+      try {
+        checkFile(file);
+        const current = validateTask(JSON.parse(readFileSync(file, "utf8")));
+        checkPlanWrite(file, current, true);
+        const root = addonRoot(current.addons, path.dirname(ODOO_SKILLS_DIR));
+        if (git(root, ["cat-file", "-e", current.base.commit + "^{commit}"]) === undefined)
+          throw new Error("Unknown base.commit in " + root);
+        validateGuidelines(current.requirements);
+        if (id) {
+          if (current.changes.length) throw new Error("Keep changes empty. Pi stores progress separately.");
+          const snapshot = taskFile(id, "revisions/" + contractDigest(current) + ".json");
+          if (!existsSync(snapshot)) saveContract(snapshot, current);
+          else if (jsonDigest(readPlan(snapshot) ?? {}) !== jsonDigest(current))
+            throw new Error("Damaged accepted snapshot " + snapshot);
+          const history = taskFile(id, "progress.json");
+          if (!existsSync(history)) saveContract(history, []);
+          saveContract(reportFile(file), null);
+        }
+        pinPlan(file, current);
+        rejection = undefined;
+      } catch (error) {
+        const reason = errorMessage(error);
+        const count = rejection?.reason === reason ? rejection.count + 1 : 1;
+        rejection = { reason, count };
+        persist();
+        const content = "PLAN_REJECTED " + file + "\n" + reason;
+        if (count >= 3) {
+          ctx.ui?.notify?.(content + "\nThree identical failures. Planning paused.", "warning");
+          return;
+        }
+        return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
+          content: content + "\nRepair the draft. Reread it. Reply exactly PLAN_READY.", display: true }], continue: true };
       }
-      if (work.pending.length) return assign(event.entries);
+      if (work?.pending.length) return assign(event.entries);
       dispatch = false;
-      const review = startReview(event.entries, plan.file);
-      persist();
-      return review;
+      return startReview(event.entries, file);
     }
     if (stalledReported) return undefined;
     if (!inFlight()) return undefined; // nothing started: questions and read-only work are never held
@@ -963,7 +1066,6 @@ export default function (pi: ExtensionAPI) {
         }
         work = { pending, failures, findings: review.results };
         resetReview();
-        persist();
         return assign(event.entries);
       }
       markComplete(requirementsFile, review);
@@ -1047,7 +1149,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("turn_end", (event, ctx) => {
-    if (trackRequirementsWrites || !inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
+    if (planningActive || !inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
     const committed = feature.finish();
     if (committed && !dispatch) {
       work.committed = true;
@@ -1087,20 +1189,54 @@ export default function (pi: ExtensionAPI) {
     }
     const label = work.committed ? "Committed" : "Verified";
     current.changes.push({ id: work.pending[0], handoff: label + ": " + handoff });
-    saveContract(plan.file, current);
+    if (id) saveContract(taskFile(id, "progress.json"), current.changes);
+    else saveContract(plan.file, current);
     lastPlanRevision = fileRevision(plan.file);
     work.pending.shift();
     work.committed = false;
     work.handoff = handoff;
-    persist();
     return work.pending.length ? assign(event.entries) : startReview(event.entries, plan.file);
+  });
+
+  pi.registerCommand("task-resume", {
+    description: "Resume a saved Odoo task by ID in a fresh session",
+    async handler(args, ctx) {
+      const key = args.trim();
+      if (!ctx.isIdle() || plan || id || planningActive || !/^[a-f0-9-]{36}$/.test(key)) {
+        ctx.ui.notify("Use /task-resume <task-id> in a fresh idle session.", "warning");
+        return;
+      }
+      try {
+        const file = taskFile(key, "state.json");
+        checkFile(file);
+        const saved: GateState = JSON.parse(readFileSync(file, "utf8"));
+        const target = taskFile(key, "requirements.json");
+        if (saved.id !== key || saved.task?.status === "complete" ||
+            (saved.plan && saved.plan.file !== target) || (!saved.planning && (!saved.plan || !saved.work))) {
+          throw new Error("No open task for this ID.");
+        }
+        if (!saved.planning) {
+          const snapshot = readPlan(taskFile(key, "revisions/" + saved.plan!.digest + ".json"));
+          if (!snapshot || contractDigest(snapshot) !== saved.plan!.digest) throw new Error("Missing or invalid accepted revision.");
+          const current = readPlan(target);
+          if (!current || contractDigest(current) !== saved.plan!.digest)
+            throw new Error("Restore the accepted revision " + saved.plan!.digest + " before resuming.");
+        }
+        pi.appendEntry(STATE_ENTRY, saved);
+        restore(ctx, saved);
+        pi.sendUserMessage(planningActive ? planningPrompt() + "\nRead " + path.join(SKILLS_DIR, "odoo-task-requirements/SKILL.md") + " and the draft if present. Ask for missing context."
+          : reviewRequested || !work?.pending.length ? reviewRequest(target) : resumeText());
+      } catch (error) {
+        ctx.ui.notify(errorMessage(error), "error");
+      }
+    },
   });
 
   pi.on("session_compact", async (_event, ctx) => {
     if (!inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
-    const message = trackRequirementsWrites
-      ? { customType: "task-resume", content: PLANNING_RULE }
+    const message = planningActive
+      ? { customType: "task-resume", content: planningPrompt() }
       : reviewRequested && plan
       ? { customType: "review-gate", content: reviewRequest(plan.file) }
       : { customType: "task-resume", content: resumeText() };

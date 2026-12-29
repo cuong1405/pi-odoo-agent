@@ -41,7 +41,9 @@ Launch Pi from `/home/ubuntu/src/odoo/`. Start or revise a managed task with the
 
 Pi assigns one business outcome at a time, then reviews the integrated changes.
 Failed outcomes return individually for correction. Send plain messages to steer or resume
-an unfinished task, including after `/reload`. Use a separate session for unrelated work.
+an unfinished task, including after `/reload`. To continue in a fresh session,
+close the original and run `/task-resume <id>`. Use the task directory name
+under `~/.pi/agent/odoo-tasks/`. Use a separate session for unrelated work.
 
 After installation, check that Pi can run a unit test and a browser test
 that exercises a user action and asserts its outcome. Screenshot inspection

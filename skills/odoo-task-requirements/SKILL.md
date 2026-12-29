@@ -9,5 +9,5 @@ description: Plan or revise a managed Odoo task only on user request.
 4. One outcome per ID, dependencies first. MUST for requirements. SHOULD for preferences. Quote user or cite `implied: <reason>`.
 5. Preserve every constraint. Write checks as state, action, observable result. Exclude designs, APIs and test methods.
 6. Fill each scope entry using the planning prompt and its two indexes.
-7. Start with empty `changes`. On revision keep IDs and history. Change only requested commitments. Always reset `review` to null.
-8. Use `write` or `edit` only on /home/ubuntu/src/odoo/log/<task>_requirements.json. Revise in place. Follow the planning prompt to validate and finish.
+7. Keep changes empty and review null. Pi stores progress and reviews separately. On revision preserve IDs. Change only requested commitments.
+8. Use the absolute draft path in the system prompt. Follow the planning prompt to finish.

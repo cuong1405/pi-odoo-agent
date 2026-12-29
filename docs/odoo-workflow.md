@@ -44,7 +44,7 @@ including planned files and addons. Use addon-relative paths such as
 `controllers/main.py`. Prefix each path with its addon name for multiple
 addons. Cite only matching sections, for example
 `odoo-guidelines/guidelines/controllers.md#controllers`.
-The gate checks paths. No guideline is mandatory by default.
+At acceptance Pi resolves every cited path and heading. No guideline is mandatory by default.
 
 Implementation replaces the tables with the active outcome's cited sections
 ahead of AGENTS.md. Each section appears once. Unresolvable references
@@ -320,8 +320,17 @@ Inject `odoo-task-requirements` to plan or revise a task. Send plain follow-ups
 to steer an unfinished task, even after `/reload`. Steering preserves the current
 assignment and review progress. Use a separate session for unrelated work.
 
-Save the contract in
-`/home/ubuntu/src/odoo/log/<task>_requirements.json`. Business outcomes and
+Pi creates `~/.pi/agent/odoo-tasks/<id>/` and supplies the absolute path to
+`requirements.json`. Edit that draft with Pi tools, Bash or Python. Keep
+`changes` empty and `review` null. Use `log/` for execution evidence.
+Pi copies an existing planning session’s draft from its old log path on reload.
+
+To move an unfinished task to a fresh session, stop the original session.
+From the same workspace, run `/task-resume <id>` using the directory name.
+Use one session per task. Pi restores the saved phase and pending queue.
+Keep the directory intact. `state.json` and `revisions/` belong to Pi.
+
+Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
 scope references, handoffs, technical choices and test methods as revisable.
 
@@ -342,8 +351,11 @@ Ask for missing information and wait. A question leaves planning active,
 even after saving a draft. After all edits, reread the contract and verify
 the requested changes. Reply with exactly `PLAN_READY` to finish. Pi checks
 the saved contract at settlement before starting the next phase. Queued
-messages take priority over dispatch. A failed contract edit requires a successful save before
-dispatch. Interruptions leave planning active.
+messages take priority over dispatch. Interruptions leave planning active.
+Pi validates the final JSON, target repository, base commit, IDs, file scope
+and guideline sections. `PLAN_REJECTED` returns the error for automatic repair.
+Three consecutive identical failures pause planning. Acceptance snapshots
+the contract under `revisions/` and locks it until explicit revision.
 
 Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure
@@ -365,14 +377,14 @@ A missing prefix, empty handoff or oversized reply triggers a correction prompt.
 
 On clean addons, Pi takes the ID from the assignment and labels the handoff
 `Committed` or `Verified` using the recorded commit state. It appends the ID
-and handoff to `changes` and saves the remaining IDs in session state. Old text notes remain
-readable. Each assignment and fresh review drops prior conversation entries
+and handoff to `progress.json` and saves remaining IDs in `state.json`.
+Older single-file tasks retain their integrated evidence format. Each assignment and fresh review drops prior conversation entries
 without a model summary. Pi handles automatic compaction at its normal threshold during tasks.
 Manual and overflow compaction remain available.
 
 ### Review and corrections
 
-Keep the structured report in the contract. If any ID fails, name the failed
+Save the structured report in `review.json` beside the contract. If any ID fails, name the failed
 IDs and blockers in chat. Pi reopens them. For a clean review, reply in four
 short lines covering the reviewed branch and commit, pass count, business
 outcome, verification evidence and limitations, Git status and contract path.
@@ -381,7 +393,8 @@ Follow the `odoo-review` process from scratch. Map every changed file from the
 diff using the guideline indexes. Open each mapped section even if the contract
 already lists it. Complete the rules and merits passes before recording findings.
 
-Save the initial report in `review.results`. Record one verdict per requirement.
+Write `{"results": ...}` to `review.json`. The example below shows the value of
+`results`. Record one verdict per requirement.
 Mark unproven checks failed. Link each defect to every failed ID it affects.
 Use the exact section from `guidelinesRead` or `judgement` for a merits finding.
 Use `diff` for changed code and the commit hash read for code outside the diff.

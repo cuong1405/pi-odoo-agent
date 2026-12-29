@@ -13,6 +13,7 @@ export const PLAN_READY = "PLAN_READY";
 export const planningRule = [
   "Planning only. Write or revise ONLY the task requirements contract. NEVER implement, test, upgrade, commit or review.",
   "Need clarification? Ask the user and STOP. Blocked? Report the blocker and STOP.",
+  "Edit the draft freely with write, edit or Bash. PLAN_REJECTED → repair the draft and retry.",
   "Reread the saved contract. Verify EVERY requested change. Fix omissions.",
   `Only when complete, reply with exactly ${PLAN_READY} and STOP.`,
 ].join("\n");
@@ -42,7 +43,7 @@ export function planningGuidelines() {
 // Resolve only installed guideline files. Never put contract prose into the prompt.
 function section(link: string) {
   const match = /^(odoo-(?:web-)?guidelines\/guidelines\/[\w-]+\.md)#([\w-]+)$/.exec(link);
-  if (!match) throw new Error("Unknown guideline reference");
+  if (!match) throw new Error("Unknown guideline reference: " + link);
   const [, file, anchor] = match;
   const source = lines(file);
   let start = -1;
@@ -53,8 +54,24 @@ function section(link: string) {
     if (start >= 0) return source.slice(start, i).join("\n").trimEnd();
     if (line.slice(2).toLowerCase().replace(/[^\w -]/g, "").replaceAll(" ", "-") === anchor) start = i;
   }
-  if (start < 0) throw new Error("Unknown guideline section");
+  if (start < 0) throw new Error("Unknown guideline section: " + link);
   return source.slice(start).join("\n");
+}
+
+export function validateGuidelines(rows: { id: string; scope: { guidelines: string[] }[] }[]) {
+  const refs = new Map<string, Set<string>>();
+  for (const row of rows) {
+    for (const link of row.scope.flatMap(item => item.guidelines)) {
+      if (!refs.has(link)) refs.set(link, new Set());
+      refs.get(link)!.add(row.id);
+    }
+  }
+  const errors: string[] = [];
+  for (const [link, ids] of refs) {
+    try { section(link); }
+    catch { errors.push("Requirement " + [...ids].join(", ") + ": unresolved guideline " + link); }
+  }
+  if (errors.length) throw new Error(errors.join("\n") + "\nUse the exact file and anchor from the index.");
 }
 
 export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] }) {
