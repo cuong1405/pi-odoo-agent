@@ -413,6 +413,23 @@ test("shared defects reach each affected ID with the proposed fix and revision",
     }
 });
 
+test("review test blocks identify malformed sections and conflicting finding IDs", async t => {
+    const h = await harness(t, { count: 2 });
+    const report = h.review();
+    failReview(report);
+    report.results.guidelinesRead.push("odoo-review/SKILL.md");
+    report.results.findings[0].ids.push("2");
+    await h.saveReview(report);
+    const call = toolName => h.emit("tool_call", { toolName, input: {} });
+    assert.match((await call("odoo_verify")).reason, /guidelinesRead\/1.*section anchor/);
+    report.results.guidelinesRead.pop();
+    await h.saveReview(report);
+    assert.match((await call("odoo_test")).reason, /findings\[0\].*2 passes/);
+    report.results.findings[0].ids.pop();
+    await h.saveReview(report);
+    assert.equal(await call("odoo_verify"), undefined);
+});
+
 test("incomplete reports and contradictory verdicts cannot unlock review tests", async t => {
     const h = await harness(t);
     const report = h.review();

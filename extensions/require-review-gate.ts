@@ -376,7 +376,8 @@ function checkReview(file: string, revisionAtRequest: string | undefined, staleR
       problems.push(`${label}: cite a section in guidelinesRead or use judgement.`);
     }
     for (const id of finding.ids) {
-      if (results.get(id)?.passes !== false) problems.push(`${label}: ${id} must have a failed verdict.`);
+      if (!results.has(id)) problems.push(`${label}: missing verdict for ${id}.`);
+      else if (results.get(id)!.passes) problems.push(`${label}: ${id} passes but appears in a finding. Reconcile the verdict and affected IDs against the evidence.`);
       covered.add(id);
     }
   }
@@ -620,10 +621,13 @@ export default function (pi: ExtensionAPI) {
   });
 
   const inReview = () => inTask() && reviewRequested && task.status !== "complete";
-  const hasInitialResults = () => {
-    if (!plan) return false;
+  const reviewBlockers = () => {
+    if (!plan) return ["Missing accepted task plan."];
     const { problems, task: saved } = checkReview(plan.file, revisionAtRequest, staleReviews());
-    return !problems.length && !!saved && contractDigest(saved) === plan.digest;
+    if (saved && contractDigest(saved) !== plan.digest) {
+      problems.unshift("Restore the approved contract. Change only review.results.");
+    }
+    return problems;
   };
 
   // Pi can compact and continue within one run. Project each request separately
@@ -643,7 +647,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const reviewing = inReview();
-    const prompt = reviewing ? reviewInstructions(hasInitialResults())
+    const prompt = reviewing ? reviewInstructions(reviewBlockers().length === 0)
       : inTask() && trackRequirementsWrites ? planningGuidelines() : cached?.text;
     let first = true;
     const projected: typeof messages = messages.map(message => {
@@ -686,8 +690,9 @@ export default function (pi: ExtensionAPI) {
     if (event.toolName === "odoo_verify" && !inReview()) {
       return { block: true, reason: "Managed review only. Use odoo_test now." };
     }
-    if (inReview() && (event.toolName === "odoo_verify" || event.toolName === "odoo_test") && !hasInitialResults()) {
-      return { block: true, reason: "Complete odoo-review ## Process and save fresh review.results for every ID before testing." };
+    if (inReview() && (event.toolName === "odoo_verify" || event.toolName === "odoo_test")) {
+      const problems = reviewBlockers();
+      if (problems.length) return { block: true, reason: "Resolve before testing:\n" + numbered(problems) };
     }
     if (!inTask()) return;
     if (event.toolName === "bash" && plan && work?.pending.length && !dispatch) {
@@ -830,7 +835,7 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      return { addons, base, roots: reposEdited(cwd), canVerify: inReview() && hasInitialResults() };
+      return { addons, base, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
     };
   });
 
