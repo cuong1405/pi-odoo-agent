@@ -2194,7 +2194,8 @@ test("implementation keeps the workspace and review skill available without fina
     for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
     assert.match(impl.rules, /odoo_test.*unproven.*SKIP.*Reuse passing evidence/);
     assert.match(impl.rules, /Business logic.*Assertion → that test only.*dependent tests only/);
-    assert.match(impl.rules, /NEVER cycle through classes/);
+    assert.match(impl.rules, /NEVER cycle through classes.*sequentially OR in parallel/);
+    assert.match(impl.rules, /Rejected selector → narrow to exact methods/);
     assert.match(impl.rules, /behavior-neutral imports → static checks only/);
     assert.match(impl.project_context, /Third identical failure.*STOP retries/);
     assert.equal(impl.project_context, system.sections.project_context);
@@ -2313,6 +2314,11 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     await h.turn("Handoff: controller verified");
     const next = await project(first);
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
+    for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
+        assert.match(prompt, /NEVER PLAY SAFE.*Old code and tests have NO authority/);
+        assert.match(prompt, /NEVER add or rerun tests.*just to be safe/);
+        assert.match(prompt, /NEVER append.*second path or duplicate test/);
+    }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
     assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
     await h.turn("Handoff: form verified");
@@ -2355,7 +2361,7 @@ test("fresh sessions resume an assignment and independent review from separate a
     await h.turn("Handoff: first verified");
     assert.deepEqual(state().work.pending, ["2"]);
     await fresh();
-    assert.match(h.userMessage, /Requirement #2.*first verified/s);
+    assert.match(h.userMessage, /progress\.json.*Requirement #2.*first verified/s);
     assert.match(h.rules.odoo_workflow, /absolute addon directories/);
     await h.turn("Handoff: second verified");
     assert.equal(state().reviewing, true);

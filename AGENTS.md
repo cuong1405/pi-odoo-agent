@@ -2,10 +2,10 @@
 
 ## SOURCE AND DEBUGGING
 
-- Resume or compaction → recheck instructions, contract, assignment, handoff, Git, source and logs.
+- After compaction, recheck the contract, assignment, handoff, Git, source and logs.
 - Check Community first. Search `/home/ubuntu/src/odoo/community/odoo/` and `/home/ubuntu/src/odoo/community/addons/`. Trace definitions, callers and overrides across ALL configured addon roots. Cite absolute file paths and symbols.
 - NEVER invent APIs, historical IDs, migration states or fixtures. Verify against source, Git history and runtime evidence.
-- Reuse logs across phases and reloads. Evidence expires only when the tested behavior, assertion, fixture or relevant environment changes.
+- Evidence survives reloads. Only changes to tested behavior, assertions, fixtures or relevant environment invalidate it.
 - Verify upgrades ONLY when upgrade behavior changed or required upgrade evidence is missing.
 
 ### FAILURE → STOP EDITING. DO THESE STEPS IN ORDER.
@@ -14,7 +14,7 @@
 2. Trace EXPECTED back to the acceptance check and fixture. Trace ACTUAL from the real entry point through Odoo, overrides and each super() call. Compare type, meaning and value at each boundary. NEVER infer meaning from a field name.
 3. Locate the FIRST divergence. State one possible cause and one observation that would disprove it. Check existing evidence first. Run the smallest probe below if evidence is missing.
 4. Record the cause, absolute source path, symbol and observed result. Classify it as code, test, fixture or environment. No proof → NO FIX. NEVER derive expected values from the output under test.
-5. Implementation only → fix ONE proven cause. Remove temporary diagnostics. Rerun the failing case first. Confirm it actually ran and passed. THEN run affected checks. Review → record the finding.
+5. Implementation only → fix ONE proven cause. Remove temporary diagnostics. Rerun the failing case first. Confirm it ran and passed.
 
 **Choose the probe by failure.**
 
@@ -25,9 +25,9 @@
 
 **Count failures per check and symptom across retries and compaction. Ignore changing IDs and timestamps.**
 
-- First failure → follow steps 1–5. Repeat only to measure something the logs cannot establish.
+- First failure → repeat ONLY to measure what logs cannot establish.
 - Second identical failure → STOP patching. Recheck the assumption against Community source. Test a different explanation with a smaller probe BEFORE another run.
-- Third identical failure → STOP retries for that check. Report evidence, rejected causes and missing proof. Continue independent checks. Implementation → `Blocked:` with cause. Review → fail the affected ID.
+- Third identical failure → STOP retries for that check. Report evidence, rejected causes and missing proof. Continue independent checks. Implementation → `Blocked:` with cause.
 
 ## MANDATORY SKILLS
 
@@ -41,7 +41,7 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 - UI requirements, browser or onchange tests → `odoo-browser-tests`
 - Diff, commit, PR or module review → `odoo-review`
 - Draft or revise a commit message ONLY → `odoo-git`
-- Released upstream Community or Enterprise changes ONLY → `odoo-stable-policy`. Custom addons → NEVER apply stable policy or check sibling branches.
+- Released upstream Community or Enterprise changes ONLY → `odoo-stable-policy` and sibling checks.
 
 ## WORKSPACE
 
@@ -55,5 +55,5 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 ## GIT AND DATABASES
 
 - One repo. Declared addons only. Check status. Create or resume the task branch before addon edits. NEVER edit main.
-- Preserve data, access, integrations, other outcomes and unrelated work. NEVER discard changes with blanket checkout, restore or reset.
-- Odoo and database operations → Pi Odoo tools ONLY. NEVER Bash. QA only on automatic task databases.
+- Preserve other outcomes and unrelated work. Outside managed tasks, protect data, access and integrations too. NEVER discard changes with blanket checkout, restore or reset.
+- Odoo and database operations → Pi Odoo tools ONLY. NEVER Bash.

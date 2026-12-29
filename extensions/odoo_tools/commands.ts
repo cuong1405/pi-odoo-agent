@@ -531,7 +531,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_verify", "Run full contract verification during review", [
     "Use odoo_verify ONLY in managed review AFTER saving initial review.results. Missing evidence for one case → use a focused test.",
-    "Check reports before odoo_verify. ONE successful full run per relevant state. Reuse across commits, reloads and reviews. NEVER repeat for reassurance, revised verdicts or changed output paths.",
+    "Check reports before odoo_verify. ONE successful full run per relevant state. NEVER repeat “to be safe”, after a reload, for a new commit hash or revised verdicts.",
     "Retry a failed odoo_verify ONLY after correcting the cause. Diagnose with focused tests or probes.",
   ], "Checks source, fresh installation, assets, demo data, populated upgrade and addon suites. Runs detected visual classes separately. Returns results and log paths.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "ALL absolute addon directories in exact contract order. No subsets or duplicates." }),
@@ -560,14 +560,14 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
   });
 
-  operation("odoo_test", "Run focused tests for missing or invalidated evidence", [
-    "Before odoo_test, identify the unproven check or the change invalidating a pass. Neither → SKIP. Reuse passing evidence, including suite results.",
-    "Finish related edits before odoo_test. Business logic → affected methods only. Assertion → that test only. Shared fixture or helper → dependent tests only.",
-    "NEVER use odoo_test for reassurance. Documentation, comments, formatting and behavior-neutral imports → static checks only.",
-    "NEVER cycle through classes with odoo_test. Run a whole class ONLY when every method needs verification.",
-  ], "Runs selected Python, HTTP, browser tour or HOOT tests on the task database. Stop odoo_server first. Check executed and skipped counts.", {
+  operation("odoo_test", "Prove missing checks with exact test methods only", [
+    "Before EACH odoo_test call, name the unproven acceptance check or reproduced defect and why evidence is missing or stale. Cannot name both → SKIP. Reuse passing evidence across assignments.",
+    "Finish related edits first. Business logic → affected methods only. Assertion → that test only. Shared fixture or helper → dependent tests only.",
+    "NEVER cycle through classes, sequentially OR in parallel. NEVER reconstruct a suite with odoo_test. Rejected selector → narrow to exact methods. NEVER broaden.",
+    "Passing check still valid → STOP. No reassurance runs. Documentation, comments, formatting and behavior-neutral imports → static checks only.",
+  ], "Run only methods that need evidence. Stop odoo_server first. Check executed and skipped counts. Never run concurrent tests on the same database.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "Only affected absolute addon directories from one Git repository." }),
-    selector: Type.String({ minLength: 1, description: "Copy exact names from source. Batch methods of ONE class as :TestLoan.test_a,:TestLoan.test_b. Whole class: :TestLoan. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
+    selector: Type.String({ minLength: 1, description: "Copy exact names from source. Batch methods of ONE class as :TestLoan.test_a,:TestLoan.test_b. Whole class ONLY if EVERY method independently needs evidence. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
     mode: StringEnum(["run", "upgrade", "install"], {
       description: "Use run for installed addons. Use upgrade only when changes require a module update. Use install only for uninstalled addons.",
     }),

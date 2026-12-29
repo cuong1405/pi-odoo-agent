@@ -337,7 +337,7 @@ Save initial review.results AFTER both passes, BEFORE testing. Then reassess.`;
 ${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
-Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
+For EACH added test, identify the distinct required failure it catches. Flag redundant cases and workarounds that leave superseded logic alive. NEVER demand line or branch coverage.
 ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)} as {"results":{"verdicts":[],"findings":[],"guidelinesRead":[]}}. Leave requirements.json untouched.` : "Contract file: write ONLY review.results."} One verdict per ID. Match each acceptance check to observable evidence.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests.
@@ -1119,6 +1119,7 @@ export default function (pi: ExtensionAPI) {
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs.`,
+      id && "Check prior evidence before testing: " + taskFile(id, "progress.json"),
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       ...row.scope.map(({ area }) => "Area: " + area),
