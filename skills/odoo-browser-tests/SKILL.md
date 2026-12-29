@@ -4,7 +4,7 @@ description: Run UI tours and verify screenshots.
 ---
 
 1. Use HttpCase. Create the actor and register the tour. Assert the required visible result before ending the tour.
-2. Pass an absolute screenshots directory to odoo_test. Capture only the target tour after its wait succeeds, before cleanup. Never force failure.
+2. Capture the target tour after its wait succeeds, before cleanup. NEVER force failure.
 
 ```python
 from unittest.mock import patch
@@ -26,4 +26,5 @@ class TestOfferVisual(HttpCase):
 ```
 
 3. Use the exact PNG path logged for that method. Call describe_screenshot once per image. Include actor, action and visible criteria in question.
-4. Check visible facts. Investigate NO. Missing image, UNCLEAR or error means unverified. Always keep browser assertions independent.
+4. Report each visible criterion against its inspected PNG. Investigate NO. Missing image, UNCLEAR or error means unverified. NEVER infer visual success from a passing tour.
+5. Verify saved records after the tour. Keep browser assertions independent.

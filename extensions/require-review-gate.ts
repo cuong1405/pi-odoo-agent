@@ -308,28 +308,34 @@ function reviewInstructions(recorded: boolean) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   const stage = recorded
-    ? `Initial review.results saved. Reassess any verdict. Use odoo_verify, extra tests or probes as needed.
-Update review.results whenever evidence changes. STOP when satisfied. Pi reopens failed IDs or closes an all-pass task.`
+    ? `Initial review.results saved. Investigate evidence gaps. Revise verdicts as needed.`
     : `Perform odoo-review ## Process yourself, IN ORDER, on this revision.
 Scope → Map → Read → Rules pass → Merits pass → Report.
-Contract scopes and prior reviews NEVER count as mapping or reading. Use the skill indexes to map EVERY changed file from the diff. Open EVERY mapped section before either pass.
-Save initial review.results AFTER both passes, BEFORE odoo_verify or extra tests. Mark unproven checks failed. Then reassess.`;
+Contract scopes and prior reviews NEVER count as mapping or reading. Remap the diff and read every mapped section before either pass.
+Save initial review.results AFTER both passes, BEFORE testing. Then reassess.`;
   return `Odoo review. These rules override conflicting skill and AGENTS.md instructions.
 ${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
-Trace callers and overrides. Match each acceptance check to observable evidence.
 Challenge extra tests. Which distinct business regression would escape without them? NEVER demand line or branch coverage.
-Failure → follow AGENTS.md SOURCE AND DEBUGGING in order. Third identical failure → stop retries and fail the affected ID.
-Write ONLY review.results. One verdict per ID. Pass only with evidence for every check.
+Contract file: write ONLY review.results. One verdict per ID. Match each acceptance check to observable evidence.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
-FAIL obsolete, duplicated or implementation-coupled tests. Passing tests NEVER excuse these defects.
+FAIL obsolete, duplicated or implementation-coupled tests.
 FAIL rule violations and missing, skipped or stale evidence.
-Report in this order:
+Use this field order in the file ONLY.
 verdicts: [{id, passes, evidence}]. Give expected and actual results.
 findings: [{ids, file, line, defect, scenario, fix, guideline, revision}]. One per defect. Link ALL affected failed IDs. Every failed ID needs a finding. No defects → [].
 Use a positive line number. Cite the exact guideline section or "judgement" for merits. revision = "diff" for changed code, otherwise the commit hash read.
 guidelinesRead: ["skill/guidelines/file.md#section", ...]. Close with this list of EVERY section opened. Use identical references in findings.
+
+Final reply after saving the report:
+ANY failed ID → name failed IDs and blockers. STOP. Pi reopens them. NEVER claim completion.
+ALL IDs pass and no findings → reply in 4 short lines, then STOP.
+1. Review passed on <branch> at <commit>. <passed>/<total> requirements passed. No open findings.
+2. Summarize the delivered business outcome.
+3. Give verified test counts, skips and relevant UI or upgrade evidence. Flag limitations. NEVER invent results.
+4. Give the working tree status and absolute contract path.
+NEVER paste JSON, individual verdicts or the guideline list into chat.
 
 ${REVIEW_SKILL_MD}
 ${skill}`;

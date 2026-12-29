@@ -115,6 +115,7 @@ async function harness(t, {
     const pi = {
         events: { on: (name, fn) => bus.set(name, fn), emit: (name, data) => bus.get(name)?.(data) },
         registerTool: tool => {
+            (h.definitions ??= {})[tool.name] = tool;
             (h.tools ??= {})[tool.name] = async params => tool.execute("check",
                 validateToolArguments(tool, { name: tool.name, arguments: params }), undefined, undefined, ctx);
             h.verify = h.tools.odoo_verify;
@@ -363,10 +364,11 @@ test("review requires independent mapping before recording verdicts and allows o
     assert.match(instructions, /NEVER fix code.*skip stable policy and upstream sibling checks/);
     assert.match(instructions, /Scope → Map → Read → Rules pass → Merits pass → Report/);
     assert.match(instructions, /Contract scopes and prior reviews NEVER count/);
-    assert.match(instructions, /AFTER both passes, BEFORE odoo_verify or extra tests/);
+    assert.match(instructions, /AFTER both passes, BEFORE testing/);
     assert.match(instructions, /findings: .*defect, scenario, fix, guideline, revision/);
     assert.match(instructions, /guidelinesRead: .*EVERY section/);
-    assert.match(instructions, /Write ONLY review.results.*One verdict per ID.*evidence for every check/);
+    assert.match(instructions, /Contract file: write ONLY review.results.*One verdict per ID.*observable evidence/);
+    assert.match(instructions, /ANY failed ID.*NEVER claim completion/);
     assert.doesNotMatch(request, /odoo_verify|review\.results/);
     await h.saveReview({ results: h.review().results });
     await h.finish();
@@ -1155,7 +1157,12 @@ test("managed verification waits for initial verdicts and accepts revised eviden
     failReview(initial);
     await h.saveReview(initial);
     const projected = await h.emit("context_with_system", { messages: [] });
-    assert.match(projected.messages[0].sections.odoo_assignment, /Initial review.results saved.*as needed/);
+    const reassessment = projected.messages[0].sections.odoo_assignment;
+    assert.match(reassessment, /Initial review.results saved.*as needed/);
+    assert.match(reassessment, /ANY failed ID.*Pi reopens/);
+    assert.match(reassessment, /ALL IDs pass and no findings.*4 short lines/);
+    assert.match(reassessment, /Review passed on <branch> at <commit>.*<passed>\/<total>/);
+    assert.match(reassessment, /NEVER paste JSON, individual verdicts or the guideline list into chat/);
     assert.equal(await testCall(), undefined);
     assert.equal(await verify(), undefined);
     await h.verify(h.params);
@@ -2123,12 +2130,13 @@ test("implementation keeps the workspace and review skill available without fina
     const h = await harness(t, { planning: true });
     await h.finish();
     const { buildSystemPromptSections } = await import(new URL("./core/system-prompt.js", agent));
+    const { odoo_test: focused, odoo_verify: full } = h.definitions;
     const system = {
         role: "system", content: "", toolsAdded: [{ name: "odoo_test" }, { name: "odoo_verify" }],
         sections: buildSystemPromptSections({
             cwd: h.repo, selectedTools: ["read", "odoo_test", "odoo_verify"],
-            toolSnippets: { odoo_verify: "Verify final changes", odoo_test: "Run tests" },
-            toolGuidelines: { odoo_verify: ["Use odoo_verify only on request."] },
+            toolSnippets: { odoo_verify: full.promptSnippet, odoo_test: focused.promptSnippet },
+            toolGuidelines: { odoo_verify: full.promptGuidelines, odoo_test: focused.promptGuidelines },
             skills: ["odoo-review", "odoo-git"].map(name => ({
                 name, description: name, filePath: path.join(h.skills, name, "SKILL.md"),
             })),
@@ -2139,7 +2147,17 @@ test("implementation keeps the workspace and review skill available without fina
     const messages = [system, { role: "system", toolsRemoved: [{ name: "odoo_verify" }] }];
     const projected = await h.emit("context_with_system", { messages });
     assert.doesNotMatch(JSON.stringify(projected), /odoo_verify|review[- ]gate|review\.results/);
-    assert.equal(projected.messages[0].sections.project_context, system.sections.project_context);
+    const impl = projected.messages[0].sections;
+    assert.ok(impl.tools.includes(focused.promptSnippet));
+    assert.ok(!impl.tools.includes(full.promptSnippet));
+    for (const rule of focused.promptGuidelines) assert.ok(impl.rules.includes(rule));
+    for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
+    assert.match(impl.rules, /odoo_test.*unproven.*SKIP.*Reuse passing evidence/);
+    assert.match(impl.rules, /Business logic.*Assertion → that test only.*dependent tests only/);
+    assert.match(impl.rules, /NEVER cycle through classes/);
+    assert.match(impl.rules, /behavior-neutral imports → static checks only/);
+    assert.match(impl.project_context, /Third identical failure.*STOP retries/);
+    assert.equal(impl.project_context, system.sections.project_context);
     assert.equal(projected.messages[0].sections.skills, system.sections.skills);
     assert.deepEqual(projected.messages[0].toolsAdded, [{ name: "odoo_test" }]);
     assert.match(projected.messages[0].sections.skills, /odoo-git/);
@@ -2149,6 +2167,12 @@ test("implementation keeps the workspace and review skill available without fina
     const reviewing = await h.emit("context_with_system", { messages });
     assert.ok(reviewing.messages[0].sections.odoo_assignment.includes(reviewText));
     assert.equal(reviewing.messages[0].toolsAdded.length, 2);
+    const reviewSections = reviewing.messages[0].sections;
+    assert.ok(reviewSections.tools.includes(full.promptSnippet));
+    for (const rule of full.promptGuidelines) assert.ok(reviewSections.rules.includes(rule));
+    assert.match(reviewSections.rules, /odoo_verify ONLY in managed review AFTER saving initial review.results/);
+    assert.match(reviewSections.rules, /ONE successful full run.*NEVER repeat/);
+    assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|ONE successful full run/);
     assert.equal(system.toolsAdded.length, 2);
     assert.equal(await read(), undefined);
     const failed = h.review();
@@ -2236,13 +2260,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(rendered, /assigned acceptance checks.*distinct business failure.*NEVER chase line or branch coverage/);
     assert.match(rendered, /STOP adding tests.*NEVER weaken expectations/);
     assert.match(rendered, /BLOCK handoff for dead code, redundant tests/);
-    assert.match(rendered, /SOURCE AND DEBUGGING.*NEVER patch or retry on a guess.*Third identical failure/);
-    assert.match(rendered, /Before EVERY odoo_test call.*SKIP the run.*Reuse passing evidence/);
-    assert.match(rendered, /ONLY affected methods.*Business logic.*Assertion → that test only.*dependent tests only/);
-    assert.match(rendered, /formatting and behavior-neutral import changes → static checks only/);
-    assert.match(rendered, /Verify upgrades ONLY.*Full suite ONLY during final verification or review.*NEVER cycle through all classes/);
-    assert.match(rendered, /Only changes affecting what a check exercises or asserts make its result stale/);
-    assert.doesNotMatch(rendered, /Run focused tests after the final edit/);
+    assert.doesNotMatch(rendered, /Third identical failure|odoo_test|Verify upgrades ONLY|Run focused tests after the final edit/);
     assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
     assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));
@@ -2260,7 +2278,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const review = await project(next);
     const prompt = getCurrentSystemPrompt(review);
     assert.match(prompt, /^Odoo review/);
-    assert.match(prompt, /SOURCE AND DEBUGGING.*stop retries and fail the affected ID/);
+    assert.doesNotMatch(prompt, /Third identical failure/);
     assert.match(prompt, /Audit ALL business logic and tests.*unchanged files/);
     assert.match(prompt, /Match each acceptance check to observable evidence/);
     assert.match(prompt, /NEVER demand line or branch coverage/);

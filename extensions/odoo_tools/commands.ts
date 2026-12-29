@@ -26,7 +26,7 @@ const logLevel = Type.Optional(StringEnum([
   "info", "debug_rpc", "warn", "test", "critical", "runbot",
   "debug_sql", "error", "debug", "debug_rpc_answer", "notset",
 ], { description: "Native Odoo log level for the run. Omit to inherit." }));
-const screenshots = option("Screenshot directory for this run. Omit to inherit the configured Odoo path.");
+const screenshots = option("Absolute screenshot directory. Omit to use the configured Odoo path.");
 const limitTimeReal = Type.Optional(Type.Integer({ description: "Wall-clock limit in seconds. Zero disables this limit. Omit to inherit." }));
 const sampling = { type: "json_schema", strict: "prefer" } as const;
 const helper = (file: string) => fileURLToPath(new URL(file, import.meta.url));
@@ -434,13 +434,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     }
   }
 
-  function operation(name: string, label: string, guideline: string, description: string,
+  function operation(name: string, label: string, guideline: string | string[], description: string,
                      options: Record<string, ArgumentField>) {
     if (["odoo_module", "odoo_db", "odoo_i18n", "odoo_populate"].includes(name)) {
       options = { ...options, log_handler: logHandler, log_level: logLevel };
     }
     pi.registerTool({
-      name, label, promptSnippet: label, promptGuidelines: [guideline],
+      name, label, promptSnippet: label, promptGuidelines: Array.isArray(guideline) ? guideline : [guideline],
       description, exposure: "direct", executionMode: "sequential",
       constrainedSampling: sampling,
       parameters: parameters(name, options),
@@ -529,11 +529,14 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     });
   }
 
-  operation("odoo_verify", "Verify final addon changes",
-    "Run odoo_verify only during managed review after saving initial verdicts.",
-    "Check source, fresh installation and populated upgrade. Include all contract addons in order.", {
-    visual: flag("Require a Test...Visual browser class to run."),
-    screencasts: option("Directory for browser recordings. Omit to inherit."),
+  operation("odoo_verify", "Run full contract verification during review", [
+    "Use odoo_verify ONLY in managed review AFTER saving initial review.results. Missing evidence for one case → use a focused test.",
+    "Check reports before odoo_verify. ONE successful full run per relevant state. Reuse across commits, reloads and reviews. NEVER repeat for reassurance, revised verdicts or changed output paths.",
+    "Retry a failed odoo_verify ONLY after correcting the cause. Diagnose with focused tests or probes.",
+  ], "Checks source, fresh installation, assets, demo data, populated upgrade and addon suites. Runs detected visual classes separately. Returns results and log paths.", {
+    addons: Type.Array(Type.String(), { minItems: 1, description: "ALL absolute addon directories in exact contract order. No subsets or duplicates." }),
+    visual: flag("Set true ONLY to require a Test...Visual class. Detected visual classes run automatically. Omit otherwise."),
+    screencasts: option("Absolute browser recording directory. Omit to inherit."),
     screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });
 
@@ -557,13 +560,16 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
   });
 
-  operation("odoo_test", "Run Odoo addon tests",
-    "Target one class with odoo_test. Batch related methods.",
-    "Run focused tests on the task database. Stop odoo_server first.", {
-    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories in one Git repository." }),
-    selector: Type.String({ minLength: 1, description: "Python, HTTP or tours: :TestLoan or :TestLoan.test_a,:TestLoan.test_b. HOOT: hoot/web[@web/core] or sibling test paths in brackets." }),
+  operation("odoo_test", "Run focused tests for missing or invalidated evidence", [
+    "Before odoo_test, identify the unproven check or the change invalidating a pass. Neither → SKIP. Reuse passing evidence, including suite results.",
+    "Finish related edits before odoo_test. Business logic → affected methods only. Assertion → that test only. Shared fixture or helper → dependent tests only.",
+    "NEVER use odoo_test for reassurance. Documentation, comments, formatting and behavior-neutral imports → static checks only.",
+    "NEVER cycle through classes with odoo_test. Run a whole class ONLY when every method needs verification.",
+  ], "Runs selected Python, HTTP, browser tour or HOOT tests on the task database. Stop odoo_server first. Check executed and skipped counts.", {
+    addons: Type.Array(Type.String(), { minItems: 1, description: "Only affected absolute addon directories from one Git repository." }),
+    selector: Type.String({ minLength: 1, description: "Copy exact names from source. Batch methods of ONE class as :TestLoan.test_a,:TestLoan.test_b. Whole class: :TestLoan. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
     mode: StringEnum(["run", "upgrade", "install"], {
-      description: "Use run for installed addons, upgrade (-u) to apply changes, or install (-i) for uninstalled addons only.",
+      description: "Use run for installed addons. Use upgrade only when changes require a module update. Use install only for uninstalled addons.",
     }),
   });
 

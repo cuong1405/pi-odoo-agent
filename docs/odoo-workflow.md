@@ -121,7 +121,7 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run one Python class, its methods or a focused HOOT selection. Use `run`, `install` (`-i`) or `upgrade` (`-u`). | `{"selector":":TestLoan","mode":"upgrade"}` |
+| `odoo_test` | Run only affected methods or a focused HOOT selection. | `{"selector":":TestLoan.test_confirm","mode":"run"}` |
 | `odoo_verify` | Run optional checks after saving initial review results. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -149,8 +149,8 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** For Python, HTTP routes and tours select one class
-  (`:TestLoan`) or its methods (`:TestLoan.test_confirm,:TestLoan.test_cancel`).
+- **Focused tests.** For Python, HTTP routes and tours batch affected methods
+  (`:TestLoan.test_confirm,:TestLoan.test_cancel`). Use `:TestLoan` only when every method needs verification.
   Pi qualifies Python selectors with the supplied addons. For JavaScript, use a
   HOOT suite, a test or sibling paths in one selected addon, e.g.
   `hoot/loan[@loan/form]` or `hoot/loan[@loan/form/save,@loan/form/cancel]`.
@@ -278,7 +278,7 @@ During implementation choose the relevant checks for the selected `addons`.
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"selector":":TestLoan","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
+| `odoo_test` | `{"selector":":TestLoan.test_confirm","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
 
 During implementation, run focused unit or integration checks per requirement.
 Defer browser tests to final review unless needed to diagnose a UI defect.
@@ -372,6 +372,11 @@ Manual and overflow compaction remain available.
 
 ### Review and corrections
 
+Keep the structured report in the contract. If any ID fails, name the failed
+IDs and blockers in chat. Pi reopens them. For a clean review, reply in four
+short lines covering the reviewed branch and commit, pass count, business
+outcome, verification evidence and limitations, Git status and contract path.
+
 Follow the `odoo-review` process from scratch. Map every changed file from the
 diff using the guideline indexes. Open each mapped section even if the contract
 already lists it. Complete the rules and merits passes before recording findings.
@@ -407,8 +412,9 @@ For an all-pass report, save an empty `findings` array. Keep the list of section
 read. Older verdict arrays remain readable during corrections. Replace them
 with a structured report at the next review.
 
-A fresh, complete report unlocks `odoo_verify` and `odoo_test`. Run checks as
-needed and revise verdicts as evidence changes. When the reviewer stops, Pi
+A fresh, complete report unlocks `odoo_verify` and `odoo_test`. Reuse passing
+evidence across review rounds. Run a focused check for an isolated gap.
+Revise verdicts as evidence changes. When the reviewer stops, Pi
 uses the latest saved results.
 
 The gate checks for verdicts saved after review started and verifies Git scope. Invalid reports
