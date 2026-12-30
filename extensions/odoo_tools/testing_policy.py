@@ -1,7 +1,6 @@
-"""Serialize managed QA operations and reuse completed full verification reports."""
+"""Reuse completed full verification reports."""
 
 import ast
-import fcntl
 import hashlib
 import json
 import os
@@ -55,37 +54,30 @@ def _changes_database(tool, params):
 
 
 @contextmanager
-def testing_policy(scope, tool, params, report, logs):
+def testing_policy(scope, tool, params, report):
     task = scope.get('testing')
     if not task or (tool not in ('odoo_test', 'odoo_verify') and not _changes_database(tool, params)):
         yield
         return
     file = Path(task['directory']) / 'verification.json'
-    # Pi serializes tool calls within one session. Protect the shared QA database
-    # across processes as well. A cancelled process releases the lock on exit.
-    with (logs / (scope['database'] + '.verification.lock')).open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError('QA database busy. Wait for the active operation.') from exc
-        if tool != 'odoo_verify':
-            yield
-            if _changes_database(tool, params) or (tool == 'odoo_test' and params['mode'] != 'run'):
-                file.unlink(missing_ok=True)
-            return
-
-        digest = _inputs(task)
-        state = json.loads(file.read_text()) if file.exists() else {}
-        full = state.get('full')
-        if state.get('inputs') == digest and full and all(Path(f).is_file() for f in full['files']):
-            if full['skipped']:
-                raise ValueError('Full verification completed with skips. Target missing methods. Read ' + full['files'][0])
-            raise ValueError('Full verification already passed. Reuse ' + full['files'][0])
-
+    if tool != 'odoo_verify':
         yield
-        if digest != _inputs(task):
-            raise ValueError('Test inputs changed during execution. Evidence discarded.')
-        _save(file, {'inputs': digest, 'full': {
-            'files': [report['log'], *report['logs'], *report['screenshots']],
-            'skipped': any(' skipped:' in check for check in report['checks']),
-        }})
+        if _changes_database(tool, params) or (tool == 'odoo_test' and params['mode'] != 'run'):
+            file.unlink(missing_ok=True)
+        return
+
+    digest = _inputs(task)
+    state = json.loads(file.read_text()) if file.exists() else {}
+    full = state.get('full')
+    if state.get('inputs') == digest and full and all(Path(f).is_file() for f in full['files']):
+        if full['skipped']:
+            raise ValueError('Full verification completed with skips. Target missing methods. Read ' + full['files'][0])
+        raise ValueError('Full verification already passed. Reuse ' + full['files'][0])
+
+    yield
+    if digest != _inputs(task):
+        raise ValueError('Test inputs changed during execution. Evidence discarded.')
+    _save(file, {'inputs': digest, 'full': {
+        'files': [report['log'], *report['logs'], *report['screenshots']],
+        'skipped': any(' skipped:' in check for check in report['checks']),
+    }})

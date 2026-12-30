@@ -27,7 +27,7 @@ Bubblewrap launch has a private tmpfs. Logs survive `/reload` and compaction
 and disappear when the sandbox exits. Sessions opened with `/new` in the
 same sandbox use separate directories on that mount.
 
-Database dumps, migration snapshots, database locks and translation exports
+Database dumps, migration snapshots and translation exports
 stay in `~/src/odoo/log/` (or `ODOO_LOG_DIR`). Contract and progress files
 remain in the task directory. Reopening a session in a new sandbox restores
 the task, but previous temporary logs are gone.
@@ -341,7 +341,9 @@ The gate checks recorded outcomes without requiring a particular Odoo tool.
 Reuse valid results and rerun affected checks after fixes.
 
 After initial verdicts, `odoo_test` has no strike counter, method budget
-or replay restriction. The task database lock prevents concurrent use.
+or replay restriction. Pi runs Odoo tools sequentially within a session.
+Use one session at a time for each QA or migration database. Separate Pi
+processes can otherwise modify the same database concurrently.
 `verification.json` tracks only reusable full verification reports. A failed
 run never publishes a report. Changed inputs or missing logs permit a new run.
 

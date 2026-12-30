@@ -44,7 +44,7 @@ class MigrationRunnerTest(unittest.TestCase):
                 selection = {'addons': [str(addon)], 'database': database}
                 if directory == tree:
                     selection.update(root=str(current), tree=str(tree))
-                return operations.main('odoo_module', json.dumps(selection), tmp, json.dumps(kwargs))
+                return operations.main('odoo_module', json.dumps(selection), str(workspace / 'storage'), json.dumps(kwargs))
 
             warning = '1 WARNING test_loan-upgrade odoo.addons.loan: historical record skipped'
             script = '1 INFO test_loan-upgrade odoo.modules.migration: module loan: Running upgrade 2.0 post-data'
@@ -57,6 +57,7 @@ class MigrationRunnerTest(unittest.TestCase):
                 self.assertEqual(Path(env['ODOO_LOGFILE']).parent, logs)
                 self.assertEqual(logs.stat().st_mode & 0o777, 0o700)
                 self.assertFalse(list(workspace.glob('*.log')))
+                self.assertFalse((workspace / 'storage').exists())
                 self.assertEqual(env['ODOO_ADDONS_PATH'].split(','),
                                  list(map(str, [tree / 'addons', tree / 'dependencies', other])))
                 # Pi starts a new helper with ODOO_ADDONS_PATH unset for each call.
@@ -117,7 +118,7 @@ class MigrationRunnerTest(unittest.TestCase):
                     call('upgrade')
                 self.assertFalse(stages)
                 call('prepare', 'seed()')
-                self.assertTrue((args.storage / f'{database}.lock').exists())
+                self.assertFalse(list(args.storage.glob('*.lock')))
                 self.assertTrue(list(args.storage.glob('*.zip')))
                 self.assertEqual(stages, ['drop', 'install', 'shell', 'dump'])
                 with self.assertRaisesRegex(ValueError, 'upgrade'):

@@ -1,5 +1,4 @@
 """Task-scoped Odoo operations, including trusted native shell input."""
-import fcntl
 import json
 import os
 import py_compile
@@ -277,40 +276,34 @@ def rehearse(action, params, scope, args, module, run):
         message = 'Invalid snapshot identity'
         raise ValueError(message)
     archive = args.storage / f'{database}_{snapshot[:32]}.zip'
-    # One database per task addon. Serialize replacements across Pi sessions.
     marker = args.storage / f'{database}.upgraded'
-    with (args.storage / f'{database}.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(f'{database} is busy. Retry after the active rehearsal.') from exc
-        revision = f"{snapshot} {scope['revision']}"
-        if action == 'check':
-            if not marker.is_file() or marker.read_text() != revision or not db.exist(database):
-                message = 'Run upgrade with the current code before check.'
-                raise ValueError(message)
-            output = operate('odoo_shell', 'shell', params, args, module, run)
-            return f'{database} checked {versions(database, module)}\n{output}'
-
-        if action == 'upgrade' and not archive.is_file():
-            message = 'Run prepare with these addons and the pinned task base first.'
+    revision = f"{snapshot} {scope['revision']}"
+    if action == 'check':
+        if not marker.is_file() or marker.read_text() != revision or not db.exist(database):
+            message = 'Run upgrade with the current code before check.'
             raise ValueError(message)
-        marker.unlink(missing_ok=True)
-        if action == 'prepare':
-            archive.unlink(missing_ok=True)
-        if db.exist(database):
-            operate('odoo_db', 'drop', {}, args, module, run)
-        if action == 'prepare':
-            operate('odoo_module', 'install', {}, args, module, run)
-            seed = {'code': params['code'] + '\nenv.cr.commit()\n'}
-            output = operate('odoo_shell', 'shell', seed, args, module, run)
-            dump_database(args, run, {'format': 'zip'}).replace(archive)
-            return f'{database} prepared {versions(database, module)}\n{output}'
+        output = operate('odoo_shell', 'shell', params, args, module, run)
+        return f'{database} checked {versions(database, module)}\n{output}'
 
-        operate('odoo_db', 'load', {'archive': str(archive)}, args, module, run)
-        result = operate('odoo_module', 'upgrade', {}, args, module, run)
-        marker.write_text(revision)
-        return result
+    if action == 'upgrade' and not archive.is_file():
+        message = 'Run prepare with these addons and the pinned task base first.'
+        raise ValueError(message)
+    marker.unlink(missing_ok=True)
+    if action == 'prepare':
+        archive.unlink(missing_ok=True)
+    if db.exist(database):
+        operate('odoo_db', 'drop', {}, args, module, run)
+    if action == 'prepare':
+        operate('odoo_module', 'install', {}, args, module, run)
+        seed = {'code': params['code'] + '\nenv.cr.commit()\n'}
+        output = operate('odoo_shell', 'shell', seed, args, module, run)
+        dump_database(args, run, {'format': 'zip'}).replace(archive)
+        return f'{database} prepared {versions(database, module)}\n{output}'
+
+    operate('odoo_db', 'load', {'archive': str(archive)}, args, module, run)
+    result = operate('odoo_module', 'upgrade', {}, args, module, run)
+    marker.write_text(revision)
+    return result
 
 
 def operate(tool, action, p, args, module, run):
@@ -495,10 +488,10 @@ def main(tool, selection, storage, payload):
             raise ValueError(message)
     if tool == 'odoo_verify' and database != f'test_{addons[0].name}':
         raise ValueError('Verification requires the first addon QA database')
-    # Dumps, exports and locks must survive the sandbox and coordinate across sessions.
     args = SimpleNamespace(database=database, storage=Path(storage), port=p.get('port', 0), addon=addons[0],
                            logs=Path(os.environ.get('PI_ODOO_SESSION_LOGS', storage)))
-    args.storage.mkdir(parents=True, exist_ok=True)
+    if (tool, action) in {('odoo_db', 'dump'), ('odoo_migration', 'prepare'), ('odoo_i18n', 'export')}:
+        args.storage.mkdir(parents=True, exist_ok=True)
     args.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     if action == 'check-diff' or action.startswith('python-'):
         # Avoid importing the native lint test suite for unrelated operations.
@@ -545,7 +538,7 @@ def main(tool, selection, storage, payload):
     if 'log_handler' in p:
         args.logging['ODOO_LOG_HANDLER'] = ','.join(p['log_handler'])
     report = {'checks': [], 'logs': [], 'screenshots': [], 'evidence': []}
-    with testing_policy(scope, tool, p, report, args.storage):
+    with testing_policy(scope, tool, p, report):
         return execute(tool, action, p, scope, args, report, addons, module)
 
 
