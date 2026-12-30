@@ -459,9 +459,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           return [...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), storageDir, JSON.stringify(input)];
         };
         if (source && action.endsWith("-diff")) input.base = base;
-        const verify = name === "odoo_verify";
-        if (verify) {
-          if (!review?.canVerify) throw new Error("Full verification is available only during managed review after saving initial verdicts.");
+        const claimVerification = name === "odoo_verify" ? review?.claimVerification : undefined;
+        if (name === "odoo_verify") {
+          if (!claimVerification) throw new Error("Full verification is available only during managed review after saving initial verdicts.");
           if (JSON.stringify(value) !== JSON.stringify(review.addons)) {
             throw new Error("Full verification requires all contract addons in order.");
           }
@@ -488,11 +488,12 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           return text(await withBaseline(root, base, value, (tree, dirs) =>
             run(command(dirs, tree), signal)));
         }
-        if (!verify) return text(await run(command(), signal));
+        if (!claimVerification) return text(await run(command(), signal));
 
         const roots = new Set(review?.roots);
         roots.add(root);
         const before = verificationScope(roots, base);
+        claimVerification();
         onUpdate?.(text("Checking " + module));
         try {
           const report = JSON.parse(await run(command(), signal, true)) as {

@@ -328,6 +328,9 @@ actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
 Reuse valid results and rerun affected checks after fixes.
 
+Each review round allows three `odoo_verify` calls. Calls count at launch,
+including failures, cancellations and cached results. Reloading or revising
+verdicts preserves the count. A fresh review after correction starts over.
 Pi runs Odoo tools sequentially within a session.
 Use one session at a time for each QA or migration database. Separate Pi
 processes can otherwise modify the same database concurrently.

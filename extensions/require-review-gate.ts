@@ -8,6 +8,8 @@ import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, addonDirectory
 import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
+const MAX_VERIFICATIONS = 3;
+const verificationLimit = `odoo_verify reached its limit of ${MAX_VERIFICATIONS} calls this review. Reuse valid evidence and report unresolved checks for correction.`;
 const MAX_IDLE_RUNS = 3;
 import { featureBoundary } from "./odoo_tools/compaction.ts";
 
@@ -347,7 +349,7 @@ ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)}
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests.
 FAIL rule violations and missing, skipped or stale evidence.
-Use odoo_verify after initial verdicts for missing suite evidence. Stop at the first failed stage, record the cause and return affected IDs for correction. Never rerun unchanged failures or recreate tests in the shell.
+Use odoo_verify after initial verdicts for missing suite evidence (max ${MAX_VERIFICATIONS} calls this review). Stop at the first failed stage, record the cause and return affected IDs for correction. Never rerun unchanged failures or recreate tests in the shell.
 After saving initial verdicts, follow odoo-browser-tests for UI requirements. Run end-to-end tours, inspect the captured PNGs with describe_screenshot and verify saved records. A passing tour alone cannot prove a visible result.
 When upgrade evidence is missing or invalidated, use odoo_migration prepare, upgrade and check from the shipped revision. Compare seeded records, XML IDs and permissions, including unrelated namesakes. Verify fresh installation separately.
 Use this field order in the file ONLY.
@@ -494,6 +496,7 @@ interface GateState {
   id?: string;
   rejection?: { reason: string; count: number };
   reviewing?: boolean;
+  verificationCalls?: number;
   revisionAtRequest?: string;
   reviewAtRequest?: string;
   planning?: boolean;
@@ -511,6 +514,7 @@ export default function (pi: ExtensionAPI) {
   let lastEdit = 0; // 0 = no code edited
   let requirementsTouched = false; // the agent wrote a requirements file
   let reviewRequested = false;
+  let verificationCalls = 0;
   let revisionAtRequest: string | undefined;
   let missingReported = false;
   let editSnapshot = -1; // last successful code edit at the previous gate run
@@ -538,7 +542,7 @@ export default function (pi: ExtensionAPI) {
   const planningPrompt = () => planningRule + "\nEdit ONLY the current contract draft at " + draft();
   const persist = () => {
     const state: GateState = {
-      owner: sessionId, id, rejection, reviewing: reviewRequested, revisionAtRequest, reviewAtRequest,
+      owner: sessionId, id, rejection, reviewing: reviewRequested, verificationCalls, revisionAtRequest, reviewAtRequest,
       planning: planningActive,
       dispatch,
       codeEdited: lastEdit > 0,
@@ -570,6 +574,7 @@ export default function (pi: ExtensionAPI) {
   const resetReview = () => {
     feature.reset();
     reviewRequested = false;
+    verificationCalls = 0;
     revisionAtRequest = undefined;
     reviewAtRequest = undefined;
     missingReported = false;
@@ -701,6 +706,7 @@ export default function (pi: ExtensionAPI) {
     rejection = saved?.rejection;
     if (id && saved?.reviewing) {
       reviewRequested = true;
+      verificationCalls = saved.verificationCalls ?? 0;
       revisionAtRequest = saved.revisionAtRequest;
       reviewAtRequest = saved.reviewAtRequest;
     }
@@ -841,6 +847,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (event.toolName === "odoo_verify") {
       if (!inReview()) return { block: true, reason: "Full verification requires managed review." };
+      if (verificationCalls >= MAX_VERIFICATIONS) return { block: true, reason: verificationLimit };
       const problems = reviewBlockers();
       if (problems.length) return { block: true, reason: "Resolve before testing:\n" + numbered(problems) };
     }
@@ -990,6 +997,12 @@ export default function (pi: ExtensionAPI) {
     const file = plan?.file ?? (task.status !== "open" ? task.file : undefined);
     return file && existsSync(file) ? file : undefined;
   };
+  function claimVerification() {
+    if (verificationCalls >= MAX_VERIFICATIONS) throw new Error(verificationLimit);
+    verificationCalls++;
+    persist();
+  }
+
   // Share the last accepted scope without making a file read a tool prerequisite.
   pi.events.on(REVIEW_CONTEXT, data => {
     if (!inTask() || !plan) return;
@@ -999,7 +1012,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
       const testing = id && base && !planningActive ? { directory: path.join(TASKS, id), addons, base } : undefined;
-      return { addons, base, testing, implementing: implementing(), roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
+      return { addons, base, testing, implementing: implementing(), roots: reposEdited(cwd), claimVerification: inReview() && !reviewBlockers().length ? claimVerification : undefined };
     };
   });
 

@@ -1297,7 +1297,10 @@ for (const origin of ["review finding", "verification failure"]) {
         const run = h.exec;
         if (origin === "verification failure") {
             h.exec = () => ({ code: 1, stderr: "test_portal_write_denied: AccessError not raised" });
-            await assert.rejects(h.verify(h.params), /AccessError not raised/);
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await assert.rejects(h.verify(h.params), /AccessError not raised/);
+            }
+            await assert.rejects(h.verify(h.params), /limit of 3/);
         }
 
         const failed = h.review();
@@ -2582,4 +2585,28 @@ test("implementation permits quick checks across reload and handoff", async t =>
     assert.equal((await call("odoo_verify")).block, true);
     await h.saveReview(h.review());
     assert.equal(await call("odoo_verify"), undefined);
+});
+
+test("verification budget survives reload and verdict edits", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    writeFileSync(path.join(h.repo, "__manifest__.py"), "{}");
+    h.commit();
+    await h.implement();
+    await h.saveReview(h.review());
+    const input = { addons: [h.repo] };
+    let launches = 0;
+    h.exec = () => {
+        launches++;
+        return { code: 1, stderr: "registry failed" };
+    };
+    await assert.rejects(h.verify(input), /registry failed/);
+    await h.reload();
+    const revised = h.review();
+    revised.results.verdicts[0].evidence = "Updated fixture inspection";
+    await h.saveReview(revised);
+    await assert.rejects(h.verify(input), /registry failed/);
+    await assert.rejects(h.verify({ ...input, visual: true }), /registry failed/);
+    assert.match((await h.emit("tool_call", { toolName: "odoo_verify", input })).reason, /limit of 3/);
+    await assert.rejects(h.verify(input), /limit of 3/);
+    assert.equal(launches, 3);
 });
