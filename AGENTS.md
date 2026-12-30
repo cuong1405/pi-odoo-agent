@@ -55,5 +55,5 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 ## GIT AND DATABASES
 
 - One repo. Declared addons only. Check status. Create or resume the task branch before addon edits. NEVER edit main.
-- Preserve other outcomes and unrelated work. Outside managed tasks, protect data, access and integrations too. NEVER discard changes with blanket checkout, restore or reset.
+- Protect unrelated work. Outside managed tasks, preserve existing behavior, data, access and integrations. NEVER discard changes with blanket checkout, restore or reset.
 - Odoo and database operations → Pi Odoo tools ONLY. NEVER Bash.

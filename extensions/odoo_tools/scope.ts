@@ -8,7 +8,10 @@ import path from "node:path";
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
   canVerify: boolean;
-  testing?: { directory: string; assignment: string; addons: string[]; base: string };
+  testing?: {
+    directory: string; assignment: string; addons: string[]; base: string;
+    reviewing: boolean; checks: number; files: string[];
+  };
   addons: string[];
   base: string | undefined;
   roots: Set<string>;

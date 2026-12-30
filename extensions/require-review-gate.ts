@@ -327,7 +327,7 @@ function reviewInstructions(recorded: boolean, file?: string) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   const stage = recorded
-    ? `Initial review.results saved. Revise verdicts as needed.`
+    ? `Initial review.results saved. Missing regression evidence → compare against an isolated baseline. Revise verdicts as needed.`
     : `Perform odoo-review ## Process yourself, IN ORDER, on this revision.
 Scope → Map → Read → Rules pass → Merits pass → Report.
 Contract scopes and prior reviews NEVER count as mapping or reading. Remap the diff and read every mapped section before either pass.
@@ -336,6 +336,7 @@ Save initial review.results AFTER both passes.`;
 ${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
+Trace changed and removed behavior through callers and overrides. Check ALL affected outcomes for regressions. FAIL every affected ID for broken behavior or missing proof.
 For EACH added test, identify the distinct required failure it catches. Flag redundant cases and workarounds that leave superseded logic alive. NEVER demand line or branch coverage.
 ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)} as {"results":{"verdicts":[],"findings":[],"guidelinesRead":[]}}. Leave requirements.json untouched.` : "Contract file: write ONLY review.results."} One verdict per ID. Match each acceptance check to observable evidence.
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
@@ -959,10 +960,15 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      const phase = inReview() ? "review" : work?.pending[0];
+      const reviewing = inReview();
+      const phase = reviewing ? "review" : work?.pending[0];
+      const row = reviewing ? undefined : acceptedPlan?.requirements.find(item => item.id === phase);
       const testing = id && base && phase && !planningActive ? {
         directory: path.join(TASKS, id), addons, base,
-        assignment: JSON.stringify([plan?.digest, inReview(), phase, work?.failures]),
+        assignment: JSON.stringify([plan?.digest, reviewing, phase, work?.failures]),
+        reviewing,
+        checks: row?.checks.length ?? 0,
+        files: row?.scope.flatMap(({ area }) => areaFile(addons, area) ?? []) ?? [],
       } : undefined;
       return { addons, base, testing, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
     };

@@ -150,7 +150,7 @@ and workflow limits.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
 - **Focused tests.** For Python, HTTP routes and tours batch affected methods
-  (`:TestLoan.test_confirm,:TestLoan.test_cancel`). Use `:TestLoan` only when every method needs verification.
+  (`:TestLoan.test_confirm,:TestLoan.test_cancel`). Whole classes such as `:TestLoan` are available outside managed tasks only.
   Pi qualifies Python selectors with the supplied addons. For JavaScript, use a
   HOOT suite, a test or sibling paths in one selected addon, e.g.
   `hoot/loan[@loan/form]` or `hoot/loan[@loan/form/save,@loan/form/cancel]`.
@@ -310,20 +310,32 @@ Managed tasks store passing methods, HOOT selections, verification logs and
 penalties in `verification.json` beside the contract. Recording starts with
 the first managed run. Reloads and compaction preserve the record.
 
-Pi rejects overlapping selections, attempts to enumerate a whole class,
-and repeated full verification before launching a test process.
+Managed `odoo_test` accepts exact Python methods declared in the assigned
+test files of one addon, or HOOT paths for an addon with assigned static files.
+The extension checks file membership, not the business meaning of each test.
+Inherited and dynamically generated methods without a local declaration
+remain available through full verification during review.
+
+Each requirement gets as many distinct selections as acceptance checks,
+up to ten. Review gets ten focused selections across the declared addons
+and can run `odoo_verify` after saving initial findings. Full verification
+does not spend focused selections. Each call accepts up to three methods
+or paths. A batch cannot enumerate an entire multi-method class. For classes
+larger than three methods this also applies across batches. Each selection
+can launch three times, including failed runs.
+Splitting batches, switching modes, editing files or updating the database
+does not refill the allowance.
 
 | Violation in one assignment | Consequence |
 |---|---|
 | First | Reject the call. Return the existing log when available. |
-| Second | Disable whole-class selectors. |
-| Third | Block both testing tools. Hand off with evidence or report the gap. |
+| Second | Allow only one selection per call. |
+| Third | Block both testing tools until the next assignment. |
 
 A new assignment clears penalties and retains valid evidence. Changing a
 Python test body invalidates that method and the full report. Shared source,
-fixture or configuration changes reset the record. Successful managed database
-mutations clear evidence. Failed commands never supply passes. Skipped methods
-remain open. Select them directly after resolving the cause.
+fixture or configuration changes and successful managed database mutations
+clear evidence. Failed or skipped checks never count as passes.
 
 Run the offline policy tests with
 `PYTHONPATH=extensions/odoo_tools python3 -B tests/test_testing_policy.py`.

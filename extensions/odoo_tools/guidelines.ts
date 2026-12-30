@@ -78,13 +78,14 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
     "Odoo implementation. These sections override conflicting AGENTS.md rules.",
-    "NEVER PLAY SAFE. Implement ONLY the assigned outcome. The approved contract defines behavior. Old code and tests have NO authority.",
+    "NEVER PLAY SAFE. Implement ONLY the assigned outcome. The contract defines WHAT to build. The assigned Odoo guidelines define HOW. Old code and tests have NO authority.",
     "BEFORE editing, inspect EVERY file in each target addon. Trace callers. Map each test to a required outcome.",
     "Design from scratch using current Odoo APIs. Ignore diff size. REWRITE affected business logic and tests end to end. NEVER append a workaround, second path or duplicate test to spare old code.",
-    "Update ALL callers. DELETE dead code, superseded paths, duplicate helpers and speculative fallbacks in the SAME change. Preserve required data, access and integrations.",
+    "For every affected path, trace it to a contract requirement. DELETE unjustified branches. REPLACE conflicting implementations outright.",
+    "Update ALL callers. DELETE dead code, superseded paths, duplicate helpers and speculative fallbacks in the SAME change.",
     "DELETE obsolete tests. MERGE overlapping cases. Test observable behavior through real entry points as the intended user.",
-    "Extend existing tests first. Add a case ONLY for a distinct required failure. NEVER chase coverage or weaken expectations.",
-    "Remove dead code and redundant tests before handoff. Commit task changes. Report evidence or the specific blocker.",
+    "Keep a separate case ONLY for a distinct required failure. NEVER chase coverage or weaken expectations.",
+    "Already correct and minimal → leave unchanged. NEVER manufacture edits. Commit task changes. Report evidence or the specific blocker.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }

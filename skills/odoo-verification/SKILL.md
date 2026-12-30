@@ -16,7 +16,6 @@ Follow AGENTS.md SOURCE AND DEBUGGING in order. A logged failure counts as repro
 
 # PROVE THE TEST WORKS
 
-- Regression → prove failure before fixing. Missing baseline evidence during review → use an isolated baseline after saving initial verdicts.
 - Derive literal expectations from approved requirements. NEVER copy production calculations. Use `assertRecordValues` and `with self.assertRaises(ExpectedError, msg=...)`.
 - Follow links to the final response. External formats → read the spec, inspect raw output and import independently.
 - Set `_test_user_groups` to a tuple of minimum group XML IDs. Justify each extra group. NEVER set it to `None`.

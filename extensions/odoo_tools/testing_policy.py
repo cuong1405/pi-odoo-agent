@@ -17,6 +17,7 @@ def _inputs(task):
     if config:
         digest.update(Path(config).read_bytes())
     methods = {}
+    assigned = set()
     for addon in map(Path, task['addons']):
         for file in sorted(addon.rglob('*')):
             relative = file.relative_to(addon)
@@ -38,23 +39,25 @@ def _inputs(task):
                             for method in cls.body:
                                 if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith('test'):
                                     key = f'{cls.name}.{method.name}'
+                                    if task['reviewing'] or str(file) in task['files']:
+                                        assigned.add((addon.name, key))
                                     methods.setdefault(addon.name, {})[key] = hashlib.sha256(ast.dump(method).encode()).hexdigest()
                                     # Keep decorators, names and signatures in the shared fingerprint.
                                     method.body = []
                     content = ast.dump(tree).encode()
             digest.update(json.dumps([str(file), hashlib.sha256(content).hexdigest()]).encode())
-    return digest.hexdigest(), methods
+    return digest.hexdigest(), methods, assigned
 
 
 def _refresh(state, digest, methods):
     if state.get('inputs') != digest:
-        return {'inputs': digest, 'methods': methods, 'passes': {}, 'hoot': {}}
+        state.update(inputs=digest, methods=methods, passes={}, hoot={}, full=None)
     if state['methods'] != methods:
         for module, passed in state['passes'].items():
             for name in list(passed):
                 if state['methods'].get(module, {}).get(name) != methods.get(module, {}).get(name):
                     del passed[name]
-        state.update(methods=methods, full=None, strikes=0)
+        state.update(methods=methods, full=None)
     return state
 
 
@@ -97,7 +100,7 @@ def _valid(log):
     return log and Path(log).is_file()
 
 
-def _admit(state, classes, modules, params):
+def _admit(state, task, assigned, modules, params):
     selector = params.get('selector')
     if not selector:
         full = state.get('full')
@@ -105,27 +108,54 @@ def _admit(state, classes, modules, params):
             if full['skipped']:
                 return 'Full verification completed with skips. Target only missing methods. Read ' + full['files'][0]
             return 'Full verification already passed. Reuse ' + full['files'][0]
-        return
+        return None
+
+    # Charge the union of requested checks, before execution. Splitting a suite,
+    # changing mode, failed launches and editing files cannot refill this budget.
+    attempts = state.setdefault('attempts', {})
     if selector.startswith('hoot/'):
-        for path in _hoot_paths(selector):
-            log = state['hoot'].get(path) or state['hoot'].get(path.split('/')[0])
+        requested = set(_hoot_paths(selector))
+        for path in requested:
+            suite = path.split('/')[0]
+            if not task['reviewing'] and not any(
+                Path(file).is_relative_to(Path(addon) / 'static')
+                for addon in task['addons'] if Path(addon).name == suite[1:] for file in task['files']
+            ):
+                return 'No assigned static files for ' + suite
+            log = state['hoot'].get(path) or state['hoot'].get(suite)
             if _valid(log):
                 return f'{path} already passed. Reuse {log}'
-        return
+    else:
+        if '.' not in selector:
+            return 'Managed tests require exact methods. Whole classes disabled.'
+        if len(modules) != 1:
+            return 'Select one addon for an exact method.'
+        module = modules[0]
+        names = set(selector.split(','))
+        requested = {f'{module}:{name}' for name in names}
+        prefix = selector.partition('.')[0] + '.'
+        declared = {name for name in state['methods'].get(module, {}) if name.startswith(prefix)}
+        covered = {name for name in declared if f'{module}:{name}' in attempts}
+        if len(declared) > 1 and (names >= declared or (len(declared) > 3 and names | covered >= declared)):
+            return 'Cannot enumerate a whole class across batches.'
+        for name in sorted(names):
+            log = state['passes'].get(module, {}).get(name)
+            if _valid(log):
+                return f'{module}:{name} already passed. Reuse {log}.'
+            if (module, name) not in assigned:
+                return f'{module}:{name} is not declared in an assigned test file.'
 
-    methods = set(selector.split(','))
-    cls = selector.partition('.')[0]
-    declared = {name for module in modules for name in classes.get(module, {}) if name.startswith(cls + '.')}
-    whole = '.' not in selector
-    if whole and state['strikes'] >= 2:
-        return 'Whole classes disabled. Select a missing method.'
-    for module in modules:
-        passed = state['passes'].get(module, {})
-        for name, log in passed.items():
-            if (name.startswith(cls + '.') if whole else name in methods) and _valid(log):
-                return f'{module}:{name} already passed. Reuse {log}. Select only missing methods.'
-    if not whole and len(declared) > 1 and methods >= declared:
-        return 'Do not enumerate an entire class. Select only required methods.'
+    batch = 1 if state['strikes'] >= 2 else 3
+    if len(requested) > batch:
+        return f'Maximum {batch} exact selections per call.'
+    limit = 10 if task['reviewing'] else min(10, task['checks'])
+    if len(requested.union(attempts)) > limit:
+        return f'Assignment limit of {limit} distinct selections. Report missing evidence.'
+    if any(attempts.get(key, 0) >= 3 for key in requested):
+        return 'Three attempts exhausted for this selection. Report the blocker.'
+    for key in requested:
+        attempts[key] = attempts.get(key, 0) + 1
+    return None
 
 
 @contextmanager
@@ -150,25 +180,26 @@ def testing_policy(scope, tool, params, report, logs):
                 _save(file, state)
             return
 
-        digest, methods = _inputs(task)
+        digest, methods, assigned = _inputs(task)
         state = json.loads(file.read_text()) if file.exists() else {}
         state = _refresh(state, digest, methods)
         if state.get('assignment') != task['assignment']:
-            state.update(assignment=task['assignment'], strikes=0)
+            state.update(assignment=task['assignment'], strikes=0, attempts={})
         stop = 'Testing disabled for this assignment. Reuse evidence, hand off or report the missing check.'
         if state['strikes'] >= 3:
             raise ValueError(stop)
         modules = [Path(directory).name for directory in scope['addons']]
-        reason = _admit(state, methods, modules, params)
+        reason = _admit(state, task, assigned, modules, params)
         if reason:
             state['strikes'] += 1
             _save(file, state)
-            penalty = ('Request rejected.', 'Whole classes disabled.', stop)[state['strikes'] - 1]
+            penalty = ('Request rejected.', 'Single selections only.', stop)[state['strikes'] - 1]
             raise ValueError(f"Testing violation {state['strikes']}/3. {reason} {penalty}")
 
+        _save(file, state)
         receipts = report['_testing'] = {'passes': {}, 'hoot': {}}
         yield  # Failed or interrupted operations never become passing evidence.
-        if (digest, methods) != _inputs(task):
+        if (digest, methods, assigned) != _inputs(task):
             raise ValueError('Test inputs changed during execution. Evidence discarded.')
         for module, passed in receipts['passes'].items():
             state['passes'].setdefault(module, {}).update(passed)

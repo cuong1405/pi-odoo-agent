@@ -533,11 +533,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     });
   }
 
-  operation("odoo_verify", "Verify the full addon set", [
-    "odoo_verify ONLY in managed review AFTER saving initial review.results. One missing check → use a focused test.",
-    "odoo_verify ONCE per relevant state. REUSE passing reports. NEVER rerun for reassurance, reloads, commits or revised verdicts.",
-    "Failed odoo_verify → diagnose first. Retry ONLY after fixing the cause.",
-  ], "Checks source, fresh installation, assets, demo data, populated upgrade and addon suites. Runs detected visual classes separately. Returns results and log paths.", {
+  operation("odoo_verify", "Verify the full addon set",
+    "odoo_verify is available in managed review after saving initial review.results.",
+    "Checks source, fresh installation, assets, demo data, populated upgrade and addon suites. Runs detected visual classes separately. Returns results and log paths.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "ALL absolute addon directories in exact contract order. No subsets or duplicates." }),
     visual: flag("Set true ONLY to require a Test...Visual class. Detected visual classes run automatically. Omit otherwise."),
     screencasts: option("Absolute browser recording directory. Omit to inherit."),
@@ -564,14 +562,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
   });
 
-  operation("odoo_test", "Run selected addon tests", [
-    "odoo_test ONLY for an assigned check or reproduced defect lacking valid evidence. REUSE passing logs across assignments. NEVER rerun “to be safe”.",
-    "odoo_test → finish related edits. Run ONLY affected methods. Whole class ONLY if ALL methods need evidence. Assertion change → that method. Shared fixture → dependents. Cosmetic edits → SKIP.",
-    "odoo_test → NEVER reconstruct a suite, cycle through classes or list every method as a workaround. Rejected selector → NARROW. NEVER broaden.",
-    "odoo_test → STOP odoo_server first. NEVER overlap runs on one database. Check executed and skipped counts.",
-  ], "Runs Python, HTTP, browser tour or HOOT tests on the task database.", {
+  operation("odoo_test", "Run selected addon tests",
+    "Stop odoo_server before odoo_test. Check executed and skipped counts.",
+    "Runs Python, HTTP, browser tour or HOOT tests on the task database. Managed tasks accept exact methods or HOOT paths.", {
     addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories from one Git repository." }),
-    selector: Type.String({ minLength: 1, description: "Exact methods from one class: :TestLoan.test_a,:TestLoan.test_b. Class: :TestLoan. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
+    selector: Type.String({ minLength: 1, description: "Exact methods from one class: :TestLoan.test_a,:TestLoan.test_b. Unmanaged class: :TestLoan. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
     mode: StringEnum(["run", "upgrade", "install"], {
       description: "run for installed addons, upgrade for required module updates, install for uninstalled addons.",
     }),

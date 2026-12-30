@@ -2192,10 +2192,8 @@ test("implementation keeps the workspace and review skill available without fina
     assert.ok(!impl.tools.includes(full.promptSnippet));
     for (const rule of focused.promptGuidelines) assert.ok(impl.rules.includes(rule));
     for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
-    assert.match(impl.rules, /odoo_test ONLY.*REUSE passing logs.*NEVER rerun/);
-    assert.match(impl.rules, /Whole class ONLY if ALL methods need evidence/);
-    assert.match(impl.rules, /NEVER reconstruct a suite.*list every method.*NARROW/);
-    assert.match(impl.rules, /NEVER overlap runs/);
+    assert.match(impl.rules, /Stop odoo_server before odoo_test/);
+    assert.doesNotMatch(impl.rules, /REUSE passing logs|Whole class ONLY|NEVER reconstruct/);
     assert.doesNotMatch(impl.odoo_assignment, /odoo_test|odoo_verify|rerun tests|after checks pass/);
     assert.match(impl.project_context, /Third identical failure.*STOP retries/);
     assert.equal(impl.project_context, system.sections.project_context);
@@ -2211,8 +2209,8 @@ test("implementation keeps the workspace and review skill available without fina
     const reviewSections = reviewing.messages[0].sections;
     assert.ok(reviewSections.tools.includes(full.promptSnippet));
     for (const rule of full.promptGuidelines) assert.ok(reviewSections.rules.includes(rule));
-    assert.match(reviewSections.rules, /odoo_verify ONLY in managed review AFTER saving initial review.results/);
-    assert.match(reviewSections.rules, /odoo_verify ONCE.*NEVER rerun/);
+    assert.match(reviewSections.rules, /odoo_verify is available in managed review after saving initial review.results/);
+    assert.match(reviewSections.odoo_assignment, /Check ALL affected outcomes for regressions/);
     assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|odoo_verify ONCE/);
     assert.equal(system.toolsAdded.length, 2);
     assert.equal(await read(), undefined);
@@ -2298,6 +2296,9 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(rendered, /BEFORE editing, inspect EVERY file.*Map each test/);
     assert.match(rendered, /REWRITE affected business logic and tests.*NEVER append/);
     assert.match(rendered, /DELETE dead code/);
+    assert.match(rendered, /contract defines WHAT to build.*assigned Odoo guidelines define HOW/);
+    assert.match(rendered, /DELETE unjustified branches.*REPLACE conflicting implementations outright/);
+    assert.doesNotMatch(rendered, /Extend existing tests first/);
     assert.match(rendered, /DELETE obsolete tests.*MERGE overlapping cases/);
     assert.match(rendered, /distinct required failure.*NEVER chase coverage or weaken expectations/);
     assert.match(rendered, /Report evidence or the specific blocker/);
@@ -2315,7 +2316,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
         assert.match(prompt, /NEVER PLAY SAFE.*Old code and tests have NO authority/);
-        assert.doesNotMatch(prompt, /rerun tests|just to be safe|after checks pass/);
+        assert.doesNotMatch(prompt, /regression|hypothetical breakage|hidden tests|rerun tests|just to be safe|after checks pass/i);
         assert.match(prompt, /NEVER append.*second path or duplicate test/);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
@@ -2512,6 +2513,9 @@ test("managed testing identity survives reload and changes on handoff", async t 
     };
     const first = await run();
     assert.equal(first.directory, h.dir);
+    assert.equal(first.reviewing, false);
+    assert.equal(first.checks, h.task.requirements[0].checks.length);
+    assert.deepEqual(first.files, h.task.requirements[0].scope.map(item => path.join(h.repo, item.area)));
     assert.deepEqual(first.addons, [h.repo]);
     await h.reload();
     assert.deepEqual(await run(), first);
