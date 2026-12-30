@@ -277,6 +277,10 @@ options, addon requirements, scripts and web tasks.
 Complete the [host setup](../README.md#prepare-ubuntu) first.
 
 Managed implementation writes code and tests. Review owns test execution.
+Use shell commands and focused probes to answer a concrete question that
+affects the implementation, such as which override handles a call. Leave
+baseline runs and pre-handoff verification to review. Do not use a shell
+or script to run or recreate tests for reassurance.
 
 | Tool | Additional arguments | Checks |
 |---|---|---|
@@ -350,11 +354,13 @@ Git checkouts.
 
 ### One outcome per context
 
-For custom addons, use the complete approved contract to design the whole
-replacement. Inspect the entire addon, including unchanged files and tests.
-Deliver the rewrite one assigned outcome at a time. Remove superseded paths
-as each replacement lands. Review the final addon against the requirements
-and applicable rules, including behavior retained from the old implementation.
+Use the full contract for context. Investigate only the assigned requirement
+and its acceptance checks. Add, rewrite or remove code and tests only for
+that outcome and only in its listed areas. Trace dependencies elsewhere
+when needed to understand the assigned behavior. Keep them read-only.
+If a check requires changes outside scope, report the check and missing
+area as blocked. Leave unrelated defects, even in a shared file, to review.
+Hand off without edits when the scoped implementation already complies.
 
 Planning stays active across contract saves, tool calls and compaction.
 Ask for missing information and wait. A question leaves planning active,

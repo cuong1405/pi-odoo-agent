@@ -1924,6 +1924,7 @@ test("assignment formats business fields and omits unrelated or empty sections",
     assert.ok(first.includes("Addons: " + h.repo));
     assert.ok(first.includes("Acceptance checks:\n" + h.task.requirements[0].checks.map((check, i) => (i + 1) + ". " + check).join("\n")));
     assert.match(first, /Area: models\/library_loan.py/);
+    assert.match(first, /Work only on this requirement within the listed areas/);
     assert.doesNotMatch(first, /guideline/i);
     assert.doesNotMatch(first, /Community:|xml.md/);
     assert.doesNotMatch(first, /form.xml/);
@@ -2297,10 +2298,16 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const rendered = getCurrentSystemPrompt(first);
     assert.match(rendered, /^Odoo implementation/);
     assert.match(rendered, /Implement ONLY the assigned outcome/);
-    assert.match(rendered, /BEFORE editing, inspect the entire addon.*Trace callers and overrides/);
+    assert.match(rendered, /Use shell commands and targeted probes to answer concrete implementation questions/);
+    assert.match(rendered, /NEVER use odoo_shell or scripts to run or recreate tests for reassurance, baseline confirmation/);
+    assert.doesNotMatch(rendered, /inspect the entire addon|Update ALL callers/);
+    assert.match(rendered, /Trace callers and overrides outside its listed areas.*read-only/);
+    assert.match(rendered, /Only add, rewrite or delete code and tests within the listed areas/);
+    assert.match(rendered, /NEVER search for, investigate or fix unrelated defects, even in a listed file/);
+    assert.match(rendered, /report Blocked with the affected check and missing area/);
     assert.match(rendered, /DELETE dead code.*speculative fallbacks/);
     assert.match(rendered, /DELETE obsolete tests.*MERGE overlapping cases/);
-    assert.match(rendered, /Commit changes and hand off/);
+    assert.match(rendered, /hand off without changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
     assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));
     assert.doesNotMatch(rendered, /## Record conventions|Read it when|Odoo planning/);
@@ -2314,7 +2321,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
         assert.match(prompt, /FOLLOW EVERY assigned Odoo guideline.*Old code and tests have NO authority/);
         assert.match(prompt, /NEVER keep code just to be safe.*REWRITE conflicting logic.*NEVER append/);
-        assert.doesNotMatch(prompt, /regression|hidden tests|test execution|run tests|report evidence|odoo_test|odoo_verify|Extend existing tests first/i);
+        assert.match(prompt, /Review owns test execution/);
+        assert.doesNotMatch(prompt, /regression|hidden tests|run tests|report evidence|odoo_test|odoo_verify|Extend existing tests first/i);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
     assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
