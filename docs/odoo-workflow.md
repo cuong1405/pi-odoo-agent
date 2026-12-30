@@ -302,7 +302,8 @@ options, addon requirements, scripts and web tasks.
 
 Complete the [host setup](../README.md#prepare-ubuntu) first.
 
-Managed implementation writes code and tests. Review owns test execution.
+During implementation, write tests without running them. Run tests and
+verify upgrades only during managed review.
 Use shell commands and focused probes to answer a concrete question that
 affects the implementation, such as which override handles a call. Leave
 baseline runs and pre-handoff verification to review. Do not use a shell
@@ -386,6 +387,10 @@ database. Other addons are read-only. Keep scratch files under `/tmp` outside
 Git checkouts.
 
 ### One outcome per context
+
+Use the simplest design that satisfies the assigned acceptance checks and
+strictly follows the assigned Odoo guidelines. Replace conflicting logic,
+remove dead code and duplicate paths, and merge overlapping tests.
 
 Use the full contract for context. Investigate only the assigned requirement
 and its acceptance checks. Add, rewrite or remove code and tests only for

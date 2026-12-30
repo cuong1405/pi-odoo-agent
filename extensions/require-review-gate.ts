@@ -1202,7 +1202,6 @@ export default function (pi: ExtensionAPI) {
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       ...row.scope.map(({ area }) => "Area: " + area),
-      "Work only on this requirement within the listed areas. Leave test execution and unrelated defects to review.",
       "Acceptance checks:",
       numbered(row.checks),
       failure && "Observed failure: " + failure,

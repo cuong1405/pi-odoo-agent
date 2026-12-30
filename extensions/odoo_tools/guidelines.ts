@@ -77,16 +77,10 @@ export function validateGuidelines(rows: { id: string; scope: { guidelines: stri
 export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] }) {
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
-    "Odoo implementation. These sections override conflicting AGENTS.md rules.",
-    "Implement ONLY the assigned outcome. The contract defines behavior. FOLLOW EVERY assigned Odoo guideline. Old code and tests have NO authority.",
-    "Focus on writing code and tests. Review owns test execution. Use shell commands and targeted probes to answer concrete implementation questions. NEVER use odoo_shell or scripts to run or recreate tests for reassurance, baseline confirmation or a pre-handoff check.",
-    "Limit investigation to the assigned requirement and its acceptance checks. Trace callers and overrides outside its listed areas only as needed to understand that behavior. Keep those dependencies read-only.",
-    "Only add, rewrite or delete code and tests within the listed areas and for this requirement. NEVER search for, investigate or fix unrelated defects, even in a listed file.",
-    "If a required change falls outside scope, report Blocked with the affected check and missing area.",
-    "NEVER keep code just to be safe. Ignore diff size. REWRITE conflicting logic end to end. NEVER append a workaround or parallel path.",
-    "Update affected callers within scope. DELETE dead code, obsolete branches, duplicate helpers and speculative fallbacks in the SAME change.",
-    "DELETE obsolete tests. MERGE overlapping cases. Keep only distinct contract outcomes. Exercise real entry points as the intended user.",
-    "Reuse valid evidence. If the scoped implementation already satisfies the requirement and guidelines, hand off without changes. Otherwise commit the scoped changes and hand off.",
+    "Odoo implementation. Rewrite only the assigned behavior in the listed areas. Use the simplest design that satisfies every acceptance check and strictly follows the Odoo guidelines below.",
+    "Replace conflicting logic. Update affected callers. Delete dead code, duplicate paths and unnecessary fallbacks. Preserve unrelated behavior.",
+    "Write focused tests. Merge overlapping cases and remove obsolete tests. Do not run or simulate tests or verify upgrades during implementation.",
+    "Read dependencies outside scope only as needed. If edits there are required, report Blocked with the affected check and missing area. Commit scoped changes or hand off without changes if already compliant.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }
