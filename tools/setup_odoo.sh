@@ -187,7 +187,22 @@ if (( ! check )); then
     install -m 644 "$repo/AGENTS.md" "$workspace/AGENTS.md"
     cp -R "$repo"/extensions/*.ts "$repo/extensions/odoo_tools" "$agent/extensions/"
     rm -f "$agent/extensions/no-shell-file-edits.ts" "$agent/extensions/odoo-guidelines.ts"
-    bash "$here/install_skills.sh" "$checkout"
+    # Copy skills without writing through links into Community.
+    (
+        shopt -s globstar dotglob nullglob
+        [[ ! -L $agent/skills ]] || { echo "Unexpected skills directory link" >&2; exit 1; }
+        for skill in "$repo"/skills/odoo-*; do
+            target="$agent/skills/${skill##*/}"
+            if [[ -L $target && $(realpath -m "$target") == "$checkout/skills/${skill##*/}" ]]; then
+                mkdir -p "$agent/disabled"
+                mv --backup=numbered -T "$target" "$agent/disabled/${skill##*/}"
+            fi
+            for item in "$target" "$target"/**/*; do
+                [[ ! -L $item ]] || { echo "Unexpected skill link: $item" >&2; exit 1; }
+            done
+            cp -RT --remove-destination "$skill" "$target"
+        done
+    )
     if [[ ! -f $agent/settings.json ]] || ! rg -qF 'github.com/Kilo-Org/kilo-pi-provider' "$agent/settings.json"; then
         "$agent/bin/pi" install git:github.com/Kilo-Org/kilo-pi-provider
     fi
@@ -225,7 +240,7 @@ for skill in "$repo"/skills/odoo-*; do
     [[ -d $target && ! -L $target ]] && diff -qr --no-dereference "$skill" "$target" >/dev/null || missing "Pi skill ${skill##*/}"
 done
 if (( failures )); then
-    echo "Resolve the reported issues and rerun bash tools/setup_odoo.sh on the host." >&2
+    echo "Resolve the reported issues on the host." >&2
     exit 1
 fi
 echo "Pi and Odoo are ready. Open a new shell and run pi-new."

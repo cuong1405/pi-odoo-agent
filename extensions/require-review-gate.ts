@@ -342,6 +342,8 @@ ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)}
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests.
 FAIL rule violations and missing, skipped or stale evidence.
+After saving initial verdicts, follow odoo-browser-tests for UI requirements. Run end-to-end tours, inspect the captured PNGs with describe_screenshot and verify saved records. A passing tour alone cannot prove a visible result.
+When upgrade evidence is missing or invalidated, use odoo_migration prepare, upgrade and check from the shipped revision. Compare seeded records, XML IDs and permissions, including unrelated namesakes. Verify fresh installation separately.
 Use this field order in the file ONLY.
 verdicts: [{id, passes, evidence}]. Give expected and actual results.
 findings: [{ids, file, line, defect, scenario, fix, guideline, revision}]. One per defect. Link ALL affected failed IDs. Every failed ID needs a finding. No defects → [].

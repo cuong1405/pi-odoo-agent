@@ -16,7 +16,6 @@ from unittest.mock import Mock, patch
 from check_addon import (
     BUILD,
     CHECKOUT,
-    check_test_code,
     lint_cases,
     python_format,
     python_lint,
@@ -38,20 +37,6 @@ from scoped_lint import AddonRegistry, check_test_imports, scoped_method
 
 
 class TestAuthoringChecks(unittest.TestCase):
-    @patch('check_addon.changed_line')
-    def test_python_lint_all_reports_test_violations_without_a_diff(self, changed):
-        with tempfile.TemporaryDirectory() as directory:
-            addon = Path(directory).resolve()
-            subprocess.run(['git', 'init', '-q', addon], check=True)
-            (addon / 'tests').mkdir()
-            path = addon / 'tests/test_offer.py'
-            for call, error in [('self.assertEqual(a, b)', 'requires msg='),
-                                ('self.env.cr.commit()', 'Never commit')]:
-                path.write_text(call)
-                with self.subTest(call=call), self.assertRaisesRegex(ValueError, error):
-                    python_lint(addon)
-            changed.assert_not_called()
-
     def test_loader_must_discover_test_files_but_can_skip_helpers(self):
         with tempfile.TemporaryDirectory() as directory:
             addon = Path(directory)
@@ -62,45 +47,6 @@ class TestAuthoringChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'test_offer.py.*__init__.py'):
                 check_test_imports(addon, [])
             check_test_imports(addon, [SimpleNamespace(__file__=str(path))])
-
-    @patch('check_addon.changed_line', return_value=True)
-    def test_assertions_require_explicit_messages_where_supported(self, changed):
-        with tempfile.TemporaryDirectory() as directory:
-            addon = Path(directory)
-            path = addon / 'test_offer.py'
-            for call in ('self.assertEqual(a, b)', 'self.assertTrue(ok, "reason")',
-                         'self.assertFalse(ok, msg="  ")', 'self.assertIn(a, b, msg=None)',
-                         'with self.assertRaises(AccessError): pass'):
-                path.write_text(call)
-                with self.subTest(call=call), self.assertRaisesRegex(ValueError, 'requires msg='):
-                    check_test_code(addon, 'base', path)
-            path.write_text("""
-self.assertEqual(a, b, msg=f"Offer {offer} must set the buyer. Check action_accept.")
-with self.assertRaises(AccessError, msg=reason): pass
-self.assertRaises(AccessError, tag.unlink)
-self.assertRecordValues(records, expected)
-self.assertQueryCount(1)
-""")
-            check_test_code(addon, 'base', path)
-            changed.return_value = False
-            path.write_text('self.assertEqual(a, b)')
-            check_test_code(addon, 'base', path)
-
-    @patch('check_addon.changed_line')
-    def test_only_changed_direct_test_cursor_commits_are_blocked(self, changed):
-        with tempfile.TemporaryDirectory() as directory:
-            addon = Path(directory)
-            path = addon / 'test_offer.py'
-            changed.return_value = True
-            for cursor in ('self.cr', 'cls.cr', 'self.env.cr', 'cls.env.cr'):
-                path.write_text(f'{cursor}.commit()')
-                with self.subTest(cursor=cursor), self.assertRaisesRegex(ValueError, 'test_offer.py:1'):
-                    check_test_code(addon, 'base', path)
-            changed.return_value = False
-            check_test_code(addon, 'base', path)
-            changed.return_value = True
-            path.write_text('self.env.cr.postcommit.run()\nother.commit()\n# self.cr.commit()')
-            check_test_code(addon, 'base', path)
 
 
 class CheckoutCoverageTest(unittest.TestCase):
@@ -676,6 +622,16 @@ class CheckAddonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'hard-linked'):
             python_format([self.addon])
         self.assertEqual(sibling.read_text(), 'x=1\n')
+
+    def test_assertion_messages_are_optional(self):
+        tests = self.addon / 'tests'
+        tests.mkdir(exist_ok=True)
+        (tests / 'test_offer.py').write_text("""def test_offer(self):
+    self.assertEqual(1, 1)
+    with self.assertRaises(ValueError):
+        int("invalid")
+""")
+        self.assertIn('passed', python_lint(self.addon))
 
     def test_python_lint_scopes(self):
         path = self.addon / 'example.py'

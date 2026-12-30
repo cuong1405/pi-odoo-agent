@@ -1,18 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import test from "node:test";
 import { agent } from "./task-scope.mjs";
@@ -69,35 +58,6 @@ test("vendored Community skills match 530bc278", () => {
       .update("\0");
   }
   assert.equal(hash.digest("hex"), "3543a01a7e38e71cf3f07bee26fd862b3c92702dad23ddbb675a5319325f02ff");
-});
-
-test("install managed skills as copies without writing through old Community links", (t) => {
-  const repo = mkdtempSync(join(tmpdir(), "pi-odoo-guides-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const checkout = join(repo, "community");
-  const dst = join(repo, ".pi/agent/skills");
-  const src = join(checkout, "skills/odoo-guidelines");
-  mkdirSync(src, { recursive: true });
-  mkdirSync(dst, { recursive: true });
-  writeFileSync(join(src, "SKILL.md"), "upstream");
-  symlinkSync(src, join(dst, "odoo-guidelines"));
-  const install = () =>
-    spawnSync("bash", ["tools/install_skills.sh", checkout], {
-      env: { ...process.env, HOME: repo },
-      encoding: "utf8",
-    });
-  for (let i = 0; i < 2; i++) {
-    const result = install();
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(lstatSync(join(dst, "odoo-guidelines")).isDirectory());
-    assert.equal(readFileSync(join(src, "SKILL.md"), "utf8"), "upstream");
-    assert.equal(
-      readFileSync(join(dst, "odoo-guidelines/guidelines/orm.md"), "utf8"),
-      readFileSync("skills/odoo-guidelines/guidelines/orm.md", "utf8"),
-    );
-  }
-  symlinkSync(src, join(dst, "odoo-guidelines/unsafe"));
-  assert.notEqual(install().status, 0);
 });
 
 test("only explicit references are required and injected once across areas", () => {

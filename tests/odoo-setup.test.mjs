@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +81,21 @@ test("installation targets missing Ubuntu packages and both pinned Python requir
     assert.match(result.calls, /uv pip install --python .*\.venv\/bin\/python -r .*community\/requirements.txt -r .*populate\/requirements.txt ruff websocket-client watchdog/);
     assert.match(result.calls, /npm ls --offline/);
     assert.ok(existsSync(join(workspace, "log")));
+});
+
+test("initial setup copies skills without writing through Community links", t => {
+    const { home, checkout, run } = fixture(t);
+    const skills = join(home, ".pi/agent/skills");
+    const source = join(checkout, "skills/odoo-git");
+    const target = join(skills, "odoo-git");
+    mkdirSync(skills, { recursive: true });
+    symlinkSync(source, target);
+    const result = run([]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(source, "SKILL.md"), "utf8"), "Git");
+    assert.deepEqual(readFileSync(join(target, "SKILL.md")), readFileSync("skills/odoo-git/SKILL.md"));
+    symlinkSync(source, join(target, "unsafe"));
+    assert.notEqual(run([]).status, 0);
 });
 
 test("an installed local PostgreSQL cluster and login are reused", t => {

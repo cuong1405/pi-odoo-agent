@@ -38,8 +38,7 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 - Assigned implementation → use ONLY assigned guideline sections. Skip both indexes.
 - Other addon work → `odoo-guidelines` outside `static/`, `odoo-web-guidelines` inside. Both areas → both skills.
 - Access, controllers, public methods, privileges, SQL or untrusted input → `odoo-security`
-- Writing tests, debugging, upgrades or review → `odoo-verification`
-- UI requirements, browser or onchange tests → `odoo-browser-tests`
+- UI requirements, browser or onchange tests → `odoo-browser-tests`. Write tours during implementation. Run them and inspect screenshots during managed review.
 - Diff, commit, PR or module review → `odoo-review`
 - Draft or revise a commit message ONLY → `odoo-git`
 - Released upstream Community or Enterprise changes ONLY → `odoo-stable-policy` and sibling checks.

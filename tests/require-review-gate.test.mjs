@@ -2333,6 +2333,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.doesNotMatch(prompt, /Third identical failure/);
     assert.match(prompt, /Audit ALL business logic and tests.*unchanged files/);
     assert.match(prompt, /Match each acceptance check to observable evidence/);
+    assert.match(prompt, /After saving initial verdicts, follow odoo-browser-tests.*describe_screenshot.*verify saved records/);
+    assert.match(prompt, /odoo_migration prepare, upgrade and check from the shipped revision/);
     assert.match(prompt, /NEVER demand line or branch coverage/);
     assert.match(prompt, /FAIL affected IDs for dead code/);
     assert.match(prompt, /FAIL obsolete, duplicated or implementation-coupled tests/);

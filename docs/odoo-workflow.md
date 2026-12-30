@@ -30,12 +30,27 @@ then `codex-lb/gpt-6-luna`. Configure the image-capable `codex-lb` model
 and credentials in Pi's model registry. Override the order with
 `PI_VISION_MODELS="provider/modelId,provider/modelId"` (split on the first `/`).
 
+## Manual updates
+
+After pulling a committed update on the host, copy only the changed files.
+For example, from the repository root:
+
+```bash
+cp AGENTS.md ~/src/odoo/AGENTS.md
+cp extensions/require-review-gate.ts ~/.pi/agent/extensions/
+cp extensions/odoo_tools/check_addon.py ~/.pi/agent/extensions/odoo_tools/
+cp skills/odoo-browser-tests/SKILL.md ~/.pi/agent/skills/odoo-browser-tests/
+```
+
+Remove retired files by exact path with `rm` and empty directories with
+`rmdir`. Use `/reload` in Pi after updating extensions or skills.
+Reserve host setup for the initial installation.
+
 ## Guideline checks
 
 The six Community skills and their README are unchanged copies of Community
 `530bc278`. The installer replaces managed Community links with local copies.
-Keep those sources read-only. Use `bash tools/install_skills.sh ~/src/odoo/community`
-to refresh only skills on an existing installation.
+Keep those sources read-only.
 
 When Pi receives the task planning skill, the review gate places both
 “Read it when” tables first in the system prompt. Design the final layout of
@@ -293,13 +308,15 @@ Save the initial verdicts before running tests. If needed, run `odoo_verify`
 with all contract addons in order.
 The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. It is unavailable outside managed review. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
-that need end-to-end verification. Screenshot inspection is optional.
+that need end-to-end verification. Inspect the captured PNGs with
+`describe_screenshot` and verify saved records before passing UI checks.
 
 Tests and live QA let Odoo bind a free loopback port with `--http-port=0`.
 Only `odoo_verify` accepts an explicit `port` override. The verifier drops only the random scratch
 database it creates. Keep the task database populated until the review completes.
-The checker verifies installation and test execution. The `odoo-verification`
-skill covers business scenarios, populated upgrades and failure diagnosis.
+Use the backend and frontend `tests.md` guidelines for test design.
+Reviewers trace failures using AGENTS.md and compare observed outcomes
+with the contract. Use `odoo_migration` for missing upgrade evidence.
 
 Native lint cases are discovered with Odoo's test loader. Package checks apply
 to each target addon and file checks to changed files. For installation checks,

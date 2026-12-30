@@ -28,7 +28,8 @@ Add custom repositories under the workspace or pass `--add-dir` to
 `bwrap-pi.sh` manually. Update `addons_path` when adding repositories.
 
 Run `bash tools/setup_odoo.sh --check` to check the installation without changing it.
-After pulling setup changes, rerun the installer and restart Pi.
+Use setup once. For later updates, copy changed files on the host and remove
+retired files directly. See [manual updates](docs/odoo-workflow.md#manual-updates).
 For screenshot checks, configure a model that accepts images.
 
 ## Start an Odoo task
@@ -46,8 +47,8 @@ close the original and run `/task-resume <id>`. Use the task directory name
 under `~/.pi/agent/odoo-tasks/`. Use a separate session for unrelated work.
 
 After installation, check that Pi can run a unit test and a browser test
-that exercises a user action and asserts its outcome. Screenshot inspection
-with `describe_screenshot` is optional.
+that exercises a user action and asserts its outcome. For UI review, inspect the captured
+screenshot with `describe_screenshot`.
 
 ## Reference
 
