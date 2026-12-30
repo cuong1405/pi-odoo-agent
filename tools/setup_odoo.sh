@@ -13,7 +13,6 @@ checkout=$(realpath -m "${ODOO_SKILLS_DIR:-$HOME/src/odoo/community/skills}/..")
 workspace=$(dirname "$checkout")
 python=$workspace/.venv/bin/python
 config=$workspace/config/odoo.conf
-logs=$(realpath -m "${ODOO_LOG_DIR:-$workspace/log}")
 ODOO_CHECK_TOOLS=$(realpath -m "${ODOO_CHECK_TOOLS:-$workspace/.pi-odoo-checks}")
 export ODOO_CHECK_TOOLS
 build=$ODOO_CHECK_TOOLS/current
@@ -32,7 +31,7 @@ export UV_PYTHON_INSTALL_DIR="$workspace/.uv-python"
 export ODOO_BROWSER_BIN=/snap/chromium/current/usr/lib/chromium-browser/chrome
 die() { echo "$*" >&2; exit 1; }
 
-for path in "$workspace/.venv" "$logs" "$ODOO_CHECK_TOOLS" "$workspace/config" "$UV_PYTHON_INSTALL_DIR"; do
+for path in "$workspace/.venv" "$ODOO_CHECK_TOOLS" "$workspace/config" "$UV_PYTHON_INSTALL_DIR"; do
     case "$(realpath -m "$path")/" in
         "$checkout"/*) die "Refusing to install inside Community: $path" ;;
     esac
@@ -64,7 +63,7 @@ if (( ${#needed[@]} )); then
 fi
 
 if (( ! check )); then
-    mkdir -p "$workspace/config" "$logs" "$HOME/.local/bin" "$HOME/.local/share/Odoo"
+    mkdir -p "$workspace/config" "$HOME/.local/bin" "$HOME/.local/share/Odoo"
     if [[ ! -e $checkout ]]; then
         # Fetch only the requested revision. Publish the checkout after success.
         staging=$(mktemp -d "$workspace/.community.XXXXXXXX")
@@ -120,7 +119,6 @@ node_ready || missing "Node.js 22.20 or newer"
 snap list chromium >/dev/null 2>&1 || missing "Chromium snap"
 pg_lsclusters --no-header 18 main | rg -q '^18\s+main\s+5432\s+online\s+postgres\s+/var/lib/postgresql/18/main\s' ||
     missing "PostgreSQL 18/main on port 5432"
-[[ -d $logs && -w $logs ]] || missing "writable log directory $logs"
 if [[ ! -x $python ]] || ! "$python" -I -B -c '
 import os, sys
 from pathlib import Path

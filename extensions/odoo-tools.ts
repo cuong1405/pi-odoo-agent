@@ -5,7 +5,6 @@ import { registerCommands } from "./odoo_tools/commands.ts";
 import { trackTask } from "./odoo_tools/task-scope.ts";
 
 const checkout = path.dirname(path.resolve(process.env.ODOO_SKILLS_DIR || path.join(os.homedir(), "src/odoo/community/skills")));
-const storageDir = path.resolve(process.env.ODOO_LOG_DIR || path.join(path.dirname(checkout), "log"));
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*|node|ruby|perl|php|bash|dash|sh|ksh|zsh)$/;
 const workflow = "Use absolute addon directories in addons. Pass only selected options in args. Omit empty args.";
 
@@ -87,7 +86,7 @@ function resolvePath(word: string, cwd: string) {
 
 export default function (pi: ExtensionAPI) {
   const task = trackTask(pi, { workflow });
-  registerCommands(pi, task.active, checkout, storageDir);
+  registerCommands(pi, task.active, checkout);
 
   pi.on("tool_call", (event, ctx) => {
     if (!task.active() || !task.enabled() || !isToolCallEventType("bash", event)) return;

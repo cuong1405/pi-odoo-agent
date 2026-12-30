@@ -80,7 +80,7 @@ test("installation targets missing Ubuntu packages and both pinned Python requir
     assert.doesNotMatch(result.calls, /^sudo .*postgresql|^npm install|^uv venv/m);
     assert.match(result.calls, /uv pip install --python .*\.venv\/bin\/python -r .*community\/requirements.txt -r .*populate\/requirements.txt ruff websocket-client watchdog/);
     assert.match(result.calls, /npm ls --offline/);
-    assert.ok(existsSync(join(workspace, "log")));
+    assert.equal(existsSync(join(workspace, "log")), false);
 });
 
 test("initial setup copies skills without writing through Community links", t => {
@@ -109,12 +109,10 @@ test("an installed local PostgreSQL cluster and login are reused", t => {
 test("invalid arguments and checkout destinations never start installation", t => {
     const { checkout, run } = fixture(t);
     assert.equal(run(["--typo"]).status, 2);
-    for (const key of ["ODOO_CHECK_TOOLS", "ODOO_LOG_DIR"]) {
-        const result = run([], { [key]: join(checkout, "tools") });
-        assert.equal(result.status, 1);
-        assert.match(result.stderr, /inside Community/);
-        assert.equal(result.calls, "");
-    }
+    const result = run([], { ODOO_CHECK_TOOLS: join(checkout, "tools") });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /inside Community/);
+    assert.equal(result.calls, "");
 });
 
 test("bootstrap pins Community, creates host services, installs Pi and preserves local changes on rerun", t => {

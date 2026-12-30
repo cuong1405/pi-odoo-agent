@@ -309,7 +309,7 @@ async function serverUrl(log: string) {
   if (port && Number(port) <= 65535) return "http://127.0.0.1:" + port;
 }
 
-export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, storageDir: string) {
+export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string) {
   const workspace = path.dirname(checkout);
   const python = path.join(workspace, ".venv/bin/python");
   const config = path.join(workspace, "config", "odoo.conf");
@@ -328,8 +328,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     }
     // Odoo loads ODOO_RC during import. Keep discovery from that file for
     // both the Python helpers and the Odoo commands they launch.
-    return ["-u", "ODOO_ADDONS_PATH", "PYTHONPATH=" + checkout, "ODOO_RC=" + config,
-      "PI_ODOO_SESSION_LOGS=/tmp/pi-odoo-" + sessionId, python, "-B"];
+    return ["-u", "ODOO_ADDONS_PATH", "-u", "PI_ODOO_SESSION_LOGS", "PYTHONPATH=" + checkout, "ODOO_RC=" + config, python, "-B"];
   }
 
   function target(paths: string[], cwd: string, scaffold = false) {
@@ -456,7 +455,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
               revision: action === "prepare" ? base : verificationScope(new Set([root]), base).digest,
             });
           }
-          return [...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), storageDir, JSON.stringify(input)];
+          return [...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), "/tmp/pi-odoo-" + sessionId, JSON.stringify(input)];
         };
         if (source && action.endsWith("-diff")) input.base = base;
         const claimVerification = name === "odoo_verify" ? review?.claimVerification : undefined;

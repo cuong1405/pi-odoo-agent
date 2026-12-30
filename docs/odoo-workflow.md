@@ -17,8 +17,7 @@ Run host commands from the pi-setup repository. See the [quick start](../README.
 
 By default the private verifier lives at
 `/home/ubuntu/src/odoo/.pi-odoo-checks/current`. Set `ODOO_CHECK_TOOLS` to the same
-parent directory for setup and Pi to relocate it. Setup honors `ODOO_SKILLS_DIR`
-and `ODOO_LOG_DIR`. For a manual verifier-only refresh or rebuild, use
+parent directory for setup and Pi to relocate it. Setup honors `ODOO_SKILLS_DIR`. For a manual verifier-only refresh or rebuild, use
 `bash tools/setup_odoo_checks.sh refresh` or `bash tools/setup_odoo_checks.sh rebuild`.
 
 Odoo tools write execution logs, verification reports and source previews to
@@ -27,10 +26,10 @@ Bubblewrap launch has a private tmpfs. Logs survive `/reload` and compaction
 and disappear when the sandbox exits. Sessions opened with `/new` in the
 same sandbox use separate directories on that mount.
 
-Database dumps, migration snapshots and translation exports
-stay in `~/src/odoo/log/` (or `ODOO_LOG_DIR`). Contract and progress files
-remain in the task directory. Reopening a session in a new sandbox restores
-the task, but previous temporary logs are gone.
+Database dumps, migration snapshots, upgrade markers and translation exports
+use the same temporary session directory. Copy any artifacts you need to keep
+before leaving the sandbox. Contract and progress files remain in the task
+directory. In a new sandbox, prepare a new snapshot before rehearsing upgrades.
 
 The sandbox mounts `/home/ubuntu/.pi` and `/home/ubuntu/src/odoo`, so a symlink into this
 repo would dangle inside it. The agent can edit both locations (read-write mounts), so after a
@@ -151,7 +150,7 @@ and workflow limits.
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
-| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to persistent storage. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
+| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to the session directory. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
 | `odoo_source` | Check edits, lint or format Python, scaffold, count lines, preview migrations, lint JS or preview JS formatting. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
 ### Choose an operation

@@ -242,7 +242,7 @@ def lifecycle_checks(run, module, action):
 def dump_database(args, run, p):
     database = args.database
     fmt = p.get('format', 'zip')
-    archive = args.storage / f'{database}_{uuid.uuid4().hex}.{fmt}'
+    archive = args.logs / f'{database}_{uuid.uuid4().hex}.{fmt}'
     options = ['--format', fmt] if 'format' in p else []
     run('dump', database, 'dump', database, str(archive), *options, *flags(p, 'no_filestore'), command=('db',))
     if not archive.stat().st_size:
@@ -260,8 +260,8 @@ def rehearse(action, params, scope, args, module, run):
     if not re.fullmatch(r'[0-9a-f]{64}', snapshot):
         message = 'Invalid snapshot identity'
         raise ValueError(message)
-    archive = args.storage / f'{database}_{snapshot[:32]}.zip'
-    marker = args.storage / f'{database}.upgraded'
+    archive = args.logs / f'{database}_{snapshot[:32]}.zip'
+    marker = args.logs / f'{database}.upgraded'
     revision = f"{snapshot} {scope['revision']}"
     if action == 'check':
         if not marker.is_file() or marker.read_text() != revision or not db.exist(database):
@@ -305,7 +305,7 @@ def operate(tool, action, p, args, module, run):
             prerequisites(database)
             if action == 'load':
                 archive = Path(p['archive']).resolve(strict=True)
-                if archive.parent != args.storage.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
+                if archive.parent != args.logs.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
                     msg = 'Expected a ZIP from this addon’s odoo_db dump'
                     raise ValueError(msg)
                 run('load', database, 'load', database, str(archive), *flags(p, 'neutralize', 'move'), command=('db',))
@@ -416,7 +416,7 @@ def operate(tool, action, p, args, module, run):
             outputs = []
             for lang in languages:
                 fmt = p.get('format', 'pot' if lang == 'pot' else 'po')
-                output = args.storage / f'{modules[0]}_{lang}_{uuid.uuid4().hex}.{fmt}'
+                output = args.logs / f'{modules[0]}_{lang}_{uuid.uuid4().hex}.{fmt}'
                 run(action, database, *modules, '-o', str(output), '-l', lang, command=command)
                 if not output.stat().st_size:
                     raise ValueError(f'Empty export for {lang}')
@@ -469,10 +469,9 @@ def main(tool, selection, storage, payload):
             raise ValueError(message)
     if tool == 'odoo_verify' and database != f'test_{addons[0].name}':
         raise ValueError('Verification requires the first addon QA database')
-    args = SimpleNamespace(database=database, storage=Path(storage), port=p.get('port', 0), addon=addons[0],
+    # Already-running Pi sessions supply the session directory via the environment until reload.
+    args = SimpleNamespace(database=database, port=p.get('port', 0), addon=addons[0],
                            logs=Path(os.environ.get('PI_ODOO_SESSION_LOGS', storage)))
-    if (tool, action) in {('odoo_db', 'dump'), ('odoo_migration', 'prepare'), ('odoo_i18n', 'export')}:
-        args.storage.mkdir(parents=True, exist_ok=True)
     args.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     if action == 'check-diff' or action.startswith('python-'):
         # Avoid importing the native lint test suite for unrelated operations.

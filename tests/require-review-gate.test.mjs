@@ -1425,19 +1425,18 @@ test("Odoo tools share the workspace config and let it supply addon discovery", 
     assert.equal(configs.length, 3);
 });
 
-test("execution logs follow the Pi session while persistent storage stays shared", async t => {
+test("logs and artifacts share one directory per Pi session", async t => {
     const h = await addonFixture(t);
     const paths = [];
     h.exec = (_command, args) => {
-        paths.push(args.find(arg => arg.startsWith("PI_ODOO_SESSION_LOGS=")));
-        assert.equal(args.at(-2), path.join(h.root, "log"));
+        paths.push(args.at(-2));
         return { code: 0, stdout: "OK" };
     };
     const status = () => h.tools.odoo_module({ addons: [h.repo], action: "status" });
     await status();
     h.ctx.sessionManager.getSessionId = () => "next-session";
     await status();
-    assert.deepEqual(paths, ["PI_ODOO_SESSION_LOGS=/tmp/pi-odoo-test-session", "PI_ODOO_SESSION_LOGS=/tmp/pi-odoo-next-session"]);
+    assert.deepEqual(paths, ["/tmp/pi-odoo-test-session", "/tmp/pi-odoo-next-session"]);
     h.ctx.sessionManager.getSessionId = () => "../outside";
     await assert.rejects(status(), /Invalid Pi session ID/);
 });

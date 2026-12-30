@@ -96,6 +96,33 @@ class MigrationRunnerTest(unittest.TestCase):
                 for expected in (warning, script, 'loan=1.0', 'loan=2.0', database):
                     self.assertIn(expected, result)
 
+    def test_dump_and_export_stay_in_session_and_load_rejects_another_session(self):
+        stubs = {name: MagicMock() for name in (
+            'odoo', 'odoo.modules', 'odoo.tests.common', 'odoo.tests.tag_selector', 'previews',
+        )}
+        with patch.dict(sys.modules, stubs):
+            import operations
+
+        def run(stage, database, *options, **kwargs):
+            if stage in ('dump', 'export'):
+                Path(options[2]).write_bytes(b'output')
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(operations.db, 'exist') as exists, \
+                patch.object(operations, 'prerequisites'), patch.object(operations, 'installed'):
+            args = SimpleNamespace(database='test_loan', logs=Path(tmp) / 'session')
+            args.logs.mkdir()
+            exists.return_value = True
+            operations.operate('odoo_db', 'dump', {}, args, 'loan', run)
+            operations.operate('odoo_i18n', 'export', {}, args, 'loan', run)
+            archive, = args.logs.glob('test_loan_*.zip')
+            self.assertTrue(list(args.logs.glob('loan_pot_*.pot')))
+            exists.return_value = False
+            params = {'archive': str(archive)}
+            operations.operate('odoo_db', 'load', params, args, 'loan', run)
+            args.logs = Path(tmp) / 'other-session'
+            with self.assertRaisesRegex(ValueError, 'Expected a ZIP'):
+                operations.operate('odoo_db', 'load', params, args, 'loan', run)
+
     def test_rehearsal_replays_snapshot_and_invalidates_stale_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             stubs = {name: MagicMock() for name in (
@@ -105,7 +132,8 @@ class MigrationRunnerTest(unittest.TestCase):
                 import operations
 
             database = 'test_loan-upgrade'
-            args = SimpleNamespace(database=database, storage=Path(tmp), logs=Path(tmp) / 'session-logs')
+            args = SimpleNamespace(database=database, logs=Path(tmp) / 'session-logs')
+            args.logs.mkdir()
             scope = {'snapshot': 'a' * 64, 'revision': 'edited'}
             stages = []
             exists = True
@@ -140,8 +168,8 @@ class MigrationRunnerTest(unittest.TestCase):
                     call('upgrade')
                 self.assertFalse(stages)
                 call('prepare', 'seed()')
-                self.assertFalse(list(args.storage.glob('*.lock')))
-                self.assertTrue(list(args.storage.glob('*.zip')))
+                self.assertFalse(list(args.logs.glob('*.lock')))
+                self.assertTrue(list(args.logs.glob('*.zip')))
                 self.assertEqual(stages, ['drop', 'install', 'shell', 'dump'])
                 with self.assertRaisesRegex(ValueError, 'upgrade'):
                     call('check', 'assert True')
