@@ -545,6 +545,40 @@ test("repeated failed correction rounds stop even when the evidence changes", as
     assert.notEqual(h.state().status, "complete");
 });
 
+test("a different failure on the same requirement gets three corrections across reload", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    await h.implement();
+    for (let round = 0; round < 7; round++) {
+        const review = h.review();
+        failReview(review, 0, `Run ${round}`);
+        const finding = review.results.findings[0];
+        finding.line += round;
+        finding.scenario = `Portal user id=${100 + round} edits a loan`;
+        if (round >= 3) finding.defect = "No denial message";
+        await h.saveReview(review);
+        await h.finish();
+        if (round === 6) break;
+        assert.equal(h.messages.at(-1).customType, "task-resume");
+        if (round === 4) await h.reload();
+        await h.turn("Handoff: corrected portal response");
+    }
+    assert.match(h.messages.at(-1).content, /Review gate stalled/);
+});
+
+test("a persistent finding does not block a new scenario and resolved failures lose their streak", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    await h.implement();
+    for (const [round, scenarios] of [["edit"], ["edit"], ["edit"], ["edit", "create"], ["create"], ["edit"]].entries()) {
+        const review = h.review();
+        failReview(review, 0, `Run ${round}`);
+        review.results.findings = scenarios.map(scenario => ({ ...review.results.findings[0], scenario }));
+        await h.saveReview(review);
+        await h.finish();
+        assert.equal(h.messages.at(-1).customType, "task-resume");
+        await h.turn("Handoff: corrected portal response");
+    }
+});
+
 test("malformed verdicts stay in review even when blockers alternate", async t => {
     const h = await harness(t);
     for (let i = 0; i < 7; i++) {

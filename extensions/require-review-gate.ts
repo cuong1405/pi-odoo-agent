@@ -452,9 +452,23 @@ interface Work {
   pending: string[];
   handoff?: string;
   committed?: boolean;
-  failures: number;
+  failureCounts?: Record<string, number>;
   findings?: Review["results"];
   related?: string[];
+}
+
+function correctionCounts(findings: Finding[], previous: Record<string, number> = {}) {
+  const counts: Record<string, number> = {};
+  const normalize = (text: string) => text.trim().replace(/\s+/g, " ")
+    .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?Z?\b/g, "<timestamp>")
+    .replace(/\b(id[=: ]+)\d+\b/gi, "$1<id>");
+  for (const { ids, file, scenario, defect } of findings) {
+    for (const id of ids) {
+      const key = jsonDigest({ id, file, scenario: normalize(scenario), defect: normalize(defect) });
+      counts[key] = (previous[key] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 
 // The full digest still protects the saved contract. Only business changes
@@ -608,7 +622,7 @@ export default function (pi: ExtensionAPI) {
   const pinPlan = (file: string, current: Task) => {
     if (!work || !acceptedPlan || plan?.file !== file ||
         jsonDigest(current.base) !== jsonDigest(acceptedPlan.base)) {
-      work = { pending: current.requirements.map(row => row.id), failures: 0 };
+      work = { pending: current.requirements.map(row => row.id) };
       dispatch = true;
       resetReview();
     } else {
@@ -749,7 +763,7 @@ export default function (pi: ExtensionAPI) {
     user(planning) {
       if (blocked) return;
       if (planningActive) return;
-      if (work && (planning || stalledReported)) work.failures = 0;
+      if (work && (planning || stalledReported)) delete work.failureCounts;
       if (!planning) {
         // Steering keeps the current assignment, commit tracking and review evidence.
         if (stalledReported) {
@@ -1179,13 +1193,13 @@ export default function (pi: ExtensionAPI) {
       const results = resultIndex(review);
       const pending = acceptedPlan!.requirements.map(row => row.id).filter(id => !results.get(id)!.passes);
       if (pending.length) {
-        const failures = (work?.failures ?? 0) + 1;
-        if (failures > MAX_IDLE_RUNS) {
+        const failureCounts = correctionCounts(review.results.findings, work?.failureCounts);
+        if (Object.values(failureCounts).every(count => count > MAX_IDLE_RUNS)) {
           stalledReported = true;
           return { entries: [...event.entries, { type: "custom_message" as const, customType: "review-gate",
-            content: "Review gate stalled. Report failures. Stop.", display: true }], continue: true };
+            content: `Review gate stalled. All remaining findings persisted through ${MAX_IDLE_RUNS} correction rounds. Report failures. Stop.`, display: true }], continue: true };
         }
-        work = { pending, failures, findings: review.results };
+        work = { pending, failureCounts, findings: review.results };
         resetReview();
         return assign(event.entries);
       }

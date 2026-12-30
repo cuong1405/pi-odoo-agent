@@ -492,8 +492,11 @@ The gate checks for verdicts saved after review started and verifies Git scope. 
 stay with the reviewer. Failed outcomes return to implementation in contract
 order. Each correction’s `task-resume` includes every finding whose `ids` contains
 the assigned ID, in report order. Shared findings include all affected IDs.
-After all corrections, review the full task again. Three correction
-rounds or repeated invalid reports can exhaust automatic retries. The task
+After all corrections, review the full task again. Automatic corrections pause
+only when every remaining finding has persisted through three consecutive
+correction rounds. Match requirement ID, file, scenario and defect, ignoring
+line shifts, revision, verdict evidence and proposed fixes. A new or returning
+finding gets its own retry budget. Invalid reports have a separate retry limit. The task
 stays open. Send a plain message to resume.
 
 ## Testing the extensions
