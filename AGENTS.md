@@ -47,7 +47,7 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 
 - Start at `/home/ubuntu/src/odoo/`. No Git repo there. Community is read-only.
 - Search absolute paths ONLY. Use `fd` with partial names and `rg` with simple terms. NEVER use `find` or `grep`. NEVER guess paths. Start broad. Narrow from matches. Zero matches → widen roots, drop filters, shorten terms and retry.
-- Use `/home/ubuntu/src/odoo/config/odoo.conf`, its `addons_path` and `/home/ubuntu/src/odoo/log/`.
+- Use `/home/ubuntu/src/odoo/config/odoo.conf` and its `addons_path`. Read execution logs at the exact paths returned by Pi tools under `/tmp/pi-odoo-<session-id>/`.
 - Install addon dependencies with `uv pip install --python /home/ubuntu/src/odoo/.venv/bin/python`.
 - Keep scratch files in `/tmp` outside repos. Remove after use. Stop only your own processes. Port busy → switch ports.
 - Missing prerequisites → report them. Give the host command `bash tools/setup_odoo.sh` from pi-setup, outside Pi.

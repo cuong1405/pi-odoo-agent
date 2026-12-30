@@ -21,6 +21,17 @@ parent directory for setup and Pi to relocate it. Setup honors `ODOO_SKILLS_DIR`
 and `ODOO_LOG_DIR`. For a manual verifier-only refresh or rebuild, use
 `bash tools/setup_odoo_checks.sh refresh` or `bash tools/setup_odoo_checks.sh rebuild`.
 
+Odoo tools write execution logs, verification reports and source previews to
+`/tmp/pi-odoo-<session-id>/`. Use the paths returned by the tools. Each
+Bubblewrap launch has a private tmpfs. Logs survive `/reload` and compaction
+and disappear when the sandbox exits. Sessions opened with `/new` in the
+same sandbox use separate directories on that mount.
+
+Database dumps, migration snapshots, database locks and translation exports
+stay in `~/src/odoo/log/` (or `ODOO_LOG_DIR`). Contract and progress files
+remain in the task directory. Reopening a session in a new sandbox restores
+the task, but previous temporary logs are gone.
+
 The sandbox mounts `/home/ubuntu/.pi` and `/home/ubuntu/src/odoo`, so a symlink into this
 repo would dangle inside it. The agent can edit both locations (read-write mounts), so after a
 session run `diff -r extensions /home/ubuntu/.pi/agent/extensions` and `diff AGENTS.md /home/ubuntu/src/odoo/AGENTS.md`.
@@ -141,7 +152,7 @@ and workflow limits.
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
 | `odoo_db` | Initialize a QA database, dump, load, inspect or apply neutralization SQL, or drop after review. | `{"action":"neutralize","args":["--stdout"]}` |
-| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to logs. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
+| `odoo_i18n` | Activate languages with `loadlang`, import translations, or export addon terms to persistent storage. | `{"action":"export","args":["--language=vi","--language=fr"]}` |
 | `odoo_source` | Check edits, lint or format Python, scaffold, count lines, preview migrations, lint JS or preview JS formatting. | `{"action":"upgrade_code","args":["--from=19.0","--to=20.0"]}` |
 
 ### Choose an operation
@@ -353,7 +364,7 @@ assignment and review progress. Use a separate session for unrelated work.
 
 Pi creates `~/.pi/agent/odoo-tasks/<pi-session-id>/` and supplies the absolute path to
 `requirements.json`. Edit that draft with Pi tools, Bash or Python. Keep
-`changes` empty and `review` null. Use `log/` for execution evidence.
+`changes` empty and `review` null. Use the exact execution log paths returned by the tools.
 Pi copies an existing planning session’s draft from its old log path on reload.
 
 Keep each task in its original Pi session. On reload, Pi restores the phase

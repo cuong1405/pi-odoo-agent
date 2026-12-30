@@ -68,10 +68,8 @@
 # WORKING DIRECTORY
 #   The sandbox starts in $ODOO_BASE (i.e. ~/src/odoo by default).
 #
-# RUNNING ODOO TESTS
-#   When running Odoo tests, use the --logfile option to redirect logs to a
-#   file inside $ODOO_BASE (e.g. --logfile ~/src/odoo/log/test.log). Hundreds
-#   of lines of test output in stdout won't render well in pi's TUI.
+# Odoo tools write execution logs under /tmp/pi-odoo-<session-id>/.
+# The private tmpfs disappears when the sandbox exits.
 
 set -e
 

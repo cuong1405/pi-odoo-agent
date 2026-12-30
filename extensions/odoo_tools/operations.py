@@ -258,7 +258,7 @@ def lifecycle_checks(run, module, action):
 def dump_database(args, run, p):
     database = args.database
     fmt = p.get('format', 'zip')
-    archive = args.logs / f'{database}_{uuid.uuid4().hex}.{fmt}'
+    archive = args.storage / f'{database}_{uuid.uuid4().hex}.{fmt}'
     options = ['--format', fmt] if 'format' in p else []
     run('dump', database, 'dump', database, str(archive), *options, *flags(p, 'no_filestore'), command=('db',))
     if not archive.stat().st_size:
@@ -276,10 +276,10 @@ def rehearse(action, params, scope, args, module, run):
     if not re.fullmatch(r'[0-9a-f]{64}', snapshot):
         message = 'Invalid snapshot identity'
         raise ValueError(message)
-    archive = args.logs / f'{database}_{snapshot[:32]}.zip'
+    archive = args.storage / f'{database}_{snapshot[:32]}.zip'
     # One database per task addon. Serialize replacements across Pi sessions.
-    marker = args.logs / f'{database}.upgraded'
-    with (args.logs / f'{database}.lock').open('a') as lock:
+    marker = args.storage / f'{database}.upgraded'
+    with (args.storage / f'{database}.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -327,7 +327,7 @@ def operate(tool, action, p, args, module, run):
             prerequisites(database)
             if action == 'load':
                 archive = Path(p['archive']).resolve(strict=True)
-                if archive.parent != args.logs.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
+                if archive.parent != args.storage.resolve() or not re.fullmatch(rf'{database}_[0-9a-f]{{32}}\.zip', archive.name):
                     msg = 'Expected a ZIP from this addon’s odoo_db dump'
                     raise ValueError(msg)
                 run('load', database, 'load', database, str(archive), *flags(p, 'neutralize', 'move'), command=('db',))
@@ -442,7 +442,7 @@ def operate(tool, action, p, args, module, run):
             outputs = []
             for lang in languages:
                 fmt = p.get('format', 'pot' if lang == 'pot' else 'po')
-                output = args.logs / f'{modules[0]}_{lang}_{uuid.uuid4().hex}.{fmt}'
+                output = args.storage / f'{modules[0]}_{lang}_{uuid.uuid4().hex}.{fmt}'
                 run(action, database, *modules, '-o', str(output), '-l', lang, command=command)
                 if not output.stat().st_size:
                     raise ValueError(f'Empty export for {lang}')
@@ -479,7 +479,7 @@ def operate(tool, action, p, args, module, run):
     raise ValueError(message)
 
 
-def main(tool, selection, logs, payload):
+def main(tool, selection, storage, payload):
     p = json.loads(payload)
     action = validate(tool, p)
     scope = json.loads(selection)
@@ -495,8 +495,11 @@ def main(tool, selection, logs, payload):
             raise ValueError(message)
     if tool == 'odoo_verify' and database != f'test_{addons[0].name}':
         raise ValueError('Verification requires the first addon QA database')
-    args = SimpleNamespace(database=database, logs=Path(logs), port=p.get('port', 0), addon=addons[0])
-    args.logs.mkdir(parents=True, exist_ok=True)
+    # Dumps, exports and locks must survive the sandbox and coordinate across sessions.
+    args = SimpleNamespace(database=database, storage=Path(storage), port=p.get('port', 0), addon=addons[0],
+                           logs=Path(os.environ.get('PI_ODOO_SESSION_LOGS', storage)))
+    args.storage.mkdir(parents=True, exist_ok=True)
+    args.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
     if action == 'check-diff' or action.startswith('python-'):
         # Avoid importing the native lint test suite for unrelated operations.
         import check_addon  # noqa: PLC0415
@@ -542,7 +545,7 @@ def main(tool, selection, logs, payload):
     if 'log_handler' in p:
         args.logging['ODOO_LOG_HANDLER'] = ','.join(p['log_handler'])
     report = {'checks': [], 'logs': [], 'screenshots': [], 'evidence': []}
-    with testing_policy(scope, tool, p, report, args.logs):
+    with testing_policy(scope, tool, p, report, args.storage):
         return execute(tool, action, p, scope, args, report, addons, module)
 
 

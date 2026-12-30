@@ -14,6 +14,8 @@ class MigrationRunnerTest(unittest.TestCase):
     def test_historical_install_and_current_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             workspace = Path(tmp)
+            logs = workspace / 'session-logs'
+            os.environ['PI_ODOO_SESSION_LOGS'] = str(logs)
             current = workspace / 'current'
             tree = workspace / 'historical'
             other = workspace / 'enterprise'
@@ -52,6 +54,9 @@ class MigrationRunnerTest(unittest.TestCase):
                 execute.return_value = SimpleNamespace(returncode=0, stdout=warning)
                 self.assertIn(warning, call(tree, action='install'))
                 env = execute.call_args.kwargs['env']
+                self.assertEqual(Path(env['ODOO_LOGFILE']).parent, logs)
+                self.assertEqual(logs.stat().st_mode & 0o777, 0o700)
+                self.assertFalse(list(workspace.glob('*.log')))
                 self.assertEqual(env['ODOO_ADDONS_PATH'].split(','),
                                  list(map(str, [tree / 'addons', tree / 'dependencies', other])))
                 # Pi starts a new helper with ODOO_ADDONS_PATH unset for each call.
@@ -77,7 +82,7 @@ class MigrationRunnerTest(unittest.TestCase):
                 import operations
 
             database = 'test_loan-upgrade'
-            args = SimpleNamespace(database=database, logs=Path(tmp))
+            args = SimpleNamespace(database=database, storage=Path(tmp), logs=Path(tmp) / 'session-logs')
             scope = {'snapshot': 'a' * 64, 'revision': 'edited'}
             stages = []
             exists = True
@@ -112,6 +117,8 @@ class MigrationRunnerTest(unittest.TestCase):
                     call('upgrade')
                 self.assertFalse(stages)
                 call('prepare', 'seed()')
+                self.assertTrue((args.storage / f'{database}.lock').exists())
+                self.assertTrue(list(args.storage.glob('*.zip')))
                 self.assertEqual(stages, ['drop', 'install', 'shell', 'dump'])
                 with self.assertRaisesRegex(ValueError, 'upgrade'):
                     call('check', 'assert True')

@@ -312,7 +312,7 @@ async function serverUrl(log: string) {
   if (port && Number(port) <= 65535) return "http://127.0.0.1:" + port;
 }
 
-export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, logs: string) {
+export function registerCommands(pi: ExtensionAPI, active: () => boolean, checkout: string, storageDir: string) {
   const workspace = path.dirname(checkout);
   const python = path.join(workspace, ".venv/bin/python");
   const config = path.join(workspace, "config", "odoo.conf");
@@ -321,7 +321,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     return path.resolve(cwd, value.replace(/^@/, "").replace(/^~\//, os.homedir() + "/"));
   }
 
-  function launch() {
+  function launch(sessionId: string) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId)) throw new Error("Invalid Pi session ID.");
     try {
       if (!statSync(config).isFile()) throw new Error("Expected a file.");
       accessSync(config, constants.R_OK);
@@ -330,7 +331,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     }
     // Odoo loads ODOO_RC during import. Keep discovery from that file for
     // both the Python helpers and the Odoo commands they launch.
-    return ["-u", "ODOO_ADDONS_PATH", "PYTHONPATH=" + checkout, "ODOO_RC=" + config, python, "-B"];
+    return ["-u", "ODOO_ADDONS_PATH", "PYTHONPATH=" + checkout, "ODOO_RC=" + config,
+      "PI_ODOO_SESSION_LOGS=/tmp/pi-odoo-" + sessionId, python, "-B"];
   }
 
   function target(paths: string[], cwd: string, scaffold = false) {
@@ -444,6 +446,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         const migration = name === "odoo_migration";
         if (migration && !review?.base) throw new Error("Migration requires a pinned task base.");
         const database = migration ? migrationDatabase(primary) : primary;
+        const sessionId = ctx.sessionManager.getSessionId();
         const command = (dirs = value, tree?: string) => {
           const selection = { addons: dirs, database, ...(tree && { root, tree }) };
           // Trusted gate metadata only. No model-supplied paths or penalty counters.
@@ -451,13 +454,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
             Object.assign(selection, { testing: review.testing });
           }
           if (migration) {
-            const scope = [ctx.sessionManager.getSessionId(), base, value];
+            const scope = [sessionId, base, value];
             Object.assign(selection, {
               snapshot: createHash("sha256").update(JSON.stringify(scope)).digest("hex"),
               revision: action === "prepare" ? base : verificationScope(new Set([root]), base).digest,
             });
           }
-          return [...launch(), helper("operations.py"), name, JSON.stringify(selection), logs, JSON.stringify(input)];
+          return [...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), storageDir, JSON.stringify(input)];
         };
         if (source && action.endsWith("-diff")) input.base = base;
         const verify = name === "odoo_verify";
@@ -592,7 +595,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
 
   operation("odoo_i18n", "Activate languages and check translations",
     "Use odoo_i18n to compare shipped catalogs with exported terms.",
-    "Activate locales with loadlang. Export to logs as POT or specify languages for PO. Import one addon and active locale at a time.", {
+    "Activate locales with loadlang. Export as POT or specify languages for PO. Import one addon and active locale at a time.", {
     language: strings("Locale codes. Required for loadlang, CSV export and import. Import accepts exactly one code."),
     file: strings("Import requires addon-relative i18n/*.po or i18n/*.csv paths."),
     overwrite: flag("Import only. Replace existing translations."),
