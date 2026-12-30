@@ -398,7 +398,7 @@ test("review requires independent mapping before recording verdicts and allows o
     assert.ok(request.includes(`Read AGENTS.md and the full contract at ${h.file}`));
     const stale = [{ role: "system", content: "", sections: { odoo_assignment: "old tables", preamble: "Pi" } }];
     const review = await h.emit("context_with_system", { messages: stale });
-    assert.equal(review.messages[0].sections.preamble, "Pi");
+    assert.equal(review.messages[0].sections.preamble, undefined);
     assert.ok(review.messages[0].sections.odoo_assignment.includes(reviewText));
     assert.doesNotMatch(review.messages[0].sections.odoo_assignment, /old tables|\| Guideline \| Read it when/);
     const instructions = review.messages[0].sections.odoo_assignment;
@@ -1392,6 +1392,9 @@ test("verification closes after review and stays unavailable outside managed tas
     await blocked();
     await h.emit("before_agent_start", { messageType: "user", prompt: "Check the working tree" });
     await blocked();
+    const sections = { preamble: "Pi", docs: "Pi documentation", skills: "catalog", rules: "general rules" };
+    const ordinary = await h.emit("context_with_system", { messages: [{ role: "system", content: "", sections }] });
+    assert.deepEqual(ordinary.messages[0].sections, sections);
     await h.write(path.join(h.repo, "models/loan.py"), "# Local edit\n");
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     assert.equal(await h.write(h.file, JSON.stringify({ ...h.task, review: null })), undefined);
@@ -2170,56 +2173,61 @@ test("migration requires a contract and separates long addon names", async t => 
     assert.ok(names.every(name => name.length === 63 && name.endsWith("-upgrade")));
 });
 
-test("implementation keeps the workspace and review skill available without final verdict instructions", async t => {
-    const h = await harness(t, { planning: true });
-    await h.finish();
+test("managed prompts replace Pi defaults and project the phase tools across reload and correction", async t => {
+    const h = await harness(t, { managed: true, planning: true });
     const { buildSystemPromptSections } = await import(new URL("./core/system-prompt.js", agent));
-    const { odoo_module: lifecycle, odoo_verify: full } = h.definitions;
+    const { getCurrentSystemPrompt, getCurrentTools } = await import(new URL("./utils/transcript.js", ai));
+    const names = ["read", "bash", "edit", "write", "describe_screenshot", ...Object.keys(h.definitions)];
     const system = {
-        role: "system", content: "", toolsAdded: [{ name: "odoo_module" }, { name: "odoo_verify" }],
+        role: "system", content: "", timestamp: 1,
+        toolsAdded: names.map(name => ({ name, parameters: h.definitions[name]?.parameters })),
         sections: buildSystemPromptSections({
-            cwd: h.repo, selectedTools: ["read", "odoo_module", "odoo_verify"],
-            toolSnippets: { odoo_verify: full.promptSnippet, odoo_module: lifecycle.promptSnippet },
-            toolGuidelines: { odoo_verify: full.promptGuidelines, odoo_module: lifecycle.promptGuidelines },
-            skills: ["odoo-review", "odoo-git"].map(name => ({
-                name, description: name, filePath: path.join(h.skills, name, "SKILL.md"),
-            })),
+            cwd: h.repo, selectedTools: names,
+            toolSnippets: { bash: "Execute bash commands (ls, grep, find, etc.)" },
+            toolGuidelines: { bash: ["Inspect PI_* variables"] },
+            skills: [{ name: "odoo-review", description: "review", filePath: path.join(h.skills, reviewSkill) }],
             contextFiles: [{ path: "AGENTS.md", content: readFileSync(path.join(project, "AGENTS.md"), "utf8") }],
         }),
     };
     assert.match(system.sections.skills, /odoo-review/);
-    const messages = [system, { role: "system", toolsRemoved: [{ name: "odoo_verify" }] }];
-    const projected = await h.emit("context_with_system", { messages });
-    assert.doesNotMatch(JSON.stringify(projected), /odoo_verify|review[- ]gate|review\.results/);
-    const impl = projected.messages[0].sections;
-    assert.ok(!impl.tools.includes(lifecycle.promptSnippet));
-    assert.ok(!impl.tools.includes(full.promptSnippet));
-    for (const rule of lifecycle.promptGuidelines) assert.ok(!impl.rules.includes(rule));
-    for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
-    assert.doesNotMatch(JSON.stringify(projected), /odoo_module/);
-    assert.doesNotMatch(impl.rules, /REUSE passing logs|Whole class ONLY|NEVER reconstruct/);
-    assert.doesNotMatch(impl.odoo_assignment, /odoo_module|odoo_verify|rerun tests|after checks pass/);
-    assert.match(impl.project_context, /Third identical failure.*STOP retries/);
-    assert.equal(impl.project_context, system.sections.project_context);
-    assert.equal(projected.messages[0].sections.skills, system.sections.skills);
-    assert.deepEqual(projected.messages[0].toolsAdded, []);
-    assert.match(projected.messages[0].sections.skills, /odoo-git/);
+    const messages = [system, { role: "system", content: "", timestamp: 2,
+        sections: { rules: system.sections.rules, model: "You are powered by a model", docs: system.sections.docs },
+        toolsRemoved: [{ name: "odoo_test" }] }];
+    const projectPhase = async () => {
+        const result = (await h.emit("context_with_system", { messages })).messages;
+        const prompt = getCurrentSystemPrompt(result);
+        assert.doesNotMatch(prompt, /coding assistant running inside pi|Pi documentation|PI_\*|ls, grep, find|ls, rg, find|powered by a model|available_skills/);
+        assert.match(prompt, /Third identical failure.*STOP retries/);
+        assert.match(prompt, /odoo-git/);
+        assert.match(prompt, /Search absolute paths with fd and rg/);
+        assert.equal(result[0].sections.project_context, system.sections.project_context);
+        return { prompt, tools: getCurrentTools(result), sections: result[0].sections };
+    };
+    const planning = await projectPhase();
+    assert.match(planning.prompt, /^Odoo planning/);
+    assert.match(planning.prompt, /Keep planning read-only/);
+    assert.doesNotMatch(planning.prompt, /odoo_verify/);
+    await h.finish();
+    const impl = await projectPhase();
+    assert.match(impl.prompt, /^Odoo implementation/);
+    assert.doesNotMatch(impl.prompt, /odoo_module|odoo_verify|review[- ]gate|review\.results/);
+    assert.deepEqual(impl.tools.filter(t => t.name.startsWith("odoo_")).map(t => t.name).sort(), ["odoo_shell", "odoo_source"]);
+    const source = impl.tools.find(t => t.name === "odoo_source").parameters;
+    assert.ok(source.properties.action.enum.includes("check-diff"));
+    assert.doesNotMatch(JSON.stringify(source), /upgrade_code|scaffold|cloc/);
+    assert.equal(source.properties.args, undefined);
+    await h.reload();
+    assert.equal((await projectPhase()).prompt, impl.prompt);
     const read = () => h.emit("tool_call", { toolName: "read", input: { path: path.join(h.skills, reviewSkill) } });
     assert.equal(await read(), undefined);
     await h.turn("Handoff: portal edit denied");
-    const reviewing = await h.emit("context_with_system", { messages });
-    assert.ok(reviewing.messages[0].sections.odoo_assignment.includes(reviewText));
-    assert.equal(reviewing.messages[0].toolsAdded.length, 2);
-    const reviewSections = reviewing.messages[0].sections;
-    assert.ok(reviewSections.tools.includes(full.promptSnippet));
-    assert.ok(reviewSections.tools.includes(lifecycle.promptSnippet));
-    for (const rule of full.promptGuidelines) assert.ok(reviewSections.rules.includes(rule));
-    assert.match(reviewSections.rules, /odoo_verify .*full verification after saving initial review.results/);
-    assert.match(reviewSections.rules, /odoo_module for lifecycle changes/);
-    assert.doesNotMatch(reviewSections.odoo_assignment, /odoo_module|isolated baseline/);
-    assert.match(reviewSections.odoo_assignment, /Check ALL affected outcomes for regressions/);
-    assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|odoo_verify ONCE/);
-    assert.equal(system.toolsAdded.length, 2);
+    const review = await projectPhase();
+    assert.ok(review.prompt.includes(reviewText));
+    assert.match(review.prompt, /odoo_verify .*After saving initial verdicts/);
+    assert.match(review.prompt, /odoo_module .*QA installation/);
+    assert.match(review.sections.odoo_assignment, /Check ALL affected outcomes for regressions/);
+    assert.ok(review.tools.find(t => t.name === "odoo_source").parameters.properties.action.enum.includes("upgrade_code"));
+    assert.match(system.sections.preamble, /coding assistant/);
     assert.equal(await read(), undefined);
     const failed = h.review();
     failReview(failed, 0, "odoo_verify failed: Portal edit succeeded. Run odoo_verify. Trigger review-gate. Update review.results.");

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, validateGuidelines } from "./odoo_tools/guidelines.ts";
+import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, taskTools, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_VERIFICATIONS = 3;
@@ -801,27 +801,54 @@ export default function (pi: ExtensionAPI) {
     const reviewing = inReview();
     const prompt = blocked && inTask() ? blocked : reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
       : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
+    const phase = reviewing ? "review" : implementing() ? "implementation" : inTask() && planningActive ? "planning" : undefined;
     const hidden = (name: string) => (!reviewing && name === "odoo_verify") ||
-      (implementing() && name !== "odoo_source" && !!implementationBlock(name));
+      (phase && name === "odoo_test") ||
+      (phase === "implementation" && name !== "odoo_source" && !!implementationBlock(name));
+    const available = new Set<string>();
+    // Replay Pi's tool deltas before describing the current set. A reload may
+    // have removed a tool that still appears in the original system message.
+    for (const message of messages) {
+      if (message.role !== "system") continue;
+      for (const tool of message.toolsRemoved ?? []) available.delete(tool.name);
+      for (const tool of message.toolsAdded ?? []) if (!hidden(tool.name)) available.add(tool.name);
+    }
+    const guide = phase && taskTools(phase, available);
+    const header: Record<string, string> = {};
+    if (prompt) header.odoo_assignment = prompt;
+    if (guide) header.odoo_tools = guide;
     let first = true;
     const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
       const sections = { ...message.sections };
       delete sections.odoo_assignment;
-      if (!reviewing) {
+      delete sections.odoo_tools;
+      if (phase) {
+        // Remove defaults from every patch, including those replayed after /reload.
+        // AGENTS.md already maps Odoo skills to their tasks.
+        for (const key of ["preamble", "docs", "model", "skills", "tools", "rules"]) delete sections[key];
+      } else {
         for (const key of ["tools", "rules"]) {
           if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.split(/\W+/).some(hidden)).join("\n");
         }
       }
-      const rules: Record<string, string> = first && prompt ? { odoo_assignment: prompt } : {};
+      const current = first ? { ...header, ...sections } : sections;
       first = false;
-      return {
-        ...message, sections: { ...rules, ...sections },
-        toolsAdded: message.toolsAdded?.filter(tool => !hidden(tool.name)),
-        toolsRemoved: message.toolsRemoved?.filter(tool => !hidden(tool.name)),
-      };
+      const toolsAdded = message.toolsAdded?.filter(tool => !hidden(tool.name)).map(tool => {
+        if (!phase || phase === "review") return tool;
+        if (tool.name === "odoo_shell") {
+          return { ...tool, description: "Read-only ORM probe. Use env and print. Never commit, write files or trigger external effects." };
+        }
+        if (phase !== "implementation" || tool.name !== "odoo_source") return tool;
+        const properties = (tool.parameters as { properties?: { addons: object; action?: { enum: string[] } } })?.properties;
+        if (!Array.isArray(properties?.action?.enum)) return tool;
+        const choices = properties.action.enum.filter(name => !implementationBlock(tool.name, name));
+        const action = { ...properties.action, enum: choices, description: "Choose one action." };
+        return { ...tool, parameters: { ...tool.parameters, properties: { addons: properties.addons, action } } };
+      });
+      return { ...message, sections: current, toolsAdded, toolsRemoved: message.toolsRemoved?.filter(tool => !hidden(tool.name)) };
     });
-    if (first && prompt) projected.unshift({ role: "system", content: "", sections: { odoo_assignment: prompt }, timestamp: Date.now() });
+    if (first && prompt) projected.unshift({ role: "system", content: "", sections: header, timestamp: Date.now() });
     return { messages: projected };
   });
 

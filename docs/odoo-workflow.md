@@ -62,6 +62,12 @@ The six Community skills and their README are unchanged copies of Community
 `530bc278`. The installer replaces managed Community links with local copies.
 Keep those sources read-only.
 
+For managed tasks, the review gate replaces Pi's default role, documentation,
+model description, skill catalog and general tool tips with instructions for
+the current phase. The workspace rules identify the Odoo skills to read.
+The tool guide follows the tools available in the session. Implementation
+shows only supported source actions. Ordinary Pi sessions keep their defaults.
+
 When Pi receives the task planning skill, the review gate places both
 “Read it when” tables first in the system prompt. Design the final layout of
 all target addons. Map each outcome to one scope entry per affected file,
@@ -253,7 +259,7 @@ verification so the checks reflect any changes to fixtures.
 Pi exposes the operation schemas directly. A managed task adds a short workflow
 section and routes recognized Bash launches of native commands, scripts and
 checks to the dedicated tools. The hook covers common invocations and does
-not provide shell isolation. Use `read` to inspect files and `git grep` to trace
+not provide shell isolation. Use `read` to inspect files and `rg` with absolute paths to trace
 callers. For migration previews, select the exact script filename from the
 Community checkout's `odoo/upgrade_code/` directory. Use `owl3-migration.py`
 for Owl 3 components or `19.4-00-ir-access.py` for access rules.

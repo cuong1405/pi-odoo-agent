@@ -32,6 +32,7 @@ export function planningGuidelines() {
     "Odoo planning. These rules override conflicting skills and AGENTS.md.",
     planningRule,
     "ONLY user requirements and approved clarifications define behavior. NEVER invent checks to cover code paths.",
+    "Trace each outcome through Community and the installed overrides. Identify native extension points, dependencies and existing protections before assigning changes.",
     "Design the final addon from the contract. NEVER preserve a layout because it exists. Identify obsolete business logic and tests to DELETE.",
     "Map each outcome to ALL files to create, rewrite or delete, including tests and new addons. One scope entry per file.",
     "area → addon-relative path. Multiple addons → prefix with the addon name.",
@@ -84,4 +85,38 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
     "Read dependencies outside scope only as needed. If edits there are required, report Blocked with the affected check and missing area. Commit scoped changes or hand off without changes if already compliant.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
+}
+
+export function taskTools(phase: "planning" | "implementation" | "review", available: Set<string>) {
+  const planning = phase === "planning";
+  const review = phase === "review";
+  const destination = planning ? "the contract draft" : review ? "review.json" : "assigned addon files";
+  const usage: Record<string, string> = {
+    read: "Inspect Community source, addon files, required skills and evidence. Finish truncated reads.",
+    bash: "Search absolute paths with fd and rg. Inspect Git." +
+      (phase === "implementation" ? " Commit scoped changes and keep scratch scripts in /tmp." : " Use read-only commands."),
+    edit: "Replace unique, exact text in " + destination + " only.",
+    write: "Create or fully rewrite " + destination + " only.",
+    odoo_source: planning ? "Inspect addon size with cloc. Leave files unchanged."
+      : review ? "Check the diff or lint without modifying addon files."
+      : "Start with check-diff. For targeted lint or formatting choose a -diff or -all action. Omit args. Inspect the resulting diff.",
+    odoo_shell: "Probe specific ORM questions. Pass the affected user's XML ID for access checks. The default is superuser.",
+    odoo_module: planning ? "Inspect status or list installed modules." : "Check module state or prepare the task QA installation.",
+    describe_screenshot: "Inspect visible UI facts in an existing screenshot.",
+  };
+  if (review) Object.assign(usage, {
+    odoo_verify: "After saving initial verdicts, verify all contract addons in order. Reuse valid evidence.",
+    odoo_migration: "Rehearse required upgrades from the pinned base on isolated data.",
+    odoo_db: "Manage task databases only. Keep primary QA populated.",
+    odoo_populate: "Generate bulk QA fixtures only when required.",
+    odoo_i18n: "Check translations against exported terms.",
+    odoo_server: "Start a local server for manual UI checks and stop it afterward.",
+  });
+  const lines = Object.entries(usage).filter(([name]) => available.has(name))
+    .map(([name, purpose]) => `- ${name} — ${purpose}`);
+  if (planning) {
+    const deferred = ["odoo_db", "odoo_migration", "odoo_populate", "odoo_i18n", "odoo_server"].filter(name => available.has(name));
+    if (deferred.length) lines.push("Leave " + deferred.join(", ") + " for managed review. Keep planning read-only.");
+  }
+  return lines.length ? [`Odoo ${phase} tools`, ...lines].join("\n") : "";
 }
