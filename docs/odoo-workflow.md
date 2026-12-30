@@ -111,7 +111,7 @@ Use the same shape for one module. For example, install two related modules toge
 ```
 
 Odoo resolves dependency order. The first contract entry selects the shared
-`test_fs_attachment` database in this example. A focused `odoo_test` or
+`test_fs_attachment` database in this example. An
 `odoo_shell` call with only the storage path still uses that database.
 Without a recorded contract the first path in the call selects the database.
 Use one entry for a test file, translation import or pre-upgrade scripts.
@@ -147,7 +147,6 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run native Odoo test tags after initial review verdicts. | `{"selector":":TestLoan.test_confirm","mode":"run"}` |
 | `odoo_verify` | Run optional checks after saving initial review results. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -175,23 +174,13 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Test selection.** Pi passes `selector` unchanged to Odoo 20
-  [`--test-tags`](https://www.odoo.com/documentation/20.0/developer/reference/cli.html#testing).
-  Mix tags, modules, classes, methods and exclusions, for example
-  `/loan:TestLoan,:TestPayment.test_fee,-slow`. Omitted positive tags mean
-  `standard`. Omitted negative tags match all tags. Odoo parses parameters
-  such as `hoot/loan[@loan/form,@loan/list]`. The addon list selects the QA
-  database and lifecycle targets. It does not narrow tag matching. Use
-  `/loan` for that module's standard tests. A bare `*` can select tests
-  across installed modules. Use `run` for installed addons, `upgrade` to
-  apply changes and `install` for uninstalled addons.
 - **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
   For server calls use `--debug=odoo.http`. Full verification accepts
   `screenshots` and `screencasts` directories. Shell and verification take
   `log_level` and `log_handler`. Grouped commands use `args` such as
   `["--log-level=info","--log-handler=odoo.http:ERROR"]`. Warnings remain visible
   without failing a run. Keep test result logging enabled for execution evidence.
-- **Failures.** `odoo_test` and `odoo_verify` report the failing test, source
+- **Failures.** `odoo_verify` reports the failing test, source
   location and final exception or assertion diff when available. Follow the
   log path for the full traceback, omitted text or surrounding events.
 - **Volume tests.** Run `odoo_populate` with `{"action":"prepare"}` to install
@@ -234,7 +223,7 @@ and workflow limits.
   `MailCase` from `odoo.addons.mail.tests.common` and its `format_and_process()`
   helper, or call `self.env['mail.thread'].message_process()` directly with a
   synthetic message. Mock outgoing mail, check the resulting record or thread
-  and run the test with `odoo_test`. This covers addon behavior without requiring
+  and verify it during review with `odoo_verify`. This covers addon behavior without requiring
   XML-RPC, mail transport credentials or an interactive server.
 
 Stop the session's server before using the database, running tests or verifying.
@@ -284,7 +273,7 @@ task database and loopback address. Pi supplies usage instructions inline.
 |---|---|
 | `odoo-bin` | Native CLI commands using per-call options and scoped targets |
 | `odoo/cli/upgrade_code.py` | Standalone CLI or migration API on private source copies |
-| `odoo/tests/test_module_operations.py` | Standalone module operations are outside the focused test tool |
+| `odoo/tests/test_module_operations.py` | Standalone module operations are unsupported |
 | `addons/mail/static/scripts/odoo-mailgate.py` | External mail adapter. Use the mail test helpers for addon routing |
 | `addons/web/tooling/enable.sh`, `refresh.sh` | Host setup in the private checks directory |
 
@@ -302,23 +291,21 @@ options, addon requirements, scripts and web tasks.
 
 Complete the [host setup](../README.md#prepare-ubuntu) first.
 
-During implementation, write tests without running them. Run tests and
-verify upgrades only during managed review.
-Use shell commands and focused probes to answer a concrete question that
-affects the implementation, such as which override handles a call. Leave
-baseline runs and pre-handoff verification to review. Do not use a shell
-or script to run or recreate tests for reassurance.
+During implementation, write tests and hand off without running the suite.
+Use static checks, lint, formatting, scratch scripts in `/tmp` and simple
+`odoo_shell` probes. Other Odoo tools and source actions are blocked.
+Only as a last resort, when a probe cannot answer a specific implementation
+question, write and run one isolated test inside `odoo_shell`.
 
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
-| `odoo_test` | `{"selector":":TestLoan.test_confirm","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
 
-Pi hides and blocks both testing tools during planning and implementation.
+Pi hides and blocks `odoo_verify` during planning and implementation.
 When the gate requests `odoo-review`, review the diff against the business scope.
 Save the initial verdicts before running tests. If needed, run `odoo_verify`
 with all contract addons in order.
-The verifier runs static checks, fresh-install registry checks and the populated upgrade suite. It is unavailable outside managed review. Use the
+The verifier runs static checks first, then fresh-install registry checks and finally the populated upgrade suite. Stop on failure and return the affected requirements for correction. Never retry unchanged failures. It is unavailable outside managed review. Use the
 [browser skill](../skills/odoo-browser-tests/SKILL.md) to select user journeys
 that need end-to-end verification. Inspect the captured PNGs with
 `describe_screenshot` and verify saved records before passing UI checks.
@@ -341,8 +328,7 @@ actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
 Reuse valid results and rerun affected checks after fixes.
 
-After initial verdicts, `odoo_test` has no strike counter, method budget
-or replay restriction. Pi runs Odoo tools sequentially within a session.
+Pi runs Odoo tools sequentially within a session.
 Use one session at a time for each QA or migration database. Separate Pi
 processes can otherwise modify the same database concurrently.
 `verification.json` tracks only reusable full verification reports. A failed
@@ -491,8 +477,8 @@ For an all-pass report, save an empty `findings` array. Keep the list of section
 read. Older verdict arrays remain readable during corrections. Replace them
 with a structured report at the next review.
 
-A fresh, complete report unlocks `odoo_verify` and `odoo_test`. Reuse passing
-evidence across review rounds. Run a focused check for an isolated gap.
+A fresh, complete report unlocks `odoo_verify`. Reuse passing
+evidence across review rounds.
 Revise verdicts as evidence changes. When the reviewer stops, Pi
 uses the latest saved results.
 

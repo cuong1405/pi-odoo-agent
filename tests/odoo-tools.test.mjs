@@ -55,7 +55,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
     ], root);
     assert.deepEqual(errors, []);
     const registered = wrapRegisteredTools([...extensions[0].tools.values()], {});
-    assert.equal(registered.length, 10);
+    assert.equal(registered.length, 9);
     const tools = [...createCodingTools(root), ...registered];
     const strict = convertResponsesTools(tools);
     const fallback = convertResponsesTools(tools, { supportsStrictMode: false });
@@ -79,8 +79,7 @@ test("Pi serializes the Odoo tools alongside its built-ins with and without stri
 function schemaChecks() {
     const { tools } = fixture();
     return (name, fields, valid = true) => {
-        const defaults = name === "odoo_test" ? { mode: "run", selector: ":TestLoan" } : {};
-        const args = { addons: ["/srv/addons/loan"], ...defaults, ...fields };
+        const args = { addons: ["/srv/addons/loan"], ...fields };
         const tool = tools.get(name);
         const grouped = tool.parameters.properties.args;
         if (grouped && name === "odoo_i18n" && typeof args.language === "string") args.language = [args.language];
@@ -146,32 +145,9 @@ test("the workflow guide includes a valid Pi example for each tool", () => {
     }
 });
 
-test("odoo_test requires addons, selector and mode", () => {
-    const tool = fixture().tools.get("odoo_test");
-    const parse = fields => validateToolArguments(tool, {
-        name: tool.name, arguments: { addons: ["/srv/addons/loan"], ...fields },
-    });
-    assert.deepEqual(tool.parameters.required.slice().sort(), ["addons", "mode", "selector"]);
-    assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ["addons", "mode", "selector"]);
-    for (const invalid of [{ addons: undefined }, { addons: [] }, { selector: undefined }, { selector: "" },
-        { selector: " " }, { mode: undefined }, { mode: null }]) {
-        assert.throws(() => operationInput(tool.name, parse({ selector: ":TestLoan", mode: "run", ...invalid })), JSON.stringify(invalid));
-    }
-    assert.throws(() => operationInput(tool.name, { mode: "run", selector: null }), /nonempty/);
-    assert.throws(() => parse({
-        mode: "run", selector: ":TestCrmProjectTask", tag: "standard",
-        file: "tests/test_crm_project_task.py", test_tags: [":TestCrmProjectTask"],
-    }), /Validation failed/);
-    for (const mode of ["run", "install", "upgrade"]) {
-        for (const selector of [
-            "standard", "*", "/loan", "-slow", "slow", "standard:TestLoan", ".test_confirm",
-            ":TestLoan.test_confirm,:TestPayment.test_fee", ":TestLoan,:TestPayment",
-            ":TestLoan,-slow", "+standard/loan,-/loan:TestPayment", "/loan/tests/test_loan.py",
-            "hoot/loan", "hoot/web[@web/core,@web/list]", "/web.test_js[mail]", "  /loan, -slow ",
-        ]) {
-            assert.deepEqual(operationInput(tool.name, parse({ mode, selector })), { mode, selector });
-        }
-    }
+test("only full verification is exposed", () => {
+    assert.equal(fixture().tools.has("odoo_test"), false);
+    schemaChecks()("odoo_verify", { selector: ":TestLoan" }, false);
 });
 
 test("shell and verification accept strict-schema placeholders without losing explicit options", () => {
@@ -198,9 +174,6 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", pre_upgrade_scripts: ["pre.py"], load_language: ["fr_FR"], i18n_overwrite: true },
         ],
         odoo_source: [{ action: "upgrade_code", script: "migration.py", glob: "**/*.xml", dry_run: true }],
-        odoo_test: [
-            { mode: "run", selector: "hoot/loan[@loan/form]" },
-        ],
         odoo_db: [{ action: "dump", format: "zip", no_filestore: true }],
         odoo_populate: [{ action: "duplicate", models: ["res.partner", "loan.loan"], factors: [2, 1] }],
         odoo_i18n: [
@@ -217,14 +190,6 @@ test("Pi enforces native modes, filters and incompatible combinations before exe
             { action: "upgrade", outdated: true, skip_auto_install: false },
             { action: "uninstall", dry_run: true, disposable: false },
             { action: "upgrade", pre_upgrade_scripts: ["../bad.py"] },
-        ],
-        odoo_test: [
-            { port: 8069 }, { debug: ["odoo.http"] }, { log_handler: ["odoo.http:DEBUG"] },
-            { log_level: "info" }, { limit_time_real: 120 }, { screenshots: "/tmp" }, { screencasts: "/tmp" },
-            { visual: true }, { mode: "registry" }, { mode: "suite" }, { mode: "standalone" },
-            { selector: "hoot", tag: "standard" }, { tag: "bad/tag" }, { test_tags: "a,b" },
-            { file: "tests/test_loan.py", tag: "*" }, { selector: "TestLoan", test_tags: "slow" },
-            { selector: "a\0b" }, { debug: ["invalid logger"] },
         ],
         odoo_source: [
             { action: "upgrade_code" }, { action: "upgrade_code", script: "a.py", from: "19" },
@@ -256,7 +221,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
     const h = fixture();
     assert.deepEqual([...h.tools.keys()].sort(), [
         "odoo_db", "odoo_i18n", "odoo_migration", "odoo_module", "odoo_populate", "odoo_server",
-        "odoo_shell", "odoo_source", "odoo_test", "odoo_verify",
+        "odoo_shell", "odoo_source", "odoo_verify",
     ]);
     for (const tool of h.tools.values()) {
         assert.equal(tool.executionMode, "sequential");
@@ -316,12 +281,12 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["printf 'print(env.user)' | python3 -B community/odoo-bin shell -d test_demo", "odoo_shell"],
         ["env DEBUG=x python -m odoo shell", "odoo_shell"],
         ["bash -lc 'odoo-bin module list'", "odoo_module"],
-        ["odoo-bin -u demo --test-tags /demo", "odoo_test"],
+        ["odoo-bin -u demo --test-tags /demo", "Never run Odoo tests from Bash"],
         ["odoo-bin module upgrade populate", "odoo_module"],
         ["odoo-bin --reinit demo", "odoo_module"],
         ["odoo-bin --addons-path=addons i18n export shell", "odoo_i18n"],
         ["odoo-bin --dev=reload --db-filter=test_demo", "odoo_server"],
-        ["odoo-bin server --test-file tests/test_demo.py", "odoo_test"],
+        ["odoo-bin server --test-file tests/test_demo.py", "Never run Odoo tests from Bash"],
         ["./odoo-bin db drop test_demo", "odoo_db"],
         ["odoo-bin populate --blueprint demo", "odoo_populate"],
         ["odoo-bin duplicate --models res.partner", "odoo_populate"],
@@ -333,7 +298,7 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["bash tools/setup_odoo_checks.sh refresh", "outside Pi"],
         ["bash tools/setup_odoo.sh", "outside Pi"],
         ["bash tools/setup_odoo.sh --check", "outside Pi"],
-        ["python addons/mail/static/scripts/odoo-mailgate.py", "odoo_test"],
+        ["python addons/mail/static/scripts/odoo-mailgate.py", "No matching"],
         ["./addons/web/tooling/hooks/pre-commit", "odoo_source"],
         ["odoo-bin server --http-port=8000", "odoo_server"],
         ["odoo-bin i18n export demo", "odoo_i18n"],
@@ -344,7 +309,7 @@ test("recognized Odoo launches redirect to their operation without a search", ()
         ["npm run format-staged", "odoo_source"],
         ["odoo-bin module uninstall demo --dry-run", "odoo_module"],
         ["odoo-bin module force-demo", "odoo_module"],
-        ["python3 odoo/tests/test_module_operations.py -d test_demo uninstall demo", "odoo_test"],
+        ["python3 odoo/tests/test_module_operations.py -d test_demo uninstall demo", "Never run Odoo tests from Bash"],
         ["python3 extensions/odoo_tools/check_addon.py", "odoo_source"],
         ["uv run ruff check example.py", "odoo_source"],
         ["python -m pylint example.py", "odoo_source"],

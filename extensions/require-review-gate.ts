@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, w
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
+import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
 import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
@@ -347,6 +347,7 @@ ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)}
 FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
 FAIL obsolete, duplicated or implementation-coupled tests.
 FAIL rule violations and missing, skipped or stale evidence.
+Use odoo_verify after initial verdicts for missing suite evidence. Stop at the first failed stage, record the cause and return affected IDs for correction. Never rerun unchanged failures or recreate tests in the shell.
 After saving initial verdicts, follow odoo-browser-tests for UI requirements. Run end-to-end tours, inspect the captured PNGs with describe_screenshot and verify saved records. A passing tour alone cannot prove a visible result.
 When upgrade evidence is missing or invalidated, use odoo_migration prepare, upgrade and check from the shipped revision. Compare seeded records, XML IDs and permissions, including unrelated namesakes. Verify fresh installation separately.
 Use this field order in the file ONLY.
@@ -765,6 +766,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   const inReview = () => inTask() && reviewRequested && task.status !== "complete";
+  const implementing = () => inTask() && !!plan && !planningActive && !inReview() && task.status !== "complete";
   const reviewBlockers = () => {
     if (!plan) return ["Missing accepted task plan."];
     const { problems, task: saved } = checkReview(plan.file, revisionAtRequest, staleReviews());
@@ -793,7 +795,8 @@ export default function (pi: ExtensionAPI) {
     const reviewing = inReview();
     const prompt = blocked && inTask() ? blocked : reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
       : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
-    const hidden = (name: string) => !reviewing && (name === "odoo_verify" || (inTask() && name === "odoo_test"));
+    const hidden = (name: string) => (!reviewing && name === "odoo_verify") ||
+      (implementing() && name !== "odoo_source" && !!implementationBlock(name));
     let first = true;
     const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
@@ -821,7 +824,7 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (planningActive) {
       if (["read", "ls", "grep", "find", "bash"].includes(event.toolName)) return;
-      if (event.toolName.startsWith("odoo_") && !["odoo_verify", "odoo_test"].includes(event.toolName)) return;
+      if (event.toolName.startsWith("odoo_") && event.toolName !== "odoo_verify") return;
       if (!inTask() || !raw || (event.toolName !== "write" && event.toolName !== "edit")) {
         return { block: true, reason: planningPrompt() };
       }
@@ -832,13 +835,12 @@ export default function (pi: ExtensionAPI) {
       }
       return;
     }
-    if (event.toolName === "odoo_test" && inTask() && !inReview()) {
-      return { block: true, reason: "Managed test execution requires review after initial verdicts." };
+    if (implementing()) {
+      const reason = implementationBlock(event.toolName, (event.input as { action?: string })?.action);
+      if (reason) return { block: true, reason };
     }
-    if (event.toolName === "odoo_verify" && !inReview()) {
-      return { block: true, reason: "Full verification requires managed review." };
-    }
-    if (inReview() && (event.toolName === "odoo_verify" || event.toolName === "odoo_test")) {
+    if (event.toolName === "odoo_verify") {
+      if (!inReview()) return { block: true, reason: "Full verification requires managed review." };
       const problems = reviewBlockers();
       if (problems.length) return { block: true, reason: "Resolve before testing:\n" + numbered(problems) };
     }
@@ -997,7 +999,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
       const testing = id && base && !planningActive ? { directory: path.join(TASKS, id), addons, base } : undefined;
-      return { addons, base, testing, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
+      return { addons, base, testing, implementing: implementing(), roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
     };
   });
 

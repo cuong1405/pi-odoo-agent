@@ -10,7 +10,6 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from diagnostics import selection_result
 from odoo import sql_db, tools
 from odoo.modules import Manifest, db
 from previews import javascript, source
@@ -38,7 +37,6 @@ for name in ACTIONS['odoo_source']:
     if name.endswith('-diff'):
         ACTIONS['odoo_source'][name] = 'base'
 ACTIONS['odoo_verify'] = 'base ?visual ?port ?screencasts ?screenshots ?log_handler ?log_level ?limit_time_real'
-ACTIONS['odoo_test'] = 'selector mode'
 ACTIONS['odoo_migration'] = {'prepare': 'code', 'upgrade': '', 'check': 'code'}
 ACTIONS['odoo_shell'] = 'code ?user ?debug ?log_handler ?log_level'
 
@@ -183,12 +181,6 @@ def validate(tool, params):
         for key in ('screenshots', 'screencasts'):
             if key in params and not Path(params[key]).is_absolute():
                 raise ValueError(f'Expected an absolute {key} directory.')
-    if action == 'test':
-        if not isinstance(params['selector'], str) or not params['selector'].strip() or '\x00' in params['selector']:
-            raise ValueError('Supply a test selector.')
-        if params['mode'] not in ('install', 'upgrade', 'run'):
-            message = 'Invalid test mode'
-            raise ValueError(message)
     return action
 
 
@@ -206,7 +198,7 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 """
 
 
-def lifecycle(run, module, database, mode, selector=None, *, params=None, args=None):
+def lifecycle(run, module, database, mode, *, params=None, args=None):
     params = params or {}
     options = [*debug_options(params), *server_options(params)]
     if mode == 'install':
@@ -219,24 +211,17 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
             options.extend(['-u', module])
         elif mode == 'reinit':
             options.extend(['--reinit', module])
-    if selector is None:
-        options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
-        if 'load_language' in params:
-            options.append('--load-language=' + ','.join(many(params['load_language'])))
-        if 'pre_upgrade_scripts' in params:
-            scripts = [addon_script(args.addon, path) for path in many(params['pre_upgrade_scripts'])]
-            options.append('--pre-upgrade-scripts=' + ','.join(scripts))
-        overrides = {'ODOO_SKIP_AUTO_INSTALL': 'False'} if params.get('skip_auto_install') is False else {}
-        run_kwargs = {'env_overrides': overrides} if overrides else {}
-        run(mode, database, *options, '--no-http', **run_kwargs)
-        installed(database, module)
-        return f'{module} {mode} succeeded'
-    # Let Odoo's TagsSelector handle all syntax, defaults and exclusions.
-    text = run('focused', database, *options, tags=selector)
+    options.extend(flags(params, 'skip_auto_install', 'i18n_overwrite'))
+    if 'load_language' in params:
+        options.append('--load-language=' + ','.join(many(params['load_language'])))
+    if 'pre_upgrade_scripts' in params:
+        scripts = [addon_script(args.addon, path) for path in many(params['pre_upgrade_scripts'])]
+        options.append('--pre-upgrade-scripts=' + ','.join(scripts))
+    overrides = {'ODOO_SKIP_AUTO_INSTALL': 'False'} if params.get('skip_auto_install') is False else {}
+    run_kwargs = {'env_overrides': overrides} if overrides else {}
+    run(mode, database, *options, '--no-http', **run_kwargs)
     installed(database, module)
-    summary = selection_result(text, selector)
-    captures = re.findall(r'(?:Screenshot|Screencast(?: frames)?) in: (.+)$', text, re.MULTILINE)
-    return '\n'.join([summary, *captures])
+    return f'{module} {mode} succeeded'
 
 
 def lifecycle_checks(run, module, action):
@@ -347,8 +332,7 @@ def operate(tool, action, p, args, module, run):
             run('drop', database, 'drop', database, command=('db',))
         return f'{database} {action} succeeded'
 
-    mode = p['mode'] if tool == 'odoo_test' else action
-    if not exists and (mode not in ('install', 'status') or p.get('dry_run')):
+    if not exists and (action not in ('install', 'status') or p.get('dry_run')):
         raise ValueError(f'{database} missing. Use odoo_module install first.')
     prerequisites(database)
     if tool == 'odoo_module':
@@ -386,9 +370,6 @@ def operate(tool, action, p, args, module, run):
         if action in ('install', 'upgrade'):
             installed(database, module)
         return f'{module} {action} completed on {database}'
-    if tool == 'odoo_test':
-        return lifecycle(run, module, database, mode, p.get('selector'), params=p, args=args)
-
     installed(database, module)
     if tool == 'odoo_shell':
         output = run('shell', database, '--no-http', *debug_options(p), *server_options(p),

@@ -56,14 +56,13 @@ def _changes_database(tool, params):
 @contextmanager
 def testing_policy(scope, tool, params, report):
     task = scope.get('testing')
-    if not task or (tool not in ('odoo_test', 'odoo_verify') and not _changes_database(tool, params)):
+    if not task or (tool != 'odoo_verify' and not _changes_database(tool, params)):
         yield
         return
     file = Path(task['directory']) / 'verification.json'
     if tool != 'odoo_verify':
         yield
-        if _changes_database(tool, params) or (tool == 'odoo_test' and params['mode'] != 'run'):
-            file.unlink(missing_ok=True)
+        file.unlink(missing_ok=True)
         return
 
     digest = _inputs(task)
@@ -71,7 +70,7 @@ def testing_policy(scope, tool, params, report):
     full = state.get('full')
     if state.get('inputs') == digest and full and all(Path(f).is_file() for f in full['files']):
         if full['skipped']:
-            raise ValueError('Full verification completed with skips. Target missing methods. Read ' + full['files'][0])
+            raise ValueError('Full verification completed with skips. Report missing evidence for correction. Read ' + full['files'][0])
         raise ValueError('Full verification already passed. Reuse ' + full['files'][0])
 
     yield

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
-import { REVIEW_CONTEXT, type ReviewRequest, git, addonRoot, verificationScope } from "./scope.ts";
+import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, git, addonRoot, verificationScope } from "./scope.ts";
 
 const addons = Type.Array(Type.String(), {
   description: "Absolute addon directories in one Git repository. QA uses test_<first contract addon> or the first listed addon outside tasks. Select one for files, imports or pre-upgrade scripts.",
@@ -244,9 +244,6 @@ export function operationInput(name: string, params: Options) {
   }
   if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
   if (["odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
-  if (name === "odoo_test" && (typeof input.selector !== "string" || !input.selector.trim() || input.selector.includes("\0"))) {
-    throw new Error("Supply a nonempty Odoo --test-tags expression.");
-  }
   validateFields(name, { addons, ...input });
   switch (name) {
     case "odoo_server":
@@ -440,9 +437,8 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
-        if (name === "odoo_test" && active() && !review?.canVerify) {
-          throw new Error("Managed test execution requires review after initial verdicts.");
-        }
+        const restriction = review?.implementing && implementationBlock(name, action);
+        if (restriction) throw new Error(restriction);
         const migration = name === "odoo_migration";
         if (migration && !review?.base) throw new Error("Migration requires a pinned task base.");
         const database = migration ? migrationDatabase(primary) : primary;
@@ -492,7 +488,7 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
           return text(await withBaseline(root, base, value, (tree, dirs) =>
             run(command(dirs, tree), signal)));
         }
-        if (!verify) return text(await run(command(), signal, name === "odoo_test"));
+        if (!verify) return text(await run(command(), signal));
 
         const roots = new Set(review?.roots);
         roots.add(root);
@@ -545,16 +541,6 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     dry_run: flag("Preview install, upgrade or uninstall on the existing task database."),
     outdated: flag("Upgrade only when the version on disk is newer."),
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
-  });
-
-  operation("odoo_test", "Run Odoo test tags",
-    "odoo_test → selected tests. In managed tasks, save initial review.results first.",
-    "Runs --test-tags unchanged on the QA database. Returns counts and logs.", {
-    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon paths for install or upgrade. Tags can match other installed addons." }),
-    selector: Type.String({ minLength: 1, description: "Comma-separated [-][tag][/module][:class][.method][[params]]. Example: /loan,:TestPayment.test_fee,-slow" }),
-    mode: StringEnum(["run", "upgrade", "install"], {
-      description: "Run as installed, upgrade first or install first.",
-    }),
   });
 
   operation("odoo_shell", "Inspect records, prepare fixtures or check access",

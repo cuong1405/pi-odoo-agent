@@ -17,19 +17,6 @@ def hoot_result(text):
     return f'Hoot {sum(int(n) for n, _ in result)} tests, {sum(int(n) for _, n in result)} assertions'
 
 
-def selection_result(text, selector):
-    """Report the native run, including matches outside the lifecycle addons."""
-    match = re.search(r'odoo\.tests\.result: 0 failed, 0 error\(s\) of (\d+) tests', text)
-    skipped = len(re.findall(r': skipped [^\n]+ :', text))
-    total = int(match[1]) if match else 0
-    if total <= skipped:
-        raise ValueError(f'No tests executed for {selector} ({skipped} skipped).')
-    result = f'{total - skipped} executed, {skipped} skipped'
-    if '[HOOT] Passed' in text:
-        result += ', ' + hoot_result(text)
-    return f'{result} ({selector})'
-
-
 def executed(text, module):
     starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', text)
     skipped = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: skipped (\w+\.\w+) :', text)

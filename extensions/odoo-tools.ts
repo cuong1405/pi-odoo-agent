@@ -25,7 +25,7 @@ function odooCliTool(tokens: string[], start: number) {
   if (name === "duplicate") return "odoo_populate";
   if (["cloc", "scaffold", "upgrade_code"].includes(name)) return "odoo_source";
   if (name !== "server" && name !== "start") return "unknown";
-  if (args.some(arg => /^(?:--test-|-t)/.test(arg))) return "odoo_test";
+  if (args.some(arg => /^(?:--test-|-t)/.test(arg))) return "tests";
   if (args.some(arg => /^(?:-[iu]|--init\b|--update\b|--reinit\b)/.test(arg))) return "odoo_module";
   return "odoo_server";
 }
@@ -69,7 +69,8 @@ function nativeInvocation(command: string, cwd: string): string | undefined {
     if (/^(?:ruff|pylint|eslint|check_addon\.py|scoped_lint\.py)$/.test(name) ||
         /(?:^|\/)addons\/web\/tooling\/hooks\/pre-commit$/.test(word)) return "odoo_source";
     if (/^(?:createdb|dropdb)$/.test(name)) return "odoo_db";
-    if (/^(?:test_module_operations|odoo-mailgate)\.py$/.test(name)) return "odoo_test";
+    if (name === "test_module_operations.py") return "tests";
+    if (name === "odoo-mailgate.py") return "unknown";
     // A bare command such as git in the checkout is resolved through PATH.
     if (/^(?:operations\.py|plot_distributions\.py|disable\.sh)$/.test(name) ||
         /(?:^|\/)(?:addons\/web\/tooling|odoo\/(?:upgrade_code|cli))\//.test(word) ||
@@ -92,6 +93,9 @@ export default function (pi: ExtensionAPI) {
     if (!task.active() || !task.enabled() || !isToolCallEventType("bash", event)) return;
     const tool = nativeInvocation(event.input.command, ctx.cwd);
     if (!tool) return;
+    if (tool === "tests") {
+      return { block: true, reason: "Never run Odoo tests from Bash. During implementation write tests and hand off without running them. Suites run only in managed review." };
+    }
     if (tool === "setup") {
       return { block: true, reason: "Run bash tools/setup_odoo.sh on host, outside Pi." };
     }

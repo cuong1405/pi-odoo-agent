@@ -21,7 +21,7 @@ of supported options. The tool descriptions list their spelling and value syntax
 | Native command | Arguments and options | Pi operation and scenario |
 |---|---|---|
 | `help` | none | Tool descriptions and argument schemas give inline help. Use Pi read for checkout details. |
-| `server` | shared options below | Default command. Use `odoo_server` for a live browser session, `odoo_module` for lifecycle changes and `odoo_test` for test runs. |
+| `server` | shared options below | Default command. Use `odoo_server` for a live browser session, `odoo_module` for lifecycle changes and `odoo_verify` for managed review. |
 | `start` | `--path DIR -d/--database DB` | Native quick start infers paths and can create a DB. Use `odoo_module install` then `odoo_server start` for a scoped equivalent. |
 | `shell` | `--shell-file FILE --shell-interface NAME` | `odoo_shell` sends multiline Python over stdin to the native ORM shell. Both flags apply only to interactive terminals. Pass a user XML ID to test permissions. |
 | `module` | `-c/--config FILE -d/--database DB -D/--data-dir DIR` | Task database on each subcommand. `odoo_module status` also checks PostgreSQL prerequisites and the target's installed version. |
@@ -66,7 +66,7 @@ database and addon selectors, isolates previews and returns per-run logs.
 | Workspace | `-c/--config --save -D/--data-dir --pidfile --addons-path --upgrade-path --load --unsafe-policy -P/--import-partial` | Pi loads the workspace config. If it requests a PID file, Pi isolates it per server process. Data storage and addon discovery come from the baseline. |
 | Lifecycle | `-i/--init -u/--update --reinit --with-demo --without-demo --skip-auto-install --pre-upgrade-scripts` | `odoo_module` uses the server for fresh installs, reinit or explicit server options. Select one or more addons. For pre-upgrade scripts select one addon and trusted files inside it. Lifecycle previews and version-gated upgrades use the module parser above. |
 | Languages | `--load-language --i18n-overwrite` | `odoo_module` accepts language codes during loading. Overwrite applies on upgrade only. |
-| Tests | `--test-file --test-enable -t/--test-tags --screencasts --screenshots` | `odoo_test` passes native --test-tags unchanged, including multiple classes, tags, exclusions and parameters. Managed tasks require saved initial review verdicts. Test execution is automatic. Full verification can override capture directories. Omit them for the configured or default paths. |
+| Tests | `--test-file --test-enable -t/--test-tags --screencasts --screenshots` | After initial verdicts, `odoo_verify` selects the suite automatically. Direct test commands are blocked. |
 | HTTP | `--http-interface -p/--http-port --gevent-port --no-http --proxy-mode --x-sendfile` | QA uses loopback with `--http-port=0`. Only `odoo_verify` accepts an explicit port. Headless stages disable HTTP. Proxy, sendfile and gevent setup belong to the host. |
 | Database scope | `-d/--database --db-filter --no-database-list` | Task database or internally managed disposable install. Live server uses exact filtering and disables listing. |
 | PostgreSQL | `-r/--db_user -w/--db_password --pg_path --db_host --db_replica_host --db_port --db_replica_port --db_sslmode --db_app_name --db_maxconn --db_maxconn_gevent --db-template --db-system --unaccent` | Native PostgreSQL environment such as PGHOST, PGPORT and PGUSER. No credentials in tool calls. |

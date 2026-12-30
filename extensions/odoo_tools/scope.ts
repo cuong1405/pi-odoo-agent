@@ -7,6 +7,7 @@ import path from "node:path";
 // event bus, never via model inputs, persisted tool messages or module globals.
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
+  implementing: boolean;
   canVerify: boolean;
   testing?: {
     directory: string; addons: string[]; base: string;
@@ -18,6 +19,13 @@ export type ReviewContext = {
 export type ReviewRequest = {
   resolve?: (addons: string[], cwd: string) => ReviewContext;
 };
+
+export function implementationBlock(name: string, action?: unknown) {
+  if (!name.startsWith("odoo_") || name === "odoo_shell") return;
+  if (name === "odoo_source" && (action === "check-diff" ||
+      (typeof action === "string" && /^(python|js)-(lint|format)-(diff|all)$/.test(action)))) return;
+  return "Implementation allows only odoo_source checks, lint, formatting and focused odoo_shell probes. Write tests and hand off without running the suite.";
+}
 
 export function git(root: string, args: string[]): string | undefined {
   try {

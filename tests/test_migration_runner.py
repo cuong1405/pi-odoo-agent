@@ -11,6 +11,28 @@ from unittest.mock import MagicMock, patch
 
 
 class MigrationRunnerTest(unittest.TestCase):
+    def test_verification_stops_before_expensive_checks(self):
+        checks = MagicMock()
+        stubs = {name: MagicMock() for name in (
+            'odoo', 'odoo.modules', 'odoo.tests.common', 'odoo.tests.tag_selector', 'previews',
+        )}
+        with patch.dict(sys.modules, stubs | {'check_addon': checks}):
+            import operations
+            with patch.multiple(operations, runner=MagicMock(), prerequisites=MagicMock(),
+                                installed=MagicMock(), registry_checks=MagicMock(), suite_checks=MagicMock()):
+                args = SimpleNamespace(database='test_loan')
+                checks.check_targets.side_effect = ValueError('static failure')
+                operations.registry_checks.side_effect = ValueError('registry failure')
+                for failure in ('static failure', 'registry failure'):
+                    with self.assertRaisesRegex(ValueError, failure):
+                        operations.execute('odoo_verify', '', {'base': 'abc'}, {}, args,
+                                           {'logs': [], 'checks': []}, [Path('loan')], 'loan')
+                    if failure == 'static failure':
+                        operations.registry_checks.assert_not_called()
+                        checks.check_targets.side_effect = None
+                    operations.suite_checks.assert_not_called()
+                operations.registry_checks.assert_called_once()
+
     def test_historical_install_and_current_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             workspace = Path(tmp)

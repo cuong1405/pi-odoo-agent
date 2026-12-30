@@ -79,7 +79,8 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
   return [
     "Odoo implementation. Rewrite only the assigned behavior in the listed areas. Use the simplest design that satisfies every acceptance check and strictly follows the Odoo guidelines below.",
     "Replace conflicting logic. Update affected callers. Delete dead code, duplicate paths and unnecessary fallbacks. Preserve unrelated behavior.",
-    "Write focused tests. Merge overlapping cases and remove obsolete tests. Do not run or simulate tests or verify upgrades during implementation.",
+    "Write focused tests. Merge overlapping cases and remove obsolete tests. Do not run suites or verify upgrades. Hand off without test results.",
+    "Use quick static checks, lint, formatting, /tmp scripts and simple odoo_shell probes. Only as a last resort, if a probe cannot resolve a specific implementation question, write and run one isolated test inside odoo_shell.",
     "Read dependencies outside scope only as needed. If edits there are required, report Blocked with the affected check and missing area. Commit scoped changes or hand off without changes if already compliant.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");

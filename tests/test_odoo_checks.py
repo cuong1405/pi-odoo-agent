@@ -204,20 +204,9 @@ class OperationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
             validate('odoo_server', {'action': 'stop'})
 
-    def test_native_test_modes(self):
-        for mode in ('run', 'install', 'upgrade'):
-            self.assertEqual(validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'}), 'test')
-        for mode in ('registry', 'suite', 'standalone'):
-            with self.assertRaisesRegex(ValueError, 'Invalid test mode'):
-                validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'})
-
-    def test_selection_requires_native_tag_expression(self):
-        for fields in ({'test_tags': ['standard']}, {'file': 'tests/test_loan.py'}):
-            with self.subTest(fields=fields), self.assertRaises(ValueError):
-                validate('odoo_test', {'mode': 'run', **fields})
-        for selector in ('', ' ', 'a\x00b'):
-            with self.subTest(selector=selector), self.assertRaises(ValueError):
-                validate('odoo_test', {'mode': 'run', 'selector': selector})
+    def test_removed_test_operation(self):
+        with self.assertRaisesRegex(ValueError, 'Unsupported operation'):
+            validate('odoo_test', {'mode': 'run', 'selector': ':TestLoan'})
 
     @patch('operations.installed')
     def test_lifecycle_server_options(self, _installed):
@@ -248,8 +237,6 @@ class OperationTest(unittest.TestCase):
         for tool, params in [
             ('odoo_db', {'action': 'drop', 'database': 'non_task_db'}),
             ('odoo_module', {'action': 'install', 'flags': '-u all'}),
-            ('odoo_test', {'selector': 'TestA.test_foo,/base'}),
-            ('odoo_test', {'selector': 'TestA', 'mode': 'reset'}),
             ('odoo_shell', {'action': 'read', 'model': 'res.partner'}),
             ('odoo_shell', {'action': 'count', 'model': 'res.partner', 'values': {}}),
             ('odoo_shell', {'code': '  '}),
@@ -258,7 +245,6 @@ class OperationTest(unittest.TestCase):
             ('odoo_shell', {'action': 'create', 'model': 'res.partner', 'values': {'name': 'A'}, 'code': 'pass'}),
             ('odoo_module', {'action': 'standalone'}),
             ('odoo_module', {'action': 'cycle'}),
-            ('odoo_test', {'mode': 'standalone', 'selector': 'TestProbe'}),
             ('odoo_db', {'action': 'load'}),
             ('odoo_source', {'action': 'format-staged'}),
             ('odoo_source', {'action': 'scaffold', 'template': '../other'}),
@@ -270,11 +256,6 @@ class OperationTest(unittest.TestCase):
             ('odoo_populate', {'action': 'resume', 'blueprint': 'demo'}),
             ('odoo_populate', {'action': 'generate', 'blueprint': 'demo', 'jobs': 0}),
             ('odoo_populate', {'action': 'duplicate', 'models': 'res.partner', 'factors': [2, 3]}),
-            ('odoo_test', {'tag': 'standard/base'}),
-            ('odoo_test', {'file': '../base/tests/test_x.py'}),
-            ('odoo_test', {'file': 'tests/test_a.py', 'tag': 'slow'}),
-            ('odoo_test', {'test_tags': ['slow'], 'selector': 'TestLoan'}),
-            ('odoo_test', {'debug': 'odoo:ERROR'}),
             ('odoo_module', {'action': 'upgrade', 'dry_run': True, 'i18n_overwrite': True}),
             ('odoo_module', {'action': 'install', 'pre_upgrade_scripts': 'pre.py'}),
             ('odoo_module', {'action': 'reinit', 'outdated': True}),
@@ -282,7 +263,6 @@ class OperationTest(unittest.TestCase):
             ('odoo_i18n', {'action': 'import', 'file': 'i18n/vi.po', 'language': ['vi', 'fr']}),
             ('odoo_module', {'action': 'install', 'disposable': True}),
             ('odoo_server', {'action': 'start', 'port': 8069}),
-            ('odoo_test', {'port': 8069}),
             ('odoo_server', {'action': 'start', 'max_cron_threads': -1}),
         ]:
             with self.subTest(tool=tool), self.assertRaises(ValueError):
@@ -381,16 +361,6 @@ class OperationTest(unittest.TestCase):
         self.assertIn('session 7', operate('odoo_populate', 'resume', {}, args, 'probe', run))
 
     @patch('operations.installed')
-    def test_native_selection_is_forwarded_without_rewriting(self, _installed):
-        text = ' INFO test_probe odoo.tests.result: 0 failed, 0 error(s) of 2 tests'
-        for selector in ('-slow', '*', ':TestLoan,:TestPayment.test_read', '/probe,/storage',
-                         '/web.test_js[mail]', 'hoot/probe[@probe/a/x,@probe/b/y]'):
-            for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
-                run = Mock(return_value=text)
-                self.assertIn('2 executed', lifecycle(run, 'probe', 'test_probe', mode, selector))
-                run.assert_called_once_with('focused', 'test_probe', *options, tags=selector)
-
-    @patch('operations.installed')
     @patch('operations.prerequisites')
     @patch('operations.db.exist', return_value=True)
     def test_module_and_server_use_their_native_multi_module_syntax(self, *_):
@@ -401,22 +371,6 @@ class OperationTest(unittest.TestCase):
         run.reset_mock()
         lifecycle(run, 'probe,storage', 'test_probe', 'install')
         run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
-        run = Mock(return_value='odoo.tests.result: 0 failed, 0 error(s) of 1 tests\n[HOOT] Passed 3 tests (5 assertions)')
-        operate('odoo_test', 'test', {'mode': 'run', 'selector': 'hoot/probe[@probe/form]'}, args, 'probe', run)
-        run.assert_called_once_with('focused', 'test_probe', tags='hoot/probe[@probe/form]')
-
-    @patch('operations.installed')
-    def test_same_named_skipped_test_in_another_addon(self, _installed):
-        run = Mock(return_value=(
-            ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...\n'
-            ' INFO test_probe odoo.addons.storage.tests.test_loan: skipped TestLoan.test_send : disabled\n'
-            ' INFO test_probe odoo.tests.result: 0 failed, 0 error(s) of 2 tests'
-        ))
-        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', ':TestLoan')
-        self.assertIn('1 executed, 1 skipped', summary)
-        run.assert_called_once_with('focused', 'test_probe', '-u', 'probe,storage',
-                                    tags=':TestLoan')
-        check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
 
     @patch('run_odoo.installed')
     def test_browser_execution_required_but_screenshot_optional(self, _installed):
