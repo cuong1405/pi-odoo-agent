@@ -484,6 +484,7 @@ function revisedWork(previous: Task, current: Task, work: Work): Work {
 }
 
 interface GateState {
+  owner?: string;
   id?: string;
   rejection?: { reason: string; count: number };
   reviewing?: boolean;
@@ -521,13 +522,16 @@ export default function (pi: ExtensionAPI) {
   let planningActive = false;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
 
+  let sessionId: string;
+  let blocked: string | undefined;
+  // Existing tasks keep their original directory through completion.
   let id: string | undefined;
   let rejection: GateState["rejection"];
   const draft = () => id ? taskFile(id, "requirements.json") : plan!.file;
   const planningPrompt = () => planningRule + "\nEdit ONLY the current contract at " + draft();
   const persist = () => {
     const state: GateState = {
-      id, rejection, reviewing: reviewRequested, revisionAtRequest, reviewAtRequest,
+      owner: sessionId, id, rejection, reviewing: reviewRequested, revisionAtRequest, reviewAtRequest,
       planning: planningActive,
       dispatch,
       codeEdited: lastEdit > 0,
@@ -537,12 +541,11 @@ export default function (pi: ExtensionAPI) {
       plan,
       work: structuredClone(work),
     };
-    if (id) saveContract(taskFile(id, "state.json"), state);
     pi.appendEntry<GateState>(STATE_ENTRY, state);
   };
 
   function newWorkspace(source?: string) {
-    const next = randomUUID();
+    const next = sessionId;
     mkdirSync(taskFile(next, "revisions"), { recursive: true, mode: 0o700 });
     if (source && existsSync(source)) {
       checkFile(source);
@@ -667,20 +670,26 @@ export default function (pi: ExtensionAPI) {
     persist();
   };
 
-  const restore = (ctx: ExtensionContext, state?: GateState) => {
+  const restore = (ctx: ExtensionContext) => {
     seq = lastEdit = 0;
     requirementsTouched = false;
     editedDirs.clear();
     resetReview();
     clearSkillInvocation();
-    let saved = state;
-    if (!saved) {
-      const entry = ctx.sessionManager
-        .getBranch()
-        .filter((e) => e.type === "custom" && e.customType === STATE_ENTRY)
-        .at(-1);
-      if (entry?.type === "custom") saved = entry.data as GateState | undefined;
+    const entry = ctx.sessionManager.getBranch()
+      .findLast(e => e.type === "custom" && e.customType === STATE_ENTRY);
+    sessionId = ctx.sessionManager.getSessionId();
+    let saved = entry?.type === "custom" ? entry.data as GateState | undefined : undefined;
+    blocked = undefined;
+    // Pi copies custom entries on fork and clone. Older entries predate owner.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId)) {
+      blocked = "Invalid Pi session ID. Start a new session with /new.";
+    } else if (saved && (saved.owner ? saved.owner !== sessionId : ctx.sessionManager.getHeader()?.parentSession)) {
+      blocked = "This contract belongs to another Pi session. Use /resume for the original task or /new for unrelated work.";
+    } else if (!saved?.id && !saved?.plan && existsSync(path.join(TASKS, sessionId))) {
+      blocked = "This session already has a contract. Return to its task branch with /tree or use /new.";
     }
+    if (blocked) saved = undefined;
     id = saved?.id;
     rejection = saved?.rejection;
     if (id && saved?.reviewing) {
@@ -714,6 +723,7 @@ export default function (pi: ExtensionAPI) {
   const { active: inTask } = trackTask(pi, {
     reset: restore,
     user(planning) {
+      if (blocked) return;
       if (planningActive) return;
       if (work && (planning || stalledReported)) work.failures = 0;
       if (!planning) {
@@ -763,7 +773,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const reviewing = inReview();
-    const prompt = reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
+    const prompt = blocked && inTask() ? blocked : reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
       : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
     const hidden = (name: string) => !reviewing && (name === "odoo_verify" || (inTask() && name === "odoo_test"));
     let first = true;
@@ -789,6 +799,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", async (event, ctx) => {
+    if (blocked && inTask()) return { block: true, reason: blocked };
     const raw = inputPath(event.input as Record<string, unknown>);
     if (planningActive) {
       if (["read", "ls", "grep", "find", "bash"].includes(event.toolName)) return;
@@ -879,7 +890,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    if (!inTask() || planningActive) return;
+    if (blocked || !inTask() || planningActive) return;
     if (id && plan && acceptedPlan && event.toolName === "bash" && fileRevision(plan.file) !== lastPlanRevision) {
       const current = readPlan(plan.file);
       if (!current || jsonDigest(current) !== jsonDigest(acceptedPlan)) {
@@ -1021,7 +1032,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    if (!inTask() || task.status === "complete") return undefined;
+    if (blocked || !inTask() || task.status === "complete") return undefined;
     if (planningActive) {
       if (event.outcome !== "completed" || ctx.signal?.aborted) return;
       // Questions also end successfully. Only a standalone final signal releases the plan.
@@ -1251,42 +1262,8 @@ export default function (pi: ExtensionAPI) {
     return work.pending.length ? assign(event.entries) : startReview(event.entries, plan.file);
   });
 
-  pi.registerCommand("task-resume", {
-    description: "Resume a saved Odoo task by ID in a fresh session",
-    async handler(args, ctx) {
-      const key = args.trim();
-      if (!ctx.isIdle() || plan || id || planningActive || !/^[a-f0-9-]{36}$/.test(key)) {
-        ctx.ui.notify("Use /task-resume <task-id> in a fresh idle session.", "warning");
-        return;
-      }
-      try {
-        const file = taskFile(key, "state.json");
-        checkFile(file);
-        const saved: GateState = JSON.parse(readFileSync(file, "utf8"));
-        const target = taskFile(key, "requirements.json");
-        if (saved.id !== key || saved.task?.status === "complete" ||
-            (saved.plan && saved.plan.file !== target) || (!saved.planning && (!saved.plan || !saved.work))) {
-          throw new Error("No open task for this ID.");
-        }
-        if (!saved.planning) {
-          const snapshot = readPlan(taskFile(key, "revisions/" + saved.plan!.digest + ".json"));
-          if (!snapshot || contractDigest(snapshot) !== saved.plan!.digest) throw new Error("Missing or invalid accepted revision.");
-          const current = readPlan(target);
-          if (!current || contractDigest(current) !== saved.plan!.digest)
-            throw new Error("Restore the accepted revision " + saved.plan!.digest + " before resuming.");
-        }
-        pi.appendEntry(STATE_ENTRY, saved);
-        restore(ctx, saved);
-        pi.sendUserMessage(planningActive ? planningPrompt() + "\nRead " + path.join(SKILLS_DIR, "odoo-task-requirements/SKILL.md") + " and the draft if present. Ask for missing context."
-          : reviewRequested || !work?.pending.length ? reviewRequest(target, work?.related) : resumeText());
-      } catch (error) {
-        ctx.ui.notify(errorMessage(error), "error");
-      }
-    },
-  });
-
   pi.on("session_compact", async (_event, ctx) => {
-    if (!inTask() || task.status === "complete") return;
+    if (blocked || !inTask() || task.status === "complete") return;
     if (ctx.isIdle()) return;
     const message = planningActive
       ? { customType: "task-resume", content: planningPrompt() }

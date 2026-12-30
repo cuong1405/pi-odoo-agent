@@ -298,7 +298,7 @@ test("Pi registers only dedicated operations and starts without a lookup", () =>
 
 test("Odoo skills refer to registered tools", () => {
     const { tools } = fixture();
-    for (const file of ["browser-tests", "task-requirements", "verification"].map(
+    for (const file of ["browser-tests", "task-requirements", "review"].map(
         skill => `skills/odoo-${skill}/SKILL.md`,
     )) {
         const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");

@@ -116,8 +116,6 @@ async function harness(t, {
     const bus = new Map();
     const pi = {
         events: { on: (name, fn) => bus.set(name, fn), emit: (name, data) => bus.get(name)?.(data) },
-        registerCommand: (name, command) => { h.resume = args => command.handler(args, ctx); },
-        sendUserMessage: text => h.userMessage = text,
         registerTool: tool => {
             (h.definitions ??= {})[tool.name] = tool;
             (h.tools ??= {})[tool.name] = async params => tool.execute("check",
@@ -145,7 +143,7 @@ async function harness(t, {
     const ctx = h.ctx = {
         cwd: repo,
         isIdle: () => false,
-        sessionManager: { getBranch: () => h.entries, getSessionId: () => "test-session" },
+        sessionManager: { getBranch: () => h.entries, getSessionId: () => "test-session", getHeader: () => ({}) },
         getContextUsage: () => h.contextUsage,
         ui: { notify: message => h.notices.push(message) },
         compact: () => { h.compactions++; },
@@ -364,7 +362,7 @@ test("final disk contents win after Bash, including across reload", async t => {
     await h.reload();
     assert.equal(h.entries.at(-1).data.plan, undefined);
     assert.match((await h.finish()).entries.at(-1).content, /Bảng điểm/);
-    const state = JSON.parse(readFileSync(path.join(h.dir, "state.json")));
+    const state = h.entries.at(-1).data;
     assert.deepEqual(JSON.parse(readFileSync(path.join(h.dir, "revisions", state.plan.digest + ".json"))), updated);
     assert.match(await h.write(h.file, "{}"), /locked/);
 });
@@ -2350,44 +2348,73 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.equal(getCurrentSystemPrompt(await project(review)), rendered);
 });
 
-test("fresh sessions resume an assignment and independent review from separate artifacts", async t => {
+test("one contract per Pi session, including after tree navigation and forks", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    assert.equal(h.dir, path.join(h.root, "tasks", "test-session"));
+    assert.equal(existsSync(path.join(h.dir, "state.json")), false);
+    const plan = () => h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    const original = readFileSync(h.file, "utf8");
+    const count = h.entries.length;
+    h.ctx.sessionManager.getSessionId = () => "fork";
+    await h.reload(false);
+    await plan();
+    assert.match(await h.write(h.file, "{}"), /another Pi session/);
+    assert.equal(await h.finish(), undefined);
+    assert.equal(h.entries.length, count);
+    assert.equal(readFileSync(h.file, "utf8"), original);
+    h.entries.length = 0;
+    h.ctx.sessionManager.getSessionId = () => "test-session";
+    await h.emit("session_tree");
+    await plan();
+    assert.match(await h.write(h.file, "{}"), /already has a contract/);
+    h.ctx.sessionManager.getSessionId = () => "new-session";
+    await h.reload(false);
+    await plan();
+    assert.equal(h.entries.at(-1).data.id, "new-session");
+    assert.equal(await h.write(path.join(h.root, "tasks/new-session/requirements.json"), "{}"), undefined);
+    assert.equal(readFileSync(h.file, "utf8"), original);
+});
+
+test("legacy task directories survive reload but cannot be adopted by clones", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    delete h.entries.at(-1).data.owner;
+    h.ctx.sessionManager.getSessionId = () => "legacy-session";
+    h.ctx.sessionManager.getHeader = () => ({ parentSession: "parent.jsonl" });
+    await h.reload();
+    assert.match(await h.write(h.file, "{}"), /another Pi session/);
+    h.ctx.sessionManager.getHeader = () => ({});
+    await h.reload();
+    await h.finish();
+    assert.equal(h.entries.at(-1).data.owner, "legacy-session");
+    assert.equal(h.entries.at(-1).data.plan.file, h.file);
+});
+
+test("same-session reload preserves assignments, review and corrections", async t => {
     const h = await harness(t, { managed: true, planning: true, count: 2 });
-    const key = path.basename(h.dir);
-    const state = () => JSON.parse(readFileSync(path.join(h.dir, "state.json")));
-    const fresh = async () => {
-        h.entries.length = 0;
-        h.userMessage = undefined;
-        await h.reload(false);
-        h.ctx.isIdle = () => true;
-        await h.resume(key);
-        if (h.userMessage) await h.emit("before_agent_start", { messageType: "user", prompt: h.userMessage });
-    };
+    const state = () => h.entries.at(-1).data;
     await h.finish();
     await h.scriptPlan({ ...h.task, task: "Replace the accepted task" });
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
     await h.turn("Handoff: first verified");
     assert.deepEqual(state().work.pending, ["2"]);
-    await fresh();
-    assert.match(h.userMessage, /progress\.json.*Requirement #2.*first verified/s);
-    assert.match(h.rules.odoo_workflow, /absolute addon directories/);
+    await h.reload();
     await h.turn("Handoff: second verified");
     assert.equal(state().reviewing, true);
     assert.equal(JSON.parse(readFileSync(path.join(h.dir, "progress.json"))).length, 2);
-    await fresh();
-    assert.match(h.userMessage, /system review instructions/);
+    await h.reload();
     const review = h.review();
     failReview(review, 1, "wrong permissions");
     assert.equal(await h.saveReview(review), undefined);
     assert.match((await h.finish()).entries.at(-1).content, /wrong permissions/);
-    await fresh();
-    assert.match(h.userMessage, /Requirement #2.*wrong permissions/s);
+    await h.reload();
     await h.turn("Handoff: fixed permissions");
     await h.saveReview(h.review());
     await h.finish();
     assert.equal(state().task.status, "complete");
     assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
-    await fresh();
-    assert.equal(h.userMessage, undefined);
+    h.entries.length = 0;
+    await h.reload(false);
+    assert.equal(h.entries.length, 0);
 });
 
 test("old planning session imports the actual draft even with a stale pinned digest", async t => {

@@ -351,15 +351,16 @@ Inject `odoo-task-requirements` to plan or revise a task. Send plain follow-ups
 to steer an unfinished task, even after `/reload`. Steering preserves the current
 assignment and review progress. Use a separate session for unrelated work.
 
-Pi creates `~/.pi/agent/odoo-tasks/<id>/` and supplies the absolute path to
+Pi creates `~/.pi/agent/odoo-tasks/<pi-session-id>/` and supplies the absolute path to
 `requirements.json`. Edit that draft with Pi tools, Bash or Python. Keep
 `changes` empty and `review` null. Use `log/` for execution evidence.
 Pi copies an existing planning session’s draft from its old log path on reload.
 
-To move an unfinished task to a fresh session, stop the original session.
-From the same workspace, run `/task-resume <id>` using the directory name.
-Use one session per task. Pi restores the saved phase and pending queue.
-Keep the directory intact. `state.json` and `revisions/` belong to Pi.
+Keep each task in its original Pi session. On reload, Pi restores the phase
+and pending queue from that session's history.
+Use `/resume` to reopen that session. Forks and clones cannot continue the
+parent contract. Use `/new` for a different task. Existing tasks keep their
+original directories. Leave `revisions/` intact.
 
 Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
@@ -419,7 +420,7 @@ A missing prefix, empty handoff or oversized reply triggers a correction prompt.
 
 On clean addons, Pi takes the ID from the assignment and labels the handoff
 `Committed` or `No commit` using the recorded commit state. It appends the ID
-and handoff to `progress.json` and saves remaining IDs in `state.json`.
+and handoff to `progress.json` and saves remaining IDs in Pi session history.
 Older single-file tasks retain their integrated evidence format. Each assignment and fresh review drops prior conversation entries
 without a model summary. Pi handles automatic compaction at its normal threshold during tasks.
 Manual and overflow compaction remain available.
