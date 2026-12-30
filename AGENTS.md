@@ -6,6 +6,7 @@
 - Check Community first. Search `/home/ubuntu/src/odoo/community/odoo/` and `/home/ubuntu/src/odoo/community/addons/`. Trace definitions, callers and overrides across ALL configured addon roots. Cite absolute file paths and symbols.
 - NEVER invent APIs, historical IDs, migration states or fixtures. Verify against source, Git history and runtime evidence.
 - Evidence survives reloads. Only changes to tested behavior, assertions, fixtures or relevant environment invalidate it.
+- Managed tasks → review owns test execution and upgrade verification. Pending execution never blocks implementation handoff.
 - Verify upgrades ONLY when upgrade behavior changed or required upgrade evidence is missing.
 
 ### FAILURE → STOP EDITING. DO THESE STEPS IN ORDER.
@@ -14,7 +15,7 @@
 2. Trace EXPECTED back to the acceptance check and fixture. Trace ACTUAL from the real entry point through Odoo, overrides and each super() call. Compare type, meaning and value at each boundary. NEVER infer meaning from a field name.
 3. Locate the FIRST divergence. State one possible cause and one observation that would disprove it. Check existing evidence first. Run the smallest probe below if evidence is missing.
 4. Record the cause, absolute source path, symbol and observed result. Classify it as code, test, fixture or environment. No proof → NO FIX. NEVER derive expected values from the output under test.
-5. Implementation only → fix ONE proven cause. Remove temporary diagnostics. Rerun the failing case first. Confirm it ran and passed.
+5. Implementation only → fix ONE proven cause. Remove temporary diagnostics. Hand off the fix.
 
 **Choose the probe by failure.**
 
@@ -37,7 +38,7 @@ Before acting, use Pi `read` on `/home/ubuntu/.pi/agent/skills/<skill>/SKILL.md`
 - Assigned implementation → use ONLY assigned guideline sections. Skip both indexes.
 - Other addon work → `odoo-guidelines` outside `static/`, `odoo-web-guidelines` inside. Both areas → both skills.
 - Access, controllers, public methods, privileges, SQL or untrusted input → `odoo-security`
-- Implementation, tests, debugging, upgrades or review → `odoo-verification`
+- Writing tests, debugging, upgrades or review → `odoo-verification`
 - UI requirements, browser or onchange tests → `odoo-browser-tests`
 - Diff, commit, PR or module review → `odoo-review`
 - Draft or revise a commit message ONLY → `odoo-git`

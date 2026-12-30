@@ -121,7 +121,7 @@ and workflow limits.
 | `odoo_migration` | `prepare` with fixture code, `upgrade`, then `check` with assertions. | `{"action":"check","code":"assert env.company.active"}` |
 | `odoo_module` | Inspect `status` or `list`, then `install` or `upgrade`. Preview install, upgrade or uninstall with `--dry-run`. | `{"action":"upgrade","args":["--dry-run"]}` |
 | `odoo_shell` | Execute multiline Python with the full ORM, reproduce workflows or prepare fixtures. | `{"user":"base.user_admin","code":"print(env.user.company_id.name)"}` |
-| `odoo_test` | Run only affected methods or a focused HOOT selection. | `{"selector":":TestLoan.test_confirm","mode":"run"}` |
+| `odoo_test` | Run native Odoo test tags after initial review verdicts. | `{"selector":":TestLoan.test_confirm","mode":"run"}` |
 | `odoo_verify` | Run optional checks after saving initial review results. | `{}` |
 | `odoo_server` | Start a loopback session for manual QA and stop it after diagnosis. | `{"action":"start","args":["--dev=qweb","--dev=access"]}` |
 | `odoo_populate` | Generate synthetic records, resume a session or duplicate model records. | `{"action":"generate","args":["--blueprint=base.fake_partners","--seed=42","--scale=0.1","--jobs=2"]}` |
@@ -149,13 +149,16 @@ and workflow limits.
   jobs for that server. Stop it with the same `addons` and `action: "stop"`.
   Use `--limit-time-real=300` to change the timeout or
   `--log-handler=odoo.http:DEBUG` for a native logging rule.
-- **Focused tests.** For Python, HTTP routes and tours batch affected methods
-  (`:TestLoan.test_confirm,:TestLoan.test_cancel`). Whole classes such as `:TestLoan` are available outside managed tasks only.
-  Pi qualifies Python selectors with the supplied addons. For JavaScript, use a
-  HOOT suite, a test or sibling paths in one selected addon, e.g.
-  `hoot/loan[@loan/form]` or `hoot/loan[@loan/form/save,@loan/form/cancel]`.
-  Full suites run through `odoo_verify` during managed review. Use `run` for installed
-  addons, `upgrade` to apply changes and `install` only for uninstalled addons.
+- **Test selection.** Pi passes `selector` unchanged to Odoo 20
+  [`--test-tags`](https://www.odoo.com/documentation/20.0/developer/reference/cli.html#testing).
+  Mix tags, modules, classes, methods and exclusions, for example
+  `/loan:TestLoan,:TestPayment.test_fee,-slow`. Omitted positive tags mean
+  `standard`. Omitted negative tags match all tags. Odoo parses parameters
+  such as `hoot/loan[@loan/form,@loan/list]`. The addon list selects the QA
+  database and lifecycle targets. It does not narrow tag matching. Use
+  `/loan` for that module's standard tests. A bare `*` can select tests
+  across installed modules. Use `run` for installed addons, `upgrade` to
+  apply changes and `install` for uninstalled addons.
 - **Diagnostics.** For verbose shell logging, pass `{"debug":["odoo.http","odoo.sql_db"]}`.
   For server calls use `--debug=odoo.http`. Full verification accepts
   `screenshots` and `screencasts` directories. Shell and verification take
@@ -273,15 +276,14 @@ options, addon requirements, scripts and web tasks.
 
 Complete the [host setup](../README.md#prepare-ubuntu) first.
 
-During implementation choose the relevant checks for the selected `addons`.
+Managed implementation writes code and tests. Review owns test execution.
 
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |
 | `odoo_test` | `{"selector":":TestLoan.test_confirm","mode":"run"}` | Run the selected tests on the task database. Set `"mode":"upgrade"` to update the addon first. |
 
-During implementation, run focused unit or integration checks per requirement.
-Defer browser tests to final review unless needed to diagnose a UI defect.
+Pi hides and blocks both testing tools during planning and implementation.
 When the gate requests `odoo-review`, review the diff against the business scope.
 Save the initial verdicts before running tests. If needed, run `odoo_verify`
 with all contract addons in order.
@@ -306,36 +308,10 @@ actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
 Reuse valid results and rerun affected checks after fixes.
 
-Managed tasks store passing methods, HOOT selections, verification logs and
-penalties in `verification.json` beside the contract. Recording starts with
-the first managed run. Reloads and compaction preserve the record.
-
-Managed `odoo_test` accepts exact Python methods declared in the assigned
-test files of one addon, or HOOT paths for an addon with assigned static files.
-The extension checks file membership, not the business meaning of each test.
-Inherited and dynamically generated methods without a local declaration
-remain available through full verification during review.
-
-Each requirement gets as many distinct selections as acceptance checks,
-up to ten. Review gets ten focused selections across the declared addons
-and can run `odoo_verify` after saving initial findings. Full verification
-does not spend focused selections. Each call accepts up to three methods
-or paths. A batch cannot enumerate an entire multi-method class. For classes
-larger than three methods this also applies across batches. Each selection
-can launch three times, including failed runs.
-Splitting batches, switching modes, editing files or updating the database
-does not refill the allowance.
-
-| Violation in one assignment | Consequence |
-|---|---|
-| First | Reject the call. Return the existing log when available. |
-| Second | Allow only one selection per call. |
-| Third | Block both testing tools until the next assignment. |
-
-A new assignment clears penalties and retains valid evidence. Changing a
-Python test body invalidates that method and the full report. Shared source,
-fixture or configuration changes and successful managed database mutations
-clear evidence. Failed or skipped checks never count as passes.
+After initial verdicts, `odoo_test` has no strike counter, method budget
+or replay restriction. The task database lock prevents concurrent use.
+`verification.json` tracks only reusable full verification reports. A failed
+run never publishes a report. Changed inputs or missing logs permit a new run.
 
 Run the offline policy tests with
 `PYTHONPATH=extensions/odoo_tools python3 -B tests/test_testing_policy.py`.
@@ -407,19 +383,19 @@ sections. Pi lists the affected paths in `task-resume` and supplies the assigned
 guidelines only in the system prompt. Read AGENTS.md and any additional applicable skills.
 Trace additional callers and overrides as needed.
 
-Run focused checks and commit any changes. On success, start the final reply with
-`Handoff:` and summarize the outcome and check results in up to 1,000 characters.
+Commit any changes and hand off tests for review. On success, start the final reply with
+`Handoff:` and summarize the outcome, available evidence and pending checks in up to 1,000 characters.
 Use the same format when existing behavior already meets the requirement.
 
 ```text
-Handoff: Each loss gets one survey. Rerunning the scheduled action left one activity and one note.
+Handoff: Implemented one survey per loss. Added a repeat-run test for review.
 ```
 
 Use `Blocked: <reason>` to stop and keep the current assignment pending.
 A missing prefix, empty handoff or oversized reply triggers a correction prompt.
 
 On clean addons, Pi takes the ID from the assignment and labels the handoff
-`Committed` or `Verified` using the recorded commit state. It appends the ID
+`Committed` or `No commit` using the recorded commit state. It appends the ID
 and handoff to `progress.json` and saves remaining IDs in `state.json`.
 Older single-file tasks retain their integrated evidence format. Each assignment and fresh review drops prior conversation entries
 without a model summary. Pi handles automatic compaction at its normal threshold during tasks.

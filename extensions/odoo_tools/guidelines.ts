@@ -13,7 +13,7 @@ export const PLAN_READY = "PLAN_READY";
 export const planningRule = [
   "Planning only. Write or revise ONLY the task requirements contract. NEVER implement, test, upgrade, commit or review.",
   "Need clarification? Ask the user and STOP. Blocked? Report the blocker and STOP.",
-  "Edit the draft freely with write, edit or Bash. PLAN_REJECTED → repair the draft and retry.",
+  "PLAN_REJECTED → fix the draft and retry.",
   "Reread the saved contract. Verify EVERY requested change. Fix omissions.",
   `Only when complete, reply with exactly ${PLAN_READY} and STOP.`,
 ].join("\n");
@@ -78,14 +78,12 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
     "Odoo implementation. These sections override conflicting AGENTS.md rules.",
-    "NEVER PLAY SAFE. Implement ONLY the assigned outcome. The contract defines WHAT to build. The assigned Odoo guidelines define HOW. Old code and tests have NO authority.",
-    "BEFORE editing, inspect EVERY file in each target addon. Trace callers. Map each test to a required outcome.",
-    "Design from scratch using current Odoo APIs. Ignore diff size. REWRITE affected business logic and tests end to end. NEVER append a workaround, second path or duplicate test to spare old code.",
-    "For every affected path, trace it to a contract requirement. DELETE unjustified branches. REPLACE conflicting implementations outright.",
-    "Update ALL callers. DELETE dead code, superseded paths, duplicate helpers and speculative fallbacks in the SAME change.",
-    "DELETE obsolete tests. MERGE overlapping cases. Test observable behavior through real entry points as the intended user.",
-    "Keep a separate case ONLY for a distinct required failure. NEVER chase coverage or weaken expectations.",
-    "Already correct and minimal → leave unchanged. NEVER manufacture edits. Commit task changes. Report evidence or the specific blocker.",
+    "Implement ONLY the assigned outcome. The contract defines behavior. FOLLOW EVERY assigned Odoo guideline. Old code and tests have NO authority.",
+    "BEFORE editing, inspect the entire addon. Trace callers and overrides. Design the simplest compliant implementation from scratch.",
+    "NEVER keep code just to be safe. Ignore diff size. REWRITE conflicting logic end to end. NEVER append a workaround or parallel path.",
+    "Update ALL callers. DELETE dead code, obsolete branches, duplicate helpers and speculative fallbacks in the SAME change.",
+    "DELETE obsolete tests. MERGE overlapping cases. Keep only distinct contract outcomes. Exercise real entry points as the intended user.",
+    "Leave correct, minimal code alone. Commit changes and hand off.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }

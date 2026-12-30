@@ -172,29 +172,6 @@ function omitPlaceholders(name: string, input: Options) {
   }
 }
 
-function normalizeTest(input: Options, addons: unknown) {
-  const selector = String(input.selector ?? "").trim();
-  const hoot = /^hoot\/(\w+)\[([^\[\]\\\r\n]+)\]$/.exec(selector);
-  if (hoot) {
-    const [, addon, filters] = hoot;
-    const paths = filters.split(/,(?=-?@)/);
-    const parent = path.posix.dirname(paths[0]);
-    if (!Array.isArray(addons) || !addons.some(dir => path.basename(dir) === addon)
-        || paths.some(item => !item.startsWith(`@${addon}/`) || item.endsWith("/") || path.posix.dirname(item) !== parent)) {
-      throw new Error("Use HOOT paths from one suite in a selected addon, e.g. hoot/web[@web/core].");
-    }
-    input.selector = selector;
-    return;
-  }
-  const specs = selector.split(",").map(spec => spec.trim());
-  const cls = specs[0].split(".")[0];
-  if (!/^:[A-Za-z_]\w*$/.test(cls) || cls === ":hoot"
-      || (selector !== cls && specs.some(spec => spec.split(".")[0] !== cls || !/^:\w+\.test\w+$/.test(spec)))) {
-    throw new Error("Select one Python class (:TestLoan), methods from it (:TestLoan.test_a,:TestLoan.test_b), or a HOOT path (hoot/web[@web/core]).");
-  }
-  input.selector = specs.map(spec => spec.slice(1)).join(",");
-}
-
 // Keep Odoo-specific syntax local. The provider only needs the field types
 // and usage instructions. Validate each element of repeatable options.
 const locale = /^[a-z]{2,3}([_@][A-Za-z0-9]+)*$/;
@@ -267,7 +244,9 @@ export function operationInput(name: string, params: Options) {
   }
   if ("database" in input) throw new Error("Omit database. QA databases are selected automatically.");
   if (["odoo_shell", "odoo_verify"].includes(name)) omitPlaceholders(name, input);
-  if (name === "odoo_test") normalizeTest(input, addons);
+  if (name === "odoo_test" && (typeof input.selector !== "string" || !input.selector.trim() || input.selector.includes("\0"))) {
+    throw new Error("Supply a nonempty Odoo --test-tags expression.");
+  }
   validateFields(name, { addons, ...input });
   switch (name) {
     case "odoo_server":
@@ -459,6 +438,9 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
         if (value.length > 1 && (input.file || input.pre_upgrade_scripts)) {
           throw new Error("Choose one addon for addon-relative files or pre-upgrade scripts.");
         }
+        if (name === "odoo_test" && active() && !review?.canVerify) {
+          throw new Error("Managed test execution requires review after initial verdicts.");
+        }
         const migration = name === "odoo_migration";
         if (migration && !review?.base) throw new Error("Migration requires a pinned task base.");
         const database = migration ? migrationDatabase(primary) : primary;
@@ -533,11 +515,11 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     });
   }
 
-  operation("odoo_verify", "Verify the full addon set",
-    "odoo_verify is available in managed review after saving initial review.results.",
-    "Checks source, fresh installation, assets, demo data, populated upgrade and addon suites. Runs detected visual classes separately. Returns results and log paths.", {
-    addons: Type.Array(Type.String(), { minItems: 1, description: "ALL absolute addon directories in exact contract order. No subsets or duplicates." }),
-    visual: flag("Set true ONLY to require a Test...Visual class. Detected visual classes run automatically. Omit otherwise."),
+  operation("odoo_verify", "Verify all contract addons",
+    "odoo_verify → full verification after saving initial review.results.",
+    "Checks source, fresh install, assets, demo data, populated upgrade and test suites. Returns logs and screenshots.", {
+    addons: Type.Array(Type.String(), { minItems: 1, description: "All absolute addon paths in contract order." }),
+    visual: flag("Require a Test...Visual class. Detected classes always run."),
     screencasts: option("Absolute browser recording directory. Omit to inherit."),
     screenshots, port, log_handler: logHandler, log_level: logLevel, limit_time_real: limitTimeReal,
   });
@@ -562,13 +544,13 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
     disposable: flag("Uninstall or force-demo only. Set false only to change the populated QA database."),
   });
 
-  operation("odoo_test", "Run selected addon tests",
-    "Stop odoo_server before odoo_test. Check executed and skipped counts.",
-    "Runs Python, HTTP, browser tour or HOOT tests on the task database. Managed tasks accept exact methods or HOOT paths.", {
-    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon directories from one Git repository." }),
-    selector: Type.String({ minLength: 1, description: "Exact methods from one class: :TestLoan.test_a,:TestLoan.test_b. Unmanaged class: :TestLoan. HOOT: hoot/web[@web/core] or sibling paths in one suite." }),
+  operation("odoo_test", "Run Odoo test tags",
+    "odoo_test → selected tests. In managed tasks, save initial review.results first.",
+    "Runs --test-tags unchanged on the QA database. Returns counts and logs.", {
+    addons: Type.Array(Type.String(), { minItems: 1, description: "Absolute addon paths for install or upgrade. Tags can match other installed addons." }),
+    selector: Type.String({ minLength: 1, description: "Comma-separated [-][tag][/module][:class][.method][[params]]. Example: /loan,:TestPayment.test_fee,-slow" }),
     mode: StringEnum(["run", "upgrade", "install"], {
-      description: "run for installed addons, upgrade for required module updates, install for uninstalled addons.",
+      description: "Run as installed, upgrade first or install first.",
     }),
   });
 

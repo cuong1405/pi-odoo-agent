@@ -327,7 +327,7 @@ function reviewInstructions(recorded: boolean, file?: string) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   const stage = recorded
-    ? `Initial review.results saved. Missing regression evidence → compare against an isolated baseline. Revise verdicts as needed.`
+    ? `Initial review.results saved. Resolve evidence gaps. Revise verdicts as needed.`
     : `Perform odoo-review ## Process yourself, IN ORDER, on this revision.
 Scope → Map → Read → Rules pass → Merits pass → Report.
 Contract scopes and prior reviews NEVER count as mapping or reading. Remap the diff and read every mapped section before either pass.
@@ -763,6 +763,7 @@ export default function (pi: ExtensionAPI) {
     const reviewing = inReview();
     const prompt = reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
       : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
+    const hidden = (name: string) => !reviewing && (name === "odoo_verify" || (inTask() && name === "odoo_test"));
     let first = true;
     const projected: typeof messages = messages.map(message => {
       if (message.role !== "system") return message;
@@ -770,15 +771,15 @@ export default function (pi: ExtensionAPI) {
       delete sections.odoo_assignment;
       if (!reviewing) {
         for (const key of ["tools", "rules"]) {
-          if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.includes("odoo_verify")).join("\n");
+          if (sections[key]) sections[key] = sections[key].split("\n").filter(line => !line.split(/\W+/).some(hidden)).join("\n");
         }
       }
       const rules: Record<string, string> = first && prompt ? { odoo_assignment: prompt } : {};
       first = false;
       return {
         ...message, sections: { ...rules, ...sections },
-        toolsAdded: message.toolsAdded?.filter(tool => reviewing || tool.name !== "odoo_verify"),
-        toolsRemoved: message.toolsRemoved?.filter(tool => reviewing || tool.name !== "odoo_verify"),
+        toolsAdded: message.toolsAdded?.filter(tool => !hidden(tool.name)),
+        toolsRemoved: message.toolsRemoved?.filter(tool => !hidden(tool.name)),
       };
     });
     if (first && prompt) projected.unshift({ role: "system", content: "", sections: { odoo_assignment: prompt }, timestamp: Date.now() });
@@ -799,6 +800,9 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: planningPrompt() };
       }
       return;
+    }
+    if (event.toolName === "odoo_test" && inTask() && !inReview()) {
+      return { block: true, reason: "Managed test execution requires review after initial verdicts." };
     }
     if (event.toolName === "odoo_verify" && !inReview()) {
       return { block: true, reason: "Full verification requires managed review." };
@@ -960,16 +964,7 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      const reviewing = inReview();
-      const phase = reviewing ? "review" : work?.pending[0];
-      const row = reviewing ? undefined : acceptedPlan?.requirements.find(item => item.id === phase);
-      const testing = id && base && phase && !planningActive ? {
-        directory: path.join(TASKS, id), addons, base,
-        assignment: JSON.stringify([plan?.digest, reviewing, phase, work?.failures]),
-        reviewing,
-        checks: row?.checks.length ?? 0,
-        files: row?.scope.flatMap(({ area }) => areaFile(addons, area) ?? []) ?? [],
-      } : undefined;
+      const testing = id && base && !planningActive ? { directory: path.join(TASKS, id), addons, base } : undefined;
       return { addons, base, testing, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
     };
   });
@@ -1242,7 +1237,7 @@ export default function (pi: ExtensionAPI) {
       return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
         content: "Uncommitted addon changes. Commit or report blocker.\n" + HANDOFF_FORMAT, display: true }], continue: true };
     }
-    const label = work.committed ? "Committed" : "Verified";
+    const label = work.committed ? "Committed" : "No commit";
     current.changes.push({ id: work.pending[0], handoff: label + ": " + handoff });
     if (id) saveContract(taskFile(id, "progress.json"), current.changes);
     else saveContract(plan.file, current);

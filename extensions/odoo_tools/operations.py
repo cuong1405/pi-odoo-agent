@@ -11,14 +11,12 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+from diagnostics import selection_result
 from odoo import sql_db, tools
 from odoo.modules import Manifest, db
-
-from diagnostics import executed
 from previews import javascript, source
 from run_odoo import (
     capture_options,
-    hoot_result,
     installed,
     prerequisites,
     qa_run_env,
@@ -70,24 +68,6 @@ def addon_script(addon, name):
         msg = 'Expected a Python file inside the addon'
         raise ValueError(msg)
     return str(path)
-
-
-def focused_tags(module, selector):
-    """Scope Python methods to the selected addons and HOOT paths to their owner."""
-    if match := re.fullmatch(r'hoot/(\w+)\[([^\[\]\\\r\n]+)\]', selector):
-        addon, filters = match.groups()
-        paths = re.split(r',(?=-?@)', filters)
-        if addon not in module.split(',') or any(
-            not item.startswith(f'@{addon}/') or item.endswith('/')
-            or item.rpartition('/')[0] != paths[0].rpartition('/')[0] for item in paths
-        ):
-            raise ValueError('Select HOOT paths from one suite in a selected addon.')
-        return selector
-    if not re.fullmatch(r'[A-Za-z_]\w*', selector) and not re.fullmatch(
-        r'([A-Za-z_]\w*)\.test\w+(?:,\1\.test\w+)*', selector,
-    ):
-        raise ValueError('Select one Python class or its methods.')
-    return ','.join(f'/{name}:{spec}' for name in module.split(',') for spec in selector.split(','))
 
 
 def validate(tool, params):
@@ -205,7 +185,7 @@ def validate(tool, params):
             if key in params and not Path(params[key]).is_absolute():
                 raise ValueError(f'Expected an absolute {key} directory.')
     if action == 'test':
-        if not isinstance(params['selector'], str) or not params['selector']:
+        if not isinstance(params['selector'], str) or not params['selector'].strip() or '\x00' in params['selector']:
             raise ValueError('Supply a test selector.')
         if params['mode'] not in ('install', 'upgrade', 'run'):
             message = 'Invalid test mode'
@@ -230,7 +210,6 @@ exec(compile({params['code']!r}, '<odoo_shell>', 'exec'))
 def lifecycle(run, module, database, mode, selector=None, *, params=None, args=None):
     params = params or {}
     options = [*debug_options(params), *server_options(params)]
-    tags = focused_tags(module, selector) if selector is not None else None
     if mode == 'install':
         options.extend(['-i', module])
         if 'with_demo' in params:
@@ -253,26 +232,10 @@ def lifecycle(run, module, database, mode, selector=None, *, params=None, args=N
         run(mode, database, *options, '--no-http', **run_kwargs)
         installed(database, module)
         return f'{module} {mode} succeeded'
-    text = run('focused', database, *options, tags=tags)
+    # Let Odoo's TagsSelector handle all syntax, defaults and exclusions.
+    text = run('focused', database, *options, tags=selector)
     installed(database, module)
-    if selector.startswith('hoot/'):
-        summary = hoot_result(text)
-    else:
-        matching = []
-        skipped = []
-        methods = set(selector.split(',')) if '.' in selector else set()
-        for target in module.split(','):
-            ran, omitted = executed(text, target)
-            skipped.extend(omitted)
-            if methods:
-                matching.extend(ran & methods)
-            else:
-                matching.extend(name for name in ran if name.startswith(selector + '.'))
-        missing = methods.difference(matching)
-        if missing or not matching:
-            names = ', '.join(sorted(missing)) or selector
-            raise ValueError(f'{names} did not execute in {module}. Check imports, tags and skips.')
-        summary = f'{selector}: {len(matching)} executed, {len(skipped)} skipped'
+    summary = selection_result(text, selector)
     captures = re.findall(r'(?:Screenshot|Screencast(?: frames)?) in: (.+)$', text, re.MULTILINE)
     return '\n'.join([summary, *captures])
 
@@ -602,7 +565,7 @@ def execute(tool, action, p, scope, args, report, addons, module):
             suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
             log = args.logs / f'{addons[0].name}_verify_{uuid.uuid4().hex}.json'
             report['module'] = module
-            log.write_text(json.dumps({k: v for k, v in report.items() if k != '_testing'}, indent=2))
+            log.write_text(json.dumps(report, indent=2))
             report['log'] = str(log)
             return json.dumps({'module': module, 'checks': report['checks'],
                                'screenshots': report['screenshots'], 'log': str(log),

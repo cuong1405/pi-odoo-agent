@@ -26,7 +26,6 @@ from odoo.addons.test_lint.tests import test_override_signatures
 from operations import (
     ACTIONS,
     JS_ACTIONS,
-    focused_tags,
     lifecycle,
     lifecycle_checks,
     operate,
@@ -266,16 +265,13 @@ class OperationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Invalid test mode'):
                 validate('odoo_test', {'mode': mode, 'selector': 'TestLoan'})
 
-    def test_focused_selection_requires_one_class_or_hoot(self):
+    def test_selection_requires_native_tag_expression(self):
         for fields in ({'test_tags': ['standard']}, {'file': 'tests/test_loan.py'}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 validate('odoo_test', {'mode': 'run', **fields})
-        for selector in ('TestLoan,TestPayment', 'TestA.test_a,TestB.test_b', 'hoot/probe[@other/suite]',
-                         'hoot/probe[@probe/a/x,@probe/b/y]', 'hoot/probe[@probe/a,-@other/b]'):
+        for selector in ('', ' ', 'a\x00b'):
             with self.subTest(selector=selector), self.assertRaises(ValueError):
-                focused_tags('probe', selector)
-        batch = 'hoot/probe[@probe/form/save,@probe/form/cancel]'
-        self.assertEqual(focused_tags('probe', batch), batch)
+                validate('odoo_test', {'mode': 'run', 'selector': selector})
 
     @patch('operations.installed')
     def test_lifecycle_server_options(self, _installed):
@@ -416,7 +412,8 @@ class OperationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(logs=Path(directory), port=0)
             run = runner(args, 'probe', {'checks': []}, BUILD)
-            run('focused', 'test_probe', tags='/probe')
+            run('focused', 'test_probe', tags='-slow,/probe:TestA,:TestB')
+            self.assertIn('--test-tags=-slow,/probe:TestA,:TestB', execute.call_args.args[0])
             self.assertIn('--http-port=0', execute.call_args.args[0])
 
     @patch('operations.installed')
@@ -438,22 +435,14 @@ class OperationTest(unittest.TestCase):
         self.assertIn('session 7', operate('odoo_populate', 'resume', {}, args, 'probe', run))
 
     @patch('operations.installed')
-    def test_focused_execution_needs_the_requested_test(self, _installed):
-        started = ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...'
-        for text in ('', started.replace('addons.probe', 'addons.other'), started.replace('TestLoan', 'TestLoanOther'),
-                     started + '\n INFO test_probe odoo.addons.probe.tests.test_loan: skipped TestLoan.test_send : disabled'):
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'did not execute'):
-                lifecycle(Mock(return_value=text), 'probe', 'test_probe', 'run', 'TestLoan')
-        batch = 'TestLoan.test_send,TestLoan.test_read'
-        with self.assertRaisesRegex(ValueError, 'TestLoan.test_read did not execute'):
-            lifecycle(Mock(return_value=started), 'probe', 'test_probe', 'run', batch)
-        run = Mock(return_value=started + '\n' + started.replace('test_send', 'test_read'))
-        self.assertIn('2 executed', lifecycle(run, 'probe', 'test_probe', 'run', batch))
-        run.assert_called_once_with('focused', 'test_probe', tags='/probe:TestLoan.test_send,/probe:TestLoan.test_read')
-        for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
-            run = Mock(return_value=started)
-            self.assertIn('1 executed', lifecycle(run, 'probe', 'test_probe', mode, 'TestLoan'))
-            run.assert_called_once_with('focused', 'test_probe', *options, tags='/probe:TestLoan')
+    def test_native_selection_is_forwarded_without_rewriting(self, _installed):
+        text = ' INFO test_probe odoo.tests.result: 0 failed, 0 error(s) of 2 tests'
+        for selector in ('-slow', '*', ':TestLoan,:TestPayment.test_read', '/probe,/storage',
+                         '/web.test_js[mail]', 'hoot/probe[@probe/a/x,@probe/b/y]'):
+            for mode, options in [('run', ()), ('upgrade', ('-u', 'probe')), ('install', ('-i', 'probe'))]:
+                run = Mock(return_value=text)
+                self.assertIn('2 executed', lifecycle(run, 'probe', 'test_probe', mode, selector))
+                run.assert_called_once_with('focused', 'test_probe', *options, tags=selector)
 
     @patch('operations.installed')
     @patch('operations.prerequisites')
@@ -466,7 +455,7 @@ class OperationTest(unittest.TestCase):
         run.reset_mock()
         lifecycle(run, 'probe,storage', 'test_probe', 'install')
         run.assert_called_once_with('install', 'test_probe', '-i', 'probe,storage', '--no-http')
-        run = Mock(return_value='[HOOT] Passed 3 tests (5 assertions)')
+        run = Mock(return_value='odoo.tests.result: 0 failed, 0 error(s) of 1 tests\n[HOOT] Passed 3 tests (5 assertions)')
         operate('odoo_test', 'test', {'mode': 'run', 'selector': 'hoot/probe[@probe/form]'}, args, 'probe', run)
         run.assert_called_once_with('focused', 'test_probe', tags='hoot/probe[@probe/form]')
 
@@ -474,12 +463,13 @@ class OperationTest(unittest.TestCase):
     def test_same_named_skipped_test_in_another_addon(self, _installed):
         run = Mock(return_value=(
             ' INFO test_probe odoo.addons.probe.tests.test_loan: Starting TestLoan.test_send ...\n'
-            ' INFO test_probe odoo.addons.storage.tests.test_loan: skipped TestLoan.test_send : disabled'
+            ' INFO test_probe odoo.addons.storage.tests.test_loan: skipped TestLoan.test_send : disabled\n'
+            ' INFO test_probe odoo.tests.result: 0 failed, 0 error(s) of 2 tests'
         ))
-        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', 'TestLoan')
+        summary = lifecycle(run, 'probe,storage', 'test_probe', 'upgrade', ':TestLoan')
         self.assertIn('1 executed, 1 skipped', summary)
         run.assert_called_once_with('focused', 'test_probe', '-u', 'probe,storage',
-                                    tags='/probe:TestLoan,/storage:TestLoan')
+                                    tags=':TestLoan')
         check_log('1 WARNING test_probe odoo.addons.storage: bad data', 'test_probe', 'probe,storage', tests=False)
 
     @patch('run_odoo.installed')

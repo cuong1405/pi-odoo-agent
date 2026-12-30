@@ -874,10 +874,9 @@ test("an injected contract write can update the baseline before upgrade and veri
     await h.tools.odoo_module({ addons: [h.repo], action: "upgrade" });
     await h.reload();
     await h.tools.odoo_source({ addons: [h.repo], action: "check-diff" });
-    await h.tools.odoo_test({ addons: [h.repo], mode: "upgrade", selector: ":TestLoan" });
+    await assert.rejects(h.tools.odoo_test({ addons: [h.repo], mode: "upgrade", selector: ":TestLoan" }), /requires review/);
     assert.deepEqual(calls, [
         { action: "upgrade" }, { action: "check-diff", base: h.task.base.commit },
-        { mode: "upgrade", selector: "TestLoan" },
     ]);
     assert.equal(h.messages.length, 1);
 });
@@ -1096,7 +1095,7 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     assert.match(await h.write(path.join(h.repo, "misc.py"), ""), /Edit only/);
     await assert.rejects(h.tools.odoo_module({ addons: [duplicate], action: "status" }), /declared addon/);
     await assert.rejects(h.tools.odoo_module({ addons: [addons[0], duplicate], action: "status" }), /one Git/);
-    await assert.rejects(h.tools.odoo_test({ addons, mode: "run", selector: "tests/test_example.py" }), /one Python class/);
+    await assert.rejects(h.tools.odoo_test({ addons, mode: "run", selector: "/fs_storage" }), /requires review/);
     for (const invalid of [[], ["fs_storage"], [addons[1], addons[1]], [addons[1], duplicate]]) {
         await assert.rejects(h.tools.odoo_module({ addons: invalid, action: "status" }), /addon/);
     }
@@ -1455,7 +1454,7 @@ test("Pi tool arguments reach the runner in native form", async t => {
         { action: "import", language: "vi", file: ["i18n/vi.po"] },
         { action: "load", archive: "/tmp/QA archive.zip", neutralize: true },
         { action: "upgrade_code", from: "19.0", glob: "**/*.xml" },
-        { mode: "run", selector: "TestLoan" },
+        { mode: "run", selector: ":TestLoan" },
         ...[2, "auto"].map(jobs => ({ action: "generate", blueprint: "loan.demo", seed: 0, jobs })),
     ]);
 });
@@ -1505,14 +1504,14 @@ test("a fixture change requires updated review evidence", async t => {
         };
         return h.tools[tool]({ addons: [addon], ...input });
     };
-    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: "TestLoan" });
+    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: ":TestLoan" });
     h.exec = verify;
     const result = await h.verify(h.params);
     assert.doesNotMatch(JSON.stringify(result), /odoo-bin/);
     await run("odoo_shell", { code: "env['res.partner'].create({'name': 'Fixture'})\nenv.cr.commit()" });
     h.exec = verify;
     await h.verify(h.params);
-    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: "TestLoan" });
+    await run("odoo_test", { mode: "run", selector: ":TestLoan" }, { mode: "run", selector: ":TestLoan" });
     h.task.review.results.verdicts[0].evidence = "TestLoan.test_read verified the partner name after upgrade.";
     await h.saveReview(h.task.review);
     await h.finish();
@@ -1752,8 +1751,6 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     await h.tools.odoo_module({ ...target, action: "install" });
     if (multi) {
         await h.tools.odoo_module({ ...target, action: "upgrade" });
-        const focused = await h.tools.odoo_test({ addons: [target.addons[1]], mode: "run", selector: ":TestStorage" });
-        assert.match(focused.content[0].text, /1 executed/);
     }
     // A stale rc file must not change the connection or paths after install.
     env.ODOO_ADDONS_PATH = checkout;
@@ -1807,6 +1804,10 @@ for (const multi of [false, true]) test(`the injected requirements skill reaches
     await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
     await h.read(guideline);
     await h.saveReview(h.review());
+    if (multi) {
+        const focused = await h.tools.odoo_test({ addons: [target.addons[1]], mode: "run", selector: ":TestStorage" });
+        assert.match(focused.content[0].text, /1 executed/);
+    }
     const result = await h.verify({ ...params, limit_time_real: 180, screenshots: "qa shots" });
     assert.match(result.content[0].text, multi ? /suite 2, repo: 1 executed, storage: 1 executed/ : /suite 1/);
     const verifyCall = JSON.parse(nativeCalls.at(-1).at(-1));
@@ -2006,7 +2007,7 @@ test("one plain handoff advances verified work without a commit", async t => {
         "Focused checks pass: TestLeoCsati 37/37 and TestCsatiInstallation 4/4. No code changes were needed.";
     const next = await h.turn("Handoff: " + evidence);
     assert.match(next.entries[1].content, /Requirement #2/);
-    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, [{ id: "1", handoff: "Verified: " + evidence }]);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)).changes, [{ id: "1", handoff: "No commit: " + evidence }]);
 });
 
 test("oversized verification requests a shorter reply without requiring a commit", async t => {
@@ -2188,17 +2189,17 @@ test("implementation keeps the workspace and review skill available without fina
     const projected = await h.emit("context_with_system", { messages });
     assert.doesNotMatch(JSON.stringify(projected), /odoo_verify|review[- ]gate|review\.results/);
     const impl = projected.messages[0].sections;
-    assert.ok(impl.tools.includes(focused.promptSnippet));
+    assert.ok(!impl.tools.includes(focused.promptSnippet));
     assert.ok(!impl.tools.includes(full.promptSnippet));
-    for (const rule of focused.promptGuidelines) assert.ok(impl.rules.includes(rule));
+    for (const rule of focused.promptGuidelines) assert.ok(!impl.rules.includes(rule));
     for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
-    assert.match(impl.rules, /Stop odoo_server before odoo_test/);
+    assert.doesNotMatch(JSON.stringify(projected), /odoo_test/);
     assert.doesNotMatch(impl.rules, /REUSE passing logs|Whole class ONLY|NEVER reconstruct/);
     assert.doesNotMatch(impl.odoo_assignment, /odoo_test|odoo_verify|rerun tests|after checks pass/);
     assert.match(impl.project_context, /Third identical failure.*STOP retries/);
     assert.equal(impl.project_context, system.sections.project_context);
     assert.equal(projected.messages[0].sections.skills, system.sections.skills);
-    assert.deepEqual(projected.messages[0].toolsAdded, [{ name: "odoo_test" }]);
+    assert.deepEqual(projected.messages[0].toolsAdded, []);
     assert.match(projected.messages[0].sections.skills, /odoo-git/);
     const read = () => h.emit("tool_call", { toolName: "read", input: { path: path.join(h.skills, reviewSkill) } });
     assert.equal(await read(), undefined);
@@ -2208,8 +2209,11 @@ test("implementation keeps the workspace and review skill available without fina
     assert.equal(reviewing.messages[0].toolsAdded.length, 2);
     const reviewSections = reviewing.messages[0].sections;
     assert.ok(reviewSections.tools.includes(full.promptSnippet));
+    assert.ok(reviewSections.tools.includes(focused.promptSnippet));
     for (const rule of full.promptGuidelines) assert.ok(reviewSections.rules.includes(rule));
-    assert.match(reviewSections.rules, /odoo_verify is available in managed review after saving initial review.results/);
+    assert.match(reviewSections.rules, /odoo_verify .*full verification after saving initial review.results/);
+    assert.match(reviewSections.rules, /odoo_test .*selected tests.*save initial review.results first/);
+    assert.doesNotMatch(reviewSections.odoo_assignment, /odoo_test|odoo_verify|isolated baseline/);
     assert.match(reviewSections.odoo_assignment, /Check ALL affected outcomes for regressions/);
     assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|odoo_verify ONCE/);
     assert.equal(system.toolsAdded.length, 2);
@@ -2220,7 +2224,7 @@ test("implementation keeps the workspace and review skill available without fina
     const step = await h.finish();
     assert.match(step.entries[1].content, /Portal edit succeeded/);
     assert.doesNotMatch(step.entries[1].content, /odoo_verify|review[- ]gate|review\.results/);
-    assert.doesNotMatch(JSON.stringify(await h.emit("context_with_system", { messages })), /odoo_verify|review[- ]gate|review\.results/);
+    assert.doesNotMatch(JSON.stringify(await h.emit("context_with_system", { messages })), /odoo_test|odoo_verify|review[- ]gate|review\.results/);
 });
 
 test("scripts cannot prefill results during implementation, even on failure", async t => {
@@ -2287,23 +2291,16 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const { getCurrentSystemPrompt } = await import(new URL("./utils/transcript.js", ai));
     const input = [{ role: "system", timestamp: 1, content: "", sections: { preamble: "Pi", project_context: "AGENTS.md workspace" } }];
     const project = async (messages) => (await h.emit("context_with_system", { messages }))?.messages ?? messages;
-    assert.doesNotMatch(getCurrentSystemPrompt(await project(input)), /Odoo implementation/);
+    assert.doesNotMatch(getCurrentSystemPrompt(await project(input)), /Odoo implementation|write, edit or Bash/);
     await h.finish();
     const first = await project(input);
     const rendered = getCurrentSystemPrompt(first);
     assert.match(rendered, /^Odoo implementation/);
     assert.match(rendered, /Implement ONLY the assigned outcome/);
-    assert.match(rendered, /BEFORE editing, inspect EVERY file.*Map each test/);
-    assert.match(rendered, /REWRITE affected business logic and tests.*NEVER append/);
-    assert.match(rendered, /DELETE dead code/);
-    assert.match(rendered, /contract defines WHAT to build.*assigned Odoo guidelines define HOW/);
-    assert.match(rendered, /DELETE unjustified branches.*REPLACE conflicting implementations outright/);
-    assert.doesNotMatch(rendered, /Extend existing tests first/);
+    assert.match(rendered, /BEFORE editing, inspect the entire addon.*Trace callers and overrides/);
+    assert.match(rendered, /DELETE dead code.*speculative fallbacks/);
     assert.match(rendered, /DELETE obsolete tests.*MERGE overlapping cases/);
-    assert.match(rendered, /distinct required failure.*NEVER chase coverage or weaken expectations/);
-    assert.match(rendered, /Report evidence or the specific blocker/);
-    assert.doesNotMatch(rendered, /Third identical failure|odoo_test|Verify upgrades ONLY|Run focused tests after the final edit/);
-    assert.match(rendered, /Commit task changes/);
+    assert.match(rendered, /Commit changes and hand off/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
     assert.ok(rendered.indexOf("Routes are methods") < rendered.indexOf("AGENTS.md workspace"));
     assert.doesNotMatch(rendered, /## Record conventions|Read it when|Odoo planning/);
@@ -2315,9 +2312,9 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const next = await project(first);
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
-        assert.match(prompt, /NEVER PLAY SAFE.*Old code and tests have NO authority/);
-        assert.doesNotMatch(prompt, /regression|hypothetical breakage|hidden tests|rerun tests|just to be safe|after checks pass/i);
-        assert.match(prompt, /NEVER append.*second path or duplicate test/);
+        assert.match(prompt, /FOLLOW EVERY assigned Odoo guideline.*Old code and tests have NO authority/);
+        assert.match(prompt, /NEVER keep code just to be safe.*REWRITE conflicting logic.*NEVER append/);
+        assert.doesNotMatch(prompt, /regression|hidden tests|test execution|run tests|report evidence|odoo_test|odoo_verify|Extend existing tests first/i);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
     assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
@@ -2495,30 +2492,25 @@ test("a pending correction retains its finding across a revision and reload", as
     assert.match(step.entries.at(-1).content, /Requirement #3.*Portal permission mismatch/s);
 });
 
-test("managed testing identity survives reload and changes on handoff", async t => {
+test("managed test execution requires saved review verdicts across reload and handoff", async t => {
     const h = await harness(t, { managed: true, planning: true, count: 2 });
-    assert.equal((await h.emit("tool_call", { toolName: "odoo_test", input: {} })).block, true);
+    const input = { addons: [h.repo], mode: "run", selector: "/repo:TestLoan,:TestPayment,-slow" };
+    const call = () => h.emit("tool_call", { toolName: "odoo_test", input });
+    assert.equal((await call()).block, true);
     await h.finish();
-    const manifest = path.join(h.repo, "__manifest__.py");
-    const run = async () => {
-        writeFileSync(manifest, "{}");
-        let selection;
-        h.exec = (_cmd, args) => {
-            selection = JSON.parse(args.at(-3));
-            return { code: 0, stdout: "OK" };
-        };
-        await h.tools.odoo_test({ addons: [h.repo], mode: "run", selector: ":TestLoan.test_a" });
-        rmSync(manifest);
-        return selection.testing;
-    };
-    const first = await run();
-    assert.equal(first.directory, h.dir);
-    assert.equal(first.reviewing, false);
-    assert.equal(first.checks, h.task.requirements[0].checks.length);
-    assert.deepEqual(first.files, h.task.requirements[0].scope.map(item => path.join(h.repo, item.area)));
-    assert.deepEqual(first.addons, [h.repo]);
+    assert.equal((await call()).block, true);
     await h.reload();
-    assert.deepEqual(await run(), first);
+    assert.equal((await call()).block, true);
+    await h.turn("Handoff: code ready, tests pending");
+    assert.equal((await call()).block, true);
     await h.turn("Handoff: done");
-    assert.notEqual((await run()).assignment, first.assignment);
+    assert.equal((await call()).block, true);
+    await h.saveReview(h.review());
+    assert.equal(await call(), undefined);
+    writeFileSync(path.join(h.repo, "__manifest__.py"), "{}");
+    h.exec = (_cmd, args) => {
+        assert.equal(JSON.parse(args.at(-1)).selector, input.selector);
+        return { code: 0, stdout: "OK" };
+    };
+    await h.tools.odoo_test(input);
 });

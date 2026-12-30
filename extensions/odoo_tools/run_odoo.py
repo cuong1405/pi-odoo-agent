@@ -11,12 +11,10 @@ import uuid
 from pathlib import Path
 from unittest import SkipTest
 
+from diagnostics import check_log, executed, hoot_result, log_evidence
 from odoo import sql_db, tools
 from odoo.modules import db
 from odoo.tests.common import _find_executable
-
-from diagnostics import check_log, executed, log_evidence
-from testing_policy import record_tests
 
 
 def installed(database, name):
@@ -120,7 +118,7 @@ def runner(args, module, report, build):
             else:
                 argv.append('--stop-after-init')
         if tags:
-            argv += ['--test-tags', tags]
+            argv.append('--test-tags=' + tags)
         log.touch(exist_ok=False)
         report.setdefault('logs', []).append(str(log))
         run_env = {**env, **qa_run_env(database, log), **(env_overrides or {})}
@@ -155,21 +153,9 @@ def runner(args, module, report, build):
         count = re.search(r'of (\d+) tests', summary)
         report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))
-        if '_testing' in report and stage in ('suite', 'visual', 'focused', 'hoot'):
-            for name in module.split(','):
-                ran, skipped = executed(text, name)
-                record_tests(report['_testing'], name, tags, ran, skipped, str(log))
         return result.stdout if stage == 'shell' else text
 
     return run
-
-
-def hoot_result(text):
-    result = re.findall(r'\[HOOT\] Passed ([1-9]\d*) tests? \(([1-9]\d*) assertions?', text)
-    if not result:
-        message = 'No passing Hoot assertions'
-        raise ValueError(message)
-    return f'Hoot {sum(int(n) for n, _ in result)} tests, {sum(int(n) for _, n in result)} assertions'
 
 
 def registry_checks(run, targets, registry, report, test_options):
