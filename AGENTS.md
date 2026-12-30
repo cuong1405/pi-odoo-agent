@@ -6,7 +6,7 @@
 - Check Community first. Search `/home/ubuntu/src/odoo/community/odoo/` and `/home/ubuntu/src/odoo/community/addons/`. Trace definitions, callers and overrides across ALL configured addon roots. Cite absolute file paths and symbols.
 - NEVER invent APIs, historical IDs, migration states or fixtures. Verify against source, Git history and runtime evidence.
 - Evidence survives reloads. Only changes to tested behavior, assertions, fixtures or relevant environment invalidate it.
-- Managed implementation → write tests. Reserve suites and upgrade verification for review. Only as a last resort, use a single isolated test inside `odoo_shell` when a simple probe cannot answer a specific implementation question.
+- Managed implementation → write tests. Leave test execution and upgrade verification to managed review.
 - Verify upgrades ONLY when upgrade behavior changed or required upgrade evidence is missing.
 
 ### FAILURE → STOP EDITING. DO THESE STEPS IN ORDER.

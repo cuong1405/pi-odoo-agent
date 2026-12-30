@@ -294,8 +294,6 @@ Complete the [host setup](../README.md#prepare-ubuntu) first.
 During implementation, write tests and hand off without running the suite.
 Use static checks, lint, formatting, scratch scripts in `/tmp` and simple
 `odoo_shell` probes. Other Odoo tools and source actions are blocked.
-Only as a last resort, when a probe cannot answer a specific implementation
-question, write and run one isolated test inside `odoo_shell`.
 
 | Tool | Additional arguments | Checks |
 |---|---|---|

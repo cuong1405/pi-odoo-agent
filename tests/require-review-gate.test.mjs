@@ -2317,8 +2317,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
         assert.match(prompt, /^Odoo implementation.*Rewrite only the assigned behavior in the listed areas.*simplest design.*every acceptance check.*strictly follows the Odoo guidelines/);
-        assert.match(prompt, /Write focused tests.*Do not run suites or verify upgrades[\s\S]*last resort/);
-        assert.doesNotMatch(prompt, /Review owns test execution|hidden tests|odoo_test|odoo_verify|Extend existing tests first/i);
+        assert.match(prompt, /Write focused tests.*Leave test execution and upgrade verification to managed review[\s\S]*simple odoo_shell probes/);
+        assert.doesNotMatch(prompt, /last resort|isolated test inside|Review owns test execution|hidden tests|odoo_test|odoo_verify|Extend existing tests first/i);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
     assert.doesNotMatch(getCurrentSystemPrompt(next), /Routes are methods/);
