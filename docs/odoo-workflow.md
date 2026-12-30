@@ -306,6 +306,28 @@ actual assertion counts.
 The gate checks recorded outcomes without requiring a particular Odoo tool.
 Reuse valid results and rerun affected checks after fixes.
 
+Managed tasks store passing methods, HOOT selections, verification logs and
+penalties in `verification.json` beside the contract. Recording starts with
+the first managed run. Reloads and compaction preserve the record.
+
+Pi rejects overlapping selections, attempts to enumerate a whole class,
+and repeated full verification before launching a test process.
+
+| Violation in one assignment | Consequence |
+|---|---|
+| First | Reject the call. Return the existing log when available. |
+| Second | Disable whole-class selectors. |
+| Third | Block both testing tools. Hand off with evidence or report the gap. |
+
+A new assignment clears penalties and retains valid evidence. Changing a
+Python test body invalidates that method and the full report. Shared source,
+fixture or configuration changes reset the record. Successful managed database
+mutations clear evidence. Failed commands never supply passes. Skipped methods
+remain open. Select them directly after resolving the cause.
+
+Run the offline policy tests with
+`PYTHONPATH=extensions/odoo_tools python3 -B tests/test_testing_policy.py`.
+
 Run the native checker integration tests after setup without a database.
 
 ```bash
@@ -356,6 +378,15 @@ Pi validates the final JSON, target repository, base commit, IDs, file scope
 and guideline sections. `PLAN_REJECTED` returns the error for automatic repair.
 Three consecutive identical failures pause planning. Acceptance snapshots
 the contract under `revisions/` and locks it until explicit revision.
+
+When a revision passes validation, Pi matches requirements by ID. It queues
+unfinished, new and changed outcomes in the revised order. Changes to the
+description, priority or acceptance checks reopen an outcome. Citation and
+scope edits alone preserve completion. Removed IDs leave the queue.
+Changing the Git baseline requeues every ID.
+
+Pi keeps earlier handoffs and flags shared files for review. The reviewer
+must check every current ID, even when the revision needs no implementation.
 
 Each assignment contains one outcome,
 its scope, checks, addon paths, the previous handoff and any failure

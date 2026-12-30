@@ -83,10 +83,8 @@ export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] })
     "Design from scratch using current Odoo APIs. Ignore diff size. REWRITE affected business logic and tests end to end. NEVER append a workaround, second path or duplicate test to spare old code.",
     "Update ALL callers. DELETE dead code, superseded paths, duplicate helpers and speculative fallbacks in the SAME change. Preserve required data, access and integrations.",
     "DELETE obsolete tests. MERGE overlapping cases. Test observable behavior through real entry points as the intended user.",
-    "Start with assigned acceptance checks. Extend an existing test first. Add a test ONLY for a distinct business failure it cannot catch. NEVER chase line or branch coverage.",
-    "NEVER add or rerun tests ‘just to be safe’, ‘to be thorough’ or for a clean suite. STOP adding tests once required outcomes are proven. NEVER weaken expectations.",
-    "BLOCK handoff for dead code, redundant tests or missing, skipped or stale required evidence.",
-    "Commit task changes after checks pass. Pi updates the contract.",
+    "Extend existing tests first. Add a case ONLY for a distinct required failure. NEVER chase coverage or weaken expectations.",
+    "Remove dead code and redundant tests before handoff. Commit task changes. Report evidence or the specific blocker.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }

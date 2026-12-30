@@ -241,11 +241,10 @@ function saveContract(file: string, data: unknown) {
   renameSync(temp, file);
 }
 
-function contractDigest(task: Task, includeScope = true) {
+function contractDigest(task: Task) {
   // Handoffs and verdicts are evidence, never acceptance criteria.
   const { task: title, addons, base, requirements } = task;
-  const rows = includeScope ? requirements : requirements.map(({ scope, ...business }) => business);
-  return jsonDigest({ task: title, addons, base, requirements: rows });
+  return jsonDigest({ task: title, addons, base, requirements });
 }
 
 function areaFile(addons: string[], area: string) {
@@ -328,11 +327,11 @@ function reviewInstructions(recorded: boolean, file?: string) {
   const skill = readFileSync(REVIEW_SKILL_MD, "utf8").trim();
   if (!/^## Process$/m.test(skill)) throw new Error("Missing review process in " + REVIEW_SKILL_MD);
   const stage = recorded
-    ? `Initial review.results saved. Investigate evidence gaps. Revise verdicts as needed.`
+    ? `Initial review.results saved. Revise verdicts as needed.`
     : `Perform odoo-review ## Process yourself, IN ORDER, on this revision.
 Scope → Map → Read → Rules pass → Merits pass → Report.
 Contract scopes and prior reviews NEVER count as mapping or reading. Remap the diff and read every mapped section before either pass.
-Save initial review.results AFTER both passes, BEFORE testing. Then reassess.`;
+Save initial review.results AFTER both passes.`;
   return `Odoo review. These rules override conflicting skill and AGENTS.md instructions.
 ${stage}
 NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
@@ -361,8 +360,11 @@ ${REVIEW_SKILL_MD}
 ${skill}`;
 }
 
-function reviewRequest(requirementsFile: string): string {
-  return `Read AGENTS.md and the full contract at ${requirementsFile}. Follow the system review instructions.`;
+function reviewRequest(requirementsFile: string, related?: string[]): string {
+  const request = `Read AGENTS.md and the full contract at ${requirementsFile}. Follow the system review instructions.`;
+  return related?.length
+    ? request + "\nCheck for regressions in IDs sharing revised files: " + related.join(", ") + ". Review ALL IDs."
+    : request;
 }
 
 function list(items: string[], cap = 25): string {
@@ -441,6 +443,41 @@ interface Work {
   committed?: boolean;
   failures: number;
   findings?: Review["results"];
+  related?: string[];
+}
+
+// The full digest still protects the saved contract. Only business changes
+// invalidate completed work. File overlap is a review hint, never a dependency.
+function revisedWork(previous: Task, current: Task, work: Work): Work {
+  const old = new Map(previous.requirements.map(row => [row.id, row]));
+  const unfinished = new Set(work.pending);
+  const pending: string[] = [];
+  const areas = new Set<string>();
+  const mark = (row: Requirement) => row.scope.forEach(item => areas.add(item.area));
+  for (const row of current.requirements) {
+    const prior = old.get(row.id);
+    old.delete(row.id);
+    if (!prior || prior.description !== row.description || prior.priority !== row.priority ||
+        JSON.stringify(prior.checks) !== JSON.stringify(row.checks)) {
+      if (prior) mark(prior);
+      mark(row);
+      pending.push(row.id);
+    } else if (unfinished.has(row.id)) {
+      pending.push(row.id);
+    }
+  }
+  for (const removed of old.values()) mark(removed);
+  const queued = new Set(pending);
+  const related = current.requirements
+    .filter(row => !queued.has(row.id) && (work.related?.includes(row.id) ||
+      row.scope.some(item => areas.has(item.area))))
+    .map(row => row.id);
+  return {
+    ...work, pending, related,
+    committed: pending.length > 0 && pending[0] === work.pending[0] && work.committed,
+    findings: pending.some(id => unfinished.has(id)) ? work.findings : undefined,
+    handoff: work.pending.length ? work.handoff : undefined,
+  };
 }
 
 interface GateState {
@@ -551,12 +588,18 @@ export default function (pi: ExtensionAPI) {
   };
 
   const pinPlan = (file: string, current: Task) => {
-    // A new guideline map or technical note does not reopen completed outcomes.
     if (!work || !acceptedPlan || plan?.file !== file ||
-        contractDigest(current, false) !== contractDigest(acceptedPlan, false)) {
+        jsonDigest(current.base) !== jsonDigest(acceptedPlan.base)) {
       work = { pending: current.requirements.map(row => row.id), failures: 0 };
       dispatch = true;
       resetReview();
+    } else {
+      const revised = revisedWork(acceptedPlan, current, work);
+      if (JSON.stringify(revised.pending) !== JSON.stringify(work.pending)) {
+        dispatch = true;
+        resetReview();
+      }
+      work = revised;
     }
     requirementsTouched = true;
     plan = { file, digest: contractDigest(current), base: current.base.commit, addons: current.addons };
@@ -745,7 +788,7 @@ export default function (pi: ExtensionAPI) {
     const raw = inputPath(event.input as Record<string, unknown>);
     if (planningActive) {
       if (["read", "ls", "grep", "find", "bash"].includes(event.toolName)) return;
-      if (event.toolName.startsWith("odoo_") && event.toolName !== "odoo_verify") return;
+      if (event.toolName.startsWith("odoo_") && !["odoo_verify", "odoo_test"].includes(event.toolName)) return;
       if (!inTask() || !raw || (event.toolName !== "write" && event.toolName !== "edit")) {
         return { block: true, reason: planningPrompt() };
       }
@@ -757,7 +800,7 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     if (event.toolName === "odoo_verify" && !inReview()) {
-      return { block: true, reason: "Managed review only. Use odoo_test now." };
+      return { block: true, reason: "Full verification requires managed review." };
     }
     if (inReview() && (event.toolName === "odoo_verify" || event.toolName === "odoo_test")) {
       const problems = reviewBlockers();
@@ -916,7 +959,12 @@ export default function (pi: ExtensionAPI) {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
-      return { addons, base, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
+      const phase = inReview() ? "review" : work?.pending[0];
+      const testing = id && base && phase && !planningActive ? {
+        directory: path.join(TASKS, id), addons, base,
+        assignment: JSON.stringify([plan?.digest, inReview(), phase, work?.failures]),
+      } : undefined;
+      return { addons, base, testing, roots: reposEdited(cwd), canVerify: inReview() && reviewBlockers().length === 0 };
     };
   });
 
@@ -963,7 +1011,7 @@ export default function (pi: ExtensionAPI) {
       entries: [
         ...entries,
         { type: "compaction" as const, firstKeptEntryId: null, summary: "Review the task independently." },
-        { type: "custom_message" as const, customType: "review-gate", content: reviewRequest(requirementsFile), display: true },
+        { type: "custom_message" as const, customType: "review-gate", content: reviewRequest(requirementsFile, work?.related), display: true },
       ],
       continue: true,
     };
@@ -1119,7 +1167,7 @@ export default function (pi: ExtensionAPI) {
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs.`,
-      id && "Check prior evidence before testing: " + taskFile(id, "progress.json"),
+      id && "Prior evidence: " + taskFile(id, "progress.json"),
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       ...row.scope.map(({ area }) => "Area: " + area),
@@ -1134,7 +1182,7 @@ export default function (pi: ExtensionAPI) {
         "Scenario: " + f.scenario,
         "Proposed fix: " + f.fix,
       ].join("\n")),
-      handoff && "Previous handoff (verify): " + handoff,
+      handoff && "Previous handoff: " + handoff,
       HANDOFF_FORMAT,
     ].filter(Boolean).join("\n");
   };
@@ -1226,7 +1274,7 @@ export default function (pi: ExtensionAPI) {
         pi.appendEntry(STATE_ENTRY, saved);
         restore(ctx, saved);
         pi.sendUserMessage(planningActive ? planningPrompt() + "\nRead " + path.join(SKILLS_DIR, "odoo-task-requirements/SKILL.md") + " and the draft if present. Ask for missing context."
-          : reviewRequested || !work?.pending.length ? reviewRequest(target) : resumeText());
+          : reviewRequested || !work?.pending.length ? reviewRequest(target, work?.related) : resumeText());
       } catch (error) {
         ctx.ui.notify(errorMessage(error), "error");
       }
@@ -1239,7 +1287,7 @@ export default function (pi: ExtensionAPI) {
     const message = planningActive
       ? { customType: "task-resume", content: planningPrompt() }
       : reviewRequested && plan
-      ? { customType: "review-gate", content: reviewRequest(plan.file) }
+      ? { customType: "review-gate", content: reviewRequest(plan.file, work?.related) }
       : { customType: "task-resume", content: resumeText() };
     pi.sendMessage({ ...message, display: true }, { deliverAs: "steer" });
   });

@@ -15,7 +15,8 @@ from odoo import sql_db, tools
 from odoo.modules import db
 from odoo.tests.common import _find_executable
 
-from diagnostics import check_log, log_evidence
+from diagnostics import check_log, executed, log_evidence
+from testing_policy import record_tests
 
 
 def installed(database, name):
@@ -154,15 +155,13 @@ def runner(args, module, report, build):
         count = re.search(r'of (\d+) tests', summary)
         report['checks'].append(f'{stage} {count[1]}' if count else stage)
         report.setdefault('commands', []).append(shlex.join(argv))
+        if '_testing' in report and stage in ('suite', 'visual', 'focused', 'hoot'):
+            for name in module.split(','):
+                ran, skipped = executed(text, name)
+                record_tests(report['_testing'], name, tags, ran, skipped, str(log))
         return result.stdout if stage == 'shell' else text
 
     return run
-
-
-def executed(text, module):
-    starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', text)
-    skipped = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: skipped (\w+\.\w+) :', text)
-    return set(starts).difference(skipped), skipped
 
 
 def hoot_result(text):

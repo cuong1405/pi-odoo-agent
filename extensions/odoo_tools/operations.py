@@ -11,10 +11,13 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+from odoo import sql_db, tools
+from odoo.modules import Manifest, db
+
+from diagnostics import executed
 from previews import javascript, source
 from run_odoo import (
     capture_options,
-    executed,
     hoot_result,
     installed,
     prerequisites,
@@ -25,9 +28,7 @@ from run_odoo import (
     suite_checks,
     versions,
 )
-
-from odoo import sql_db, tools
-from odoo.modules import Manifest, db
+from testing_policy import testing_policy
 
 CHECKOUT = Path(tools.config.root_path).parent
 BUILD = Path(os.environ.get('ODOO_CHECK_TOOLS', CHECKOUT.parent / '.pi-odoo-checks')) / 'current'
@@ -578,6 +579,12 @@ def main(tool, selection, logs, payload):
     if 'log_handler' in p:
         args.logging['ODOO_LOG_HANDLER'] = ','.join(p['log_handler'])
     report = {'checks': [], 'logs': [], 'screenshots': [], 'evidence': []}
+    with testing_policy(scope, tool, p, report, args.logs):
+        return execute(tool, action, p, scope, args, report, addons, module)
+
+
+def execute(tool, action, p, scope, args, report, addons, module):
+    database = args.database
     run = runner(args, module, report, BUILD)
     try:
         if tool == 'odoo_verify':
@@ -595,7 +602,8 @@ def main(tool, selection, logs, payload):
             suite_checks(run, paths, database, report, options, visual_required=p.get('visual', False))
             log = args.logs / f'{addons[0].name}_verify_{uuid.uuid4().hex}.json'
             report['module'] = module
-            log.write_text(json.dumps(report, indent=2))
+            log.write_text(json.dumps({k: v for k, v in report.items() if k != '_testing'}, indent=2))
+            report['log'] = str(log)
             return json.dumps({'module': module, 'checks': report['checks'],
                                'screenshots': report['screenshots'], 'log': str(log),
                                'logs': report['logs'], 'evidence': report['evidence']})

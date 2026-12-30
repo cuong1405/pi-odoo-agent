@@ -399,7 +399,7 @@ test("review requires independent mapping before recording verdicts and allows o
     assert.match(instructions, /NEVER fix code.*skip stable policy and upstream sibling checks/);
     assert.match(instructions, /Scope → Map → Read → Rules pass → Merits pass → Report/);
     assert.match(instructions, /Contract scopes and prior reviews NEVER count/);
-    assert.match(instructions, /AFTER both passes, BEFORE testing/);
+    assert.match(instructions, /AFTER both passes/);
     assert.match(instructions, /findings: .*defect, scenario, fix, guideline, revision/);
     assert.match(instructions, /guidelinesRead: .*EVERY section/);
     assert.match(instructions, /Contract file: write ONLY review.results.*One verdict per ID.*observable evidence/);
@@ -1933,7 +1933,7 @@ test("assignment formats business fields and omits unrelated or empty sections",
     assert.ok(second.includes("Area: views/form.xml"));
     assert.doesNotMatch(second, /guideline/i);
     assert.equal(JSON.parse(readFileSync(h.file)).requirements[1].source, "Original planning context.");
-    assert.match(second, /Previous handoff \(verify\): draft remained editable/);
+    assert.match(second, /Previous handoff: draft remained editable/);
 });
 
 test("planning, commits and corrections isolate each outcome and keep only the latest handoff", async t => {
@@ -2192,11 +2192,11 @@ test("implementation keeps the workspace and review skill available without fina
     assert.ok(!impl.tools.includes(full.promptSnippet));
     for (const rule of focused.promptGuidelines) assert.ok(impl.rules.includes(rule));
     for (const rule of full.promptGuidelines) assert.ok(!impl.rules.includes(rule));
-    assert.match(impl.rules, /odoo_test.*unproven.*SKIP.*Reuse passing evidence/);
-    assert.match(impl.rules, /Business logic.*Assertion → that test only.*dependent tests only/);
-    assert.match(impl.rules, /NEVER cycle through classes.*sequentially OR in parallel/);
-    assert.match(impl.rules, /Rejected selector → narrow to exact methods/);
-    assert.match(impl.rules, /behavior-neutral imports → static checks only/);
+    assert.match(impl.rules, /odoo_test ONLY.*REUSE passing logs.*NEVER rerun/);
+    assert.match(impl.rules, /Whole class ONLY if ALL methods need evidence/);
+    assert.match(impl.rules, /NEVER reconstruct a suite.*list every method.*NARROW/);
+    assert.match(impl.rules, /NEVER overlap runs/);
+    assert.doesNotMatch(impl.odoo_assignment, /odoo_test|odoo_verify|rerun tests|after checks pass/);
     assert.match(impl.project_context, /Third identical failure.*STOP retries/);
     assert.equal(impl.project_context, system.sections.project_context);
     assert.equal(projected.messages[0].sections.skills, system.sections.skills);
@@ -2212,8 +2212,8 @@ test("implementation keeps the workspace and review skill available without fina
     assert.ok(reviewSections.tools.includes(full.promptSnippet));
     for (const rule of full.promptGuidelines) assert.ok(reviewSections.rules.includes(rule));
     assert.match(reviewSections.rules, /odoo_verify ONLY in managed review AFTER saving initial review.results/);
-    assert.match(reviewSections.rules, /ONE successful full run.*NEVER repeat/);
-    assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|ONE successful full run/);
+    assert.match(reviewSections.rules, /odoo_verify ONCE.*NEVER rerun/);
+    assert.doesNotMatch(reviewSections.odoo_assignment, /Third identical failure|odoo_verify ONCE/);
     assert.equal(system.toolsAdded.length, 2);
     assert.equal(await read(), undefined);
     const failed = h.review();
@@ -2299,9 +2299,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(rendered, /REWRITE affected business logic and tests.*NEVER append/);
     assert.match(rendered, /DELETE dead code/);
     assert.match(rendered, /DELETE obsolete tests.*MERGE overlapping cases/);
-    assert.match(rendered, /assigned acceptance checks.*distinct business failure.*NEVER chase line or branch coverage/);
-    assert.match(rendered, /STOP adding tests.*NEVER weaken expectations/);
-    assert.match(rendered, /BLOCK handoff for dead code, redundant tests/);
+    assert.match(rendered, /distinct required failure.*NEVER chase coverage or weaken expectations/);
+    assert.match(rendered, /Report evidence or the specific blocker/);
     assert.doesNotMatch(rendered, /Third identical failure|odoo_test|Verify upgrades ONLY|Run focused tests after the final edit/);
     assert.match(rendered, /Commit task changes/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
@@ -2316,7 +2315,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
         assert.match(prompt, /NEVER PLAY SAFE.*Old code and tests have NO authority/);
-        assert.match(prompt, /NEVER add or rerun tests.*just to be safe/);
+        assert.doesNotMatch(prompt, /rerun tests|just to be safe|after checks pass/);
         assert.match(prompt, /NEVER append.*second path or duplicate test/);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
@@ -2405,4 +2404,117 @@ test("managed planning checks real commits, guideline anchors and unlinked draft
     rmSync(h.file);
     symlinkSync(h.config, h.file);
     assert.match((await h.finish()).entries[0].content, /regular, unlinked/);
+});
+
+async function completedTask(t, count) {
+    const h = await harness(t, { managed: true, planning: true, count });
+    await h.implement();
+    await h.saveReview(h.review());
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    return h;
+}
+
+test("4DX revision queues eight changed IDs, retains progress and reviews all fifteen", async t => {
+    const h = await completedTask(t, 15);
+    const progress = path.join(h.dir, "progress.json");
+    const history = readFileSync(progress, "utf8");
+    const changed = ["2", "3", "4", "6", "7", "9", "13", "15"];
+    for (const row of h.task.requirements) {
+        if (changed.includes(row.id)) row.checks.push("Verify the new target for " + row.id);
+    }
+    await h.scriptPlan(h.task);
+    await h.reload();
+    assert.match((await h.finish()).entries.at(-1).content, /Requirement #2 /);
+    assert.deepEqual(h.entries.at(-1).data.work.pending, changed);
+    assert.equal(readFileSync(progress, "utf8"), history);
+    let step;
+    for (const id of changed) step = await h.turn("Handoff: verified " + id);
+    assert.equal(step.entries.at(-1).customType, "review-gate");
+    assert.match(step.entries.at(-1).content, /sharing revised files: 1, 5, 8, 10, 11, 12, 14/);
+    const partial = h.review();
+    partial.results.verdicts = partial.results.verdicts.filter(row => changed.includes(row.id));
+    await h.saveReview(partial);
+    assert.match((await h.finish()).entries.at(-1).content, /missing requirement IDs: 1; 5; 8; 10; 11; 12; 14/);
+    const fresh = h.review();
+    fresh.results.verdicts[0].evidence = "Verified the unchanged outcome on the revised code.";
+    await h.saveReview(fresh);
+    await h.finish();
+    assert.equal(h.state().status, "complete");
+});
+
+test("revision retains unfinished IDs and respects additions, removals and new order", async t => {
+    const h = await harness(t, { managed: true, planning: true, count: 6 });
+    await h.finish();
+    for (const id of ["1", "2", "3", "4"]) await h.turn("Handoff: done " + id);
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    const [one, two, three, four, , six] = h.task.requirements;
+    one.description += " Use the new deadline.";
+    two.priority = "should";
+    three.scope[0].guidelines.push(testRule);
+    h.task.requirements = [three, six, two, { ...four, id: "7" }, one, four];
+    await h.scriptPlan(h.task);
+    assert.match((await h.finish()).entries.at(-1).content, /Requirement #6 /);
+    assert.deepEqual(h.entries.at(-1).data.work.pending, ["6", "2", "7", "1"]);
+});
+
+test("guideline-only revision goes straight to independent review", async t => {
+    const h = await completedTask(t, 2);
+    h.task.requirements[0].scope[0].guidelines.push(testRule);
+    await h.scriptPlan(h.task);
+    assert.equal((await h.finish()).entries.at(-1).customType, "review-gate");
+    assert.deepEqual(h.entries.at(-1).data.work.pending, []);
+});
+
+test("changed Git baseline invalidates every completion", async t => {
+    const h = await completedTask(t, 3);
+    execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "--allow-empty", "-qm", "New baseline"]);
+    h.task.base.commit = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    await h.scriptPlan(h.task);
+    await h.finish();
+    assert.deepEqual(h.entries.at(-1).data.work.pending, ["1", "2", "3"]);
+});
+
+test("a pending correction retains its finding across a revision and reload", async t => {
+    const h = await harness(t, { managed: true, planning: true, count: 3 });
+    await h.implement();
+    const failed = h.review();
+    failReview(failed, 2, "Portal permission mismatch");
+    await h.saveReview(failed);
+    await h.finish();
+    await h.emit("before_agent_start", { messageType: "user", prompt: injection });
+    h.task.requirements[0].checks.push("Verify updated access.");
+    await h.scriptPlan(h.task);
+    await h.finish();
+    assert.deepEqual(h.entries.at(-1).data.work.pending, ["1", "3"]);
+    await h.reload();
+    const step = await h.turn("Handoff: access verified");
+    assert.match(step.entries.at(-1).content, /Requirement #3.*Portal permission mismatch/s);
+});
+
+test("managed testing identity survives reload and changes on handoff", async t => {
+    const h = await harness(t, { managed: true, planning: true, count: 2 });
+    assert.equal((await h.emit("tool_call", { toolName: "odoo_test", input: {} })).block, true);
+    await h.finish();
+    const manifest = path.join(h.repo, "__manifest__.py");
+    const run = async () => {
+        writeFileSync(manifest, "{}");
+        let selection;
+        h.exec = (_cmd, args) => {
+            selection = JSON.parse(args.at(-3));
+            return { code: 0, stdout: "OK" };
+        };
+        await h.tools.odoo_test({ addons: [h.repo], mode: "run", selector: ":TestLoan.test_a" });
+        rmSync(manifest);
+        return selection.testing;
+    };
+    const first = await run();
+    assert.equal(first.directory, h.dir);
+    assert.deepEqual(first.addons, [h.repo]);
+    await h.reload();
+    assert.deepEqual(await run(), first);
+    await h.turn("Handoff: done");
+    assert.notEqual((await run()).assignment, first.assignment);
 });

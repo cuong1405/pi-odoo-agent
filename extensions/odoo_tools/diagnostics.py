@@ -2,12 +2,17 @@
 
 import re
 
-
 # The date and time are absent in some log formats.
 _RECORD = re.compile(
     r'^(?:\d{4}-\d\d-\d\d \S+ )?\d+ (DEBUG|INFO|TEST|WARNING|ERROR|CRITICAL|NOTSET|DEBUG_RPC\w*) '
 )
 _FRAME = re.compile(r'^  File "(.+)", line (\d+), in (.+)$')
+
+
+def executed(text, module):
+    starts = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: Starting (\w+\.\w+) \.\.\.', text)
+    skipped = re.findall(rf' odoo\.addons\.{module}\.tests\.\S+: skipped (\w+\.\w+) :', text)
+    return set(starts).difference(skipped), skipped
 
 
 def diagnostic(lines):
