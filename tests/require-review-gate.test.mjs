@@ -180,12 +180,12 @@ async function harness(t, {
         put(file, before.replace(oldText, newText));
         await h.emit("tool_result", { ...event, isError: false });
     };
-    h.scriptPlan = async (next, isError = false) => {
+    h.scriptPlan = async (next, isError = false, target = file) => {
         const script = path.join(root, "update_contract.mjs");
         put(script, 'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], process.argv[3]);');
         const event = { toolName: "bash", toolCallId: `script-${++call}`, input: { command: `node ${script}` } };
         assert.equal(await h.emit("tool_call", event), undefined);
-        execFileSync(process.execPath, [script, file, JSON.stringify(next)]);
+        execFileSync(process.execPath, [script, target, JSON.stringify(next)]);
         return h.emit("tool_result", { ...event, isError });
     };
     h.saveReview = async review => {
@@ -253,6 +253,8 @@ async function harness(t, {
     if (managed) {
         h.dir = path.join(root, "tasks", h.entries.at(-1).data.id);
         h.file = file = path.join(h.dir, "requirements.json");
+        h.draft = path.join(h.dir, "draft.json");
+        h.scriptRevision = next => h.scriptPlan(next, false, h.draft);
     }
     if (beforeContract) return h;
     assert.equal(await h.write(file, JSON.stringify(task)), undefined);
@@ -363,7 +365,9 @@ test("final disk contents win after Bash, including across reload", async t => {
     assert.equal(h.entries.at(-1).data.plan, undefined);
     assert.match((await h.finish()).entries.at(-1).content, /Bảng điểm/);
     const state = h.entries.at(-1).data;
-    assert.deepEqual(JSON.parse(readFileSync(path.join(h.dir, "revisions", state.plan.digest + ".json"))), updated);
+    assert.equal(state.plan.file, h.file);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), updated);
+    assert.equal(existsSync(path.join(h.dir, "revisions")), false);
     assert.match(await h.write(h.file, "{}"), /locked/);
 });
 
@@ -2451,6 +2455,44 @@ async function completedTask(t, count) {
     return h;
 }
 
+test("revision replaces the only contract after validation and survives reload", async t => {
+    const h = await completedTask(t, 2);
+    const before = readFileSync(h.file, "utf8");
+    assert.deepEqual(JSON.parse(readFileSync(h.draft)), h.task);
+    assert.match(await h.write(h.file, "{}"), /draft.json/);
+    await h.scriptPlan({ ...h.task, task: "unauthorized" });
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), JSON.parse(before));
+    await h.write(h.draft, "{");
+    assert.ok((await h.finish()).entries.at(-1).content.includes(h.draft));
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), JSON.parse(before));
+    h.task.requirements[1].description += " Revised.";
+    await h.scriptRevision(h.task);
+    await h.reload();
+    assert.match((await h.finish()).entries.at(-1).content, /Requirement #2/);
+    assert.equal(existsSync(h.draft), false);
+    assert.equal(existsSync(path.join(h.dir, "revisions")), false);
+    assert.deepEqual(JSON.parse(readFileSync(h.file)), h.task);
+    await h.reload();
+    assert.equal((await h.turn("Handoff: revised")).entries.at(-1).customType, "review-gate");
+});
+
+test("reload stops on a missing or changed contract even with an old snapshot", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    await h.finish();
+    const { digest } = h.entries.at(-1).data.plan;
+    mkdirSync(path.join(h.dir, "revisions"));
+    writeFileSync(path.join(h.dir, "revisions", digest + ".json"), JSON.stringify(h.task));
+    for (const content of [null, "{", JSON.stringify({ ...h.task, task: "different" })]) {
+        if (content === null) rmSync(h.file);
+        else writeFileSync(h.file, content);
+        await h.reload();
+        assert.match(h.notices.at(-1), /Cannot restore the accepted contract/);
+        assert.match(await h.write(h.file, "{}"), /Cannot restore/);
+        assert.equal(await h.turn("Handoff: must not advance"), undefined);
+        assert.equal(await h.finish(), undefined);
+    }
+});
+
 test("4DX revision queues eight changed IDs, retains progress and reviews all fifteen", async t => {
     const h = await completedTask(t, 15);
     const progress = path.join(h.dir, "progress.json");
@@ -2459,7 +2501,7 @@ test("4DX revision queues eight changed IDs, retains progress and reviews all fi
     for (const row of h.task.requirements) {
         if (changed.includes(row.id)) row.checks.push("Verify the new target for " + row.id);
     }
-    await h.scriptPlan(h.task);
+    await h.scriptRevision(h.task);
     await h.reload();
     assert.match((await h.finish()).entries.at(-1).content, /Requirement #2 /);
     assert.deepEqual(h.entries.at(-1).data.work.pending, changed);
@@ -2489,7 +2531,7 @@ test("revision retains unfinished IDs and respects additions, removals and new o
     two.priority = "should";
     three.scope[0].guidelines.push(testRule);
     h.task.requirements = [three, six, two, { ...four, id: "7" }, one, four];
-    await h.scriptPlan(h.task);
+    await h.scriptRevision(h.task);
     assert.match((await h.finish()).entries.at(-1).content, /Requirement #6 /);
     assert.deepEqual(h.entries.at(-1).data.work.pending, ["6", "2", "7", "1"]);
 });
@@ -2497,7 +2539,7 @@ test("revision retains unfinished IDs and respects additions, removals and new o
 test("guideline-only revision goes straight to independent review", async t => {
     const h = await completedTask(t, 2);
     h.task.requirements[0].scope[0].guidelines.push(testRule);
-    await h.scriptPlan(h.task);
+    await h.scriptRevision(h.task);
     assert.equal((await h.finish()).entries.at(-1).customType, "review-gate");
     assert.deepEqual(h.entries.at(-1).data.work.pending, []);
 });
@@ -2507,7 +2549,7 @@ test("changed Git baseline invalidates every completion", async t => {
     execFileSync("git", ["-C", h.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
         "commit", "--allow-empty", "-qm", "New baseline"]);
     h.task.base.commit = execFileSync("git", ["-C", h.repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    await h.scriptPlan(h.task);
+    await h.scriptRevision(h.task);
     await h.finish();
     assert.deepEqual(h.entries.at(-1).data.work.pending, ["1", "2", "3"]);
 });
@@ -2521,7 +2563,7 @@ test("a pending correction retains its finding across a revision and reload", as
     await h.finish();
     await h.emit("before_agent_start", { messageType: "user", prompt: injection });
     h.task.requirements[0].checks.push("Verify updated access.");
-    await h.scriptPlan(h.task);
+    await h.scriptRevision(h.task);
     await h.finish();
     assert.deepEqual(h.entries.at(-1).data.work.pending, ["1", "3"]);
     await h.reload();

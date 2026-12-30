@@ -360,7 +360,9 @@ Keep each task in its original Pi session. On reload, Pi restores the phase
 and pending queue from that session's history.
 Use `/resume` to reopen that session. Forks and clones cannot continue the
 parent contract. Use `/new` for a different task. Existing tasks keep their
-original directories. Leave `revisions/` intact.
+original directories. Pi checks `requirements.json` against the digest in
+session history on reload. A missing or mismatched accepted contract stops
+the workflow. Restore the accepted file before reloading.
 
 Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
@@ -388,8 +390,11 @@ the saved contract at settlement before starting the next phase. Queued
 messages take priority over dispatch. Interruptions leave planning active.
 Pi validates the final JSON, target repository, base commit, IDs, file scope
 and guideline sections. `PLAN_REJECTED` returns the error for automatic repair.
-Three consecutive identical failures pause planning. Acceptance snapshots
-the contract under `revisions/` and locks it until explicit revision.
+Three consecutive identical failures pause planning. The accepted
+`requirements.json` is the only contract. During revision, edit the temporary
+`draft.json` supplied by Pi. Rejection leaves the accepted file intact.
+Acceptance atomically replaces it with the validated draft. Pi keeps no
+historical contract files.
 
 When a revision passes validation, Pi matches requirements by ID. It queues
 unfinished, new and changed outcomes in the revised order. Changes to the

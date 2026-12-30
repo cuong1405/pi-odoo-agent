@@ -214,7 +214,12 @@ function parseTask(file: string): Task {
 function readPlan(file: string) {
   // A broken review must remain repairable without unlocking the planning fields.
   try {
+    if (managed(file)) checkFile(file);
     const data = JSON.parse(readFileSync(file, "utf8"));
+    if (managed(file)) {
+      if (data.review !== null || data.changes?.length !== 0) return;
+      return validateTask(data);
+    }
     return validateTask({ ...data, review: null });
   } catch {
     return undefined;
@@ -527,8 +532,9 @@ export default function (pi: ExtensionAPI) {
   // Existing tasks keep their original directory through completion.
   let id: string | undefined;
   let rejection: GateState["rejection"];
-  const draft = () => id ? taskFile(id, "requirements.json") : plan!.file;
-  const planningPrompt = () => planningRule + "\nEdit ONLY the current contract at " + draft();
+  const contract = () => id ? taskFile(id, "requirements.json") : plan!.file;
+  const draft = () => id && plan ? taskFile(id, "draft.json") : contract();
+  const planningPrompt = () => planningRule + "\nEdit ONLY the current contract draft at " + draft();
   const persist = () => {
     const state: GateState = {
       owner: sessionId, id, rejection, reviewing: reviewRequested, revisionAtRequest, reviewAtRequest,
@@ -546,7 +552,7 @@ export default function (pi: ExtensionAPI) {
 
   function newWorkspace(source?: string) {
     const next = sessionId;
-    mkdirSync(taskFile(next, "revisions"), { recursive: true, mode: 0o700 });
+    mkdirSync(path.join(TASKS, next), { recursive: true, mode: 0o700 });
     if (source && existsSync(source)) {
       checkFile(source);
       writeFileSync(taskFile(next, "requirements.json"), readFileSync(source), { mode: 0o600, flag: "wx" });
@@ -706,13 +712,24 @@ export default function (pi: ExtensionAPI) {
     work = structuredClone(saved?.work);
     planningActive = saved?.planning === true;
     dispatch = saved?.dispatch === true;
-    const restored = plan && readPlan(id ? taskFile(id, "revisions/" + plan.digest + ".json") : plan.file);
+    const restored = plan && readPlan(plan.file);
     acceptedPlan = restored && contractDigest(restored) === plan?.digest ? restored : undefined;
+    if (id && plan) {
+      try {
+        if (plan.file !== contract() || !acceptedPlan) throw new Error("Missing, invalid or changed contract. Restore the accepted file and reload.");
+        // A reload during revision keeps the unfinished draft.
+        if (planningActive && !existsSync(draft())) saveContract(draft(), acceptedPlan);
+      } catch (error) {
+        blocked = "Stop. Cannot restore the accepted contract at " + contract() + ": " + errorMessage(error);
+        ctx.ui?.notify?.(blocked, "error");
+        return;
+      }
+    }
     lastPlanRevision = plan && fileRevision(plan.file);
     // Upgrade an interrupted planning session without overwriting its log file.
     if (planningActive && !id) {
       newWorkspace(plan?.file);
-      if (plan) plan = { ...plan, file: draft() };
+      plan = undefined;
       acceptedPlan = undefined;
       work = undefined;
       dispatch = false;
@@ -739,6 +756,7 @@ export default function (pi: ExtensionAPI) {
         task = { status: "reopened", file: task.file, staleReviews: [task.reviewDigest] };
       }
       if (!plan && !id) newWorkspace();
+      if (id && plan && acceptedPlan) saveContract(draft(), acceptedPlan);
       rejection = undefined;
       planningActive = true;
       dispatch = false;
@@ -890,7 +908,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    if (blocked || !inTask() || planningActive) return;
+    if (blocked || !inTask()) return;
     if (id && plan && acceptedPlan && event.toolName === "bash" && fileRevision(plan.file) !== lastPlanRevision) {
       const current = readPlan(plan.file);
       if (!current || jsonDigest(current) !== jsonDigest(acceptedPlan)) {
@@ -899,6 +917,7 @@ export default function (pi: ExtensionAPI) {
       }
       lastPlanRevision = fileRevision(plan.file);
     }
+    if (planningActive) return;
     const target = inputPath(event.input as Record<string, unknown>);
     if (id && target && expand(target, ctx.cwd).startsWith(TASKS + path.sep)) return;
     if (plan && (id || fileRevision(plan.file) !== lastPlanRevision) && restoreFindings()) {
@@ -1040,10 +1059,11 @@ export default function (pi: ExtensionAPI) {
       if (event.continue || event.context.pendingMessages.length || last?.role !== "assistant" || last.stopReason !== "stop") return;
       const reply = last.content.map(part => part.type === "text" ? part.text : "").join("").trim();
       if (reply !== PLAN_READY) return;
-      const file = draft();
+      const file = contract();
+      const candidate = draft();
       try {
-        checkFile(file);
-        const current = validateTask(JSON.parse(readFileSync(file, "utf8")));
+        checkFile(candidate);
+        const current = validateTask(JSON.parse(readFileSync(candidate, "utf8")));
         checkPlanWrite(file, current, true);
         const root = addonRoot(current.addons, path.dirname(ODOO_SKILLS_DIR));
         if (git(root, ["cat-file", "-e", current.base.commit + "^{commit}"]) === undefined)
@@ -1051,13 +1071,10 @@ export default function (pi: ExtensionAPI) {
         validateGuidelines(current.requirements);
         if (id) {
           if (current.changes.length) throw new Error("Keep changes empty. Pi stores progress separately.");
-          const snapshot = taskFile(id, "revisions/" + contractDigest(current) + ".json");
-          if (!existsSync(snapshot)) saveContract(snapshot, current);
-          else if (jsonDigest(readPlan(snapshot) ?? {}) !== jsonDigest(current))
-            throw new Error("Damaged accepted snapshot " + snapshot);
           const history = taskFile(id, "progress.json");
           if (!existsSync(history)) saveContract(history, []);
           saveContract(reportFile(file), null);
+          if (candidate !== file) renameSync(candidate, file);
         }
         pinPlan(file, current);
         rejection = undefined;
@@ -1066,7 +1083,7 @@ export default function (pi: ExtensionAPI) {
         const count = rejection?.reason === reason ? rejection.count + 1 : 1;
         rejection = { reason, count };
         persist();
-        const content = "PLAN_REJECTED " + file + "\n" + reason;
+        const content = "PLAN_REJECTED " + candidate + "\n" + reason;
         if (count >= 3) {
           ctx.ui?.notify?.(content + "\nThree identical failures. Planning paused.", "warning");
           return;
@@ -1213,7 +1230,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("turn_end", (event, ctx) => {
-    if (planningActive || !inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
+    if (blocked || planningActive || !inTask() || task.status === "complete" || !plan || !work?.pending.length) return;
     const committed = feature.finish();
     if (committed && !dispatch) {
       work.committed = true;
