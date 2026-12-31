@@ -384,9 +384,14 @@ the workflow. Restore the accepted file before reloading.
 Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
 scope references, handoffs, technical choices and test methods as revisable.
-For each confirmed in-scope removal, add an acceptance check to the affected
-requirement naming the obsolete code or test and how to verify its absence.
-Listing the file in scope alone does not require its removal.
+Audit existing code and tests for each requested outcome, including unchanged
+files. Map every confirmed cleanup to a scoped file, applicable guidelines
+and an explicit Remove or Rewrite check. For example:
+
+> Remove the cron model and method assertions from `tests/test_structure.py`
+> in `test_reporting_menu_loads_evaluation_views`: `test_cron_definition`
+> already checks both. Verify that only the cron test checks this wiring and
+> that the reporting test still verifies menu access and available views.
 
 List canonical addon directories in one repository. The first selects the QA
 database. Other addons are read-only. Keep scratch files under `/tmp` outside

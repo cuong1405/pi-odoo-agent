@@ -282,8 +282,10 @@ test("planning survives steering, failed saves and reload until the contract is 
         const rendered = getCurrentSystemPrompt((await h.emit("context_with_system", { messages })).messages);
         assert.match(rendered, /^Odoo planning/);
         assert.match(rendered, /NEVER invent checks to cover code paths/);
-        assert.match(rendered, /dead code, duplicate logic or obsolete tests in scope, add an explicit removal acceptance check to the affected requirement/);
-        assert.match(rendered, /Name what must be absent and how to verify it/);
+        assert.match(rendered, /Audit existing code and tests for every requested outcome, including unchanged files/);
+        assert.match(rendered, /For each confirmed finding, add a Remove or Rewrite acceptance check to the affected requirement/);
+        assert.match(rendered, /Name the file and exact symbol, XML ID or assertion.*minimal compliant result/);
+        assert.match(rendered, /verify both the cleanup and the required behavior/);
         assert.match(rendered, /files to create, rewrite or delete, including tests/);
         assert.match(rendered, /ONLY the task requirements contract/);
         assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*call odoo_confirm_plan and end the turn/);
