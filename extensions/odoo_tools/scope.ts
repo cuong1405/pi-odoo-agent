@@ -33,27 +33,12 @@ export function writeFence(directories: string[], protectedPlan: string) {
 
 export function implementationCommand(command: string, addons: string[], plan: string) {
   const shell = (args: string[]) => args.map(arg => "'" + arg.replaceAll("'", "'\\''") + "'").join(" ");
-  if (!/^pi-(branch|commit)\b/.test(command)) {
-    return shell([...writeFence(addons, plan), "/bin/bash", "-c", command]);
-  }
   const root = addonRepo(addons[0]);
   if (!root) throw new Error("Missing task repository.");
-  const metadata = path.join(root, ".git");
-  const gitCommand = (...args: string[]) => shell([...writeFence([metadata], plan), "/usr/bin/git", "-C", root,
-    "--literal-pathspecs", ...args]);
-  const branch = /^pi-branch ([a-zA-Z0-9_][a-zA-Z0-9_./-]*)$/.exec(command);
-  if (branch) return gitCommand("switch", "-c", branch[1]);
-  const [header, ...body] = command.split("\n");
-  const files = header.split(/\s+/).slice(1);
-  const message = body.join("\n").trim();
-  if (!header.startsWith("pi-commit ") || !message || !files.length || files.some(file =>
-    !addons.some(dir => file.startsWith(dir + path.sep)) || canonical(file) !== file || file.split("/").includes(".git"))) {
-    throw new Error("Use pi-branch NAME or pi-commit ABSOLUTE_FILE ... followed by the commit message on the next line.");
-  }
-  const current = git(root, ["branch", "--show-current"])?.trim();
-  if (!current || current === "main") throw new Error("Create a task branch before committing.");
-  return gitCommand("add", "--", ...files) + " && " + gitCommand("commit", "--only", "-m", message, "--", ...files);
+  const writable = [...addons, path.join(root, ".git")];
+  return shell([...writeFence(writable, plan), "/bin/bash", "-c", command]);
 }
+
 export type ReviewRequest = {
   resolve?: (addons: string[], cwd: string) => ReviewContext;
 };

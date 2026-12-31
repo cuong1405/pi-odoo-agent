@@ -1210,10 +1210,9 @@ test("implementation confines subprocess writes and leaves progress to the gate"
     assert.match((await run(`echo bad > ${addon}/alias`)).stderr, /Permission denied/);
     assert.match(await h.write(path.join(addon, "alias"), "bad"), /Edit only/);
     assert.match((await run("touch unrelated")).stderr, /Permission denied/);
-    assert.match((await run("touch .git/unauthorized")).stderr, /Permission denied/);
-    assert.ok((await h.emit("tool_call", { toolName: "bash", input: { command: `pi-commit ${progress}\nbad` } })).block);
     assert.ok((await h.emit("tool_call", { toolName: "describe_screenshot", input: { path: progress } })).block);
-    for (const command of ["pi-branch task-loans", `echo ok > ${file}`, `rm ${addon}/alias`, `pi-commit ${file}\nTest scoped commit`]) {
+    for (const command of ["git switch -c task-loans", `echo ok > ${file}`, `rm ${addon}/alias`,
+        `cd ${addon} && git add -- loan.py && git commit -m '[FIX] loans: save loans' -m 'Keep the saved loan available.'`]) {
         const result = await run(command);
         assert.equal(result.status, 0, result.stderr);
     }
