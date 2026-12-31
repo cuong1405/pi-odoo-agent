@@ -8,14 +8,12 @@ function lines(file: string) {
   return readFileSync(path.join(skills, file), "utf8").trimEnd().split(/\r?\n/);
 }
 
-export const PLAN_READY = "PLAN_READY";
-
 export const planningRule = [
   "Planning only. Write or revise ONLY the task requirements contract. NEVER implement, test, upgrade, commit or review.",
   "Need clarification? Ask the user and STOP. Blocked? Report the blocker and STOP.",
   "PLAN_REJECTED → fix the draft and retry.",
   "Reread the saved contract. Verify EVERY requested change. Fix omissions.",
-  `Only when complete, reply with exactly ${PLAN_READY} and STOP.`,
+  "Only when complete, call odoo_confirm_plan and end the turn.",
 ].join("\n");
 
 export function planningGuidelines() {

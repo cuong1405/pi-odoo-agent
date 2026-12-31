@@ -395,7 +395,9 @@ Hand off without edits when the scoped implementation already complies.
 Planning stays active across contract saves, tool calls and compaction.
 Ask for missing information and wait. A question leaves planning active,
 even after saving a draft. After all edits, reread the contract and verify
-the requested changes. Reply with exactly `PLAN_READY` to finish. Pi checks
+the requested changes. Call `odoo_confirm_plan` when complete and end the turn.
+Pi ignores the wording of the reply. Confirmation applies only to that
+revision and is cleared by steering, reload or interruption. Pi checks
 the saved contract at settlement before starting the next phase. Queued
 messages take priority over dispatch. Interruptions leave planning active.
 Pi validates the final JSON, target repository, base commit, IDs, file scope

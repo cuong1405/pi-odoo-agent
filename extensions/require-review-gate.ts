@@ -1,3 +1,4 @@
+import { Type } from "typebox";
 /** Require a fresh odoo-review verdict for every business requirement. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
 import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
-import { PLAN_READY, assignmentGuidelines, planningGuidelines, planningRule, taskTools, validateGuidelines } from "./odoo_tools/guidelines.ts";
+import { assignmentGuidelines, planningGuidelines, planningRule, taskTools, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
 const MAX_VERIFICATIONS = 3;
@@ -544,6 +545,7 @@ export default function (pi: ExtensionAPI) {
   let acceptedPlan: Task | undefined;
   let lastPlanRevision: string | undefined;
   let planningActive = false;
+  let confirmation: { revision?: string } | undefined;
   const plannedWrites = new Map<string, { file: string; digest: string }>();
 
   let sessionId: string;
@@ -697,6 +699,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   const restore = (ctx: ExtensionContext) => {
+    confirmation = undefined;
     seq = lastEdit = 0;
     requirementsTouched = false;
     editedDirs.clear();
@@ -761,6 +764,7 @@ export default function (pi: ExtensionAPI) {
   const { active: inTask } = trackTask(pi, {
     reset: restore,
     user(planning) {
+      confirmation = undefined;
       if (blocked) return;
       if (planningActive) return;
       if (work && (planning || stalledReported)) delete work.failureCounts;
@@ -782,6 +786,17 @@ export default function (pi: ExtensionAPI) {
       planningActive = true;
       dispatch = false;
       persist();
+    },
+  });
+
+  pi.registerTool({
+    name: "odoo_confirm_plan", label: "Confirm requirements", exposure: "direct", executionMode: "sequential",
+    description: "Confirm the current draft for validation at turn end. Use only after resolving all questions.",
+    parameters: Type.Object({}),
+    async execute() {
+      if (!inTask() || !planningActive || blocked) throw new Error("Requires active planning.");
+      confirmation = { revision: fileRevision(draft()) };
+      return { content: [{ type: "text", text: "End this turn. Pi will validate the draft." }], details: {} };
     },
   });
 
@@ -816,7 +831,8 @@ export default function (pi: ExtensionAPI) {
     const prompt = blocked && inTask() ? blocked : reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
       : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
     const phase = reviewing ? "review" : implementing() ? "implementation" : inTask() && planningActive ? "planning" : undefined;
-    const hidden = (name: string) => (!reviewing && name === "odoo_verify") ||
+    const hidden = (name: string) => (phase !== "planning" && name === "odoo_confirm_plan") ||
+      (!reviewing && name === "odoo_verify") ||
       (phase && name === "odoo_test") ||
       (phase === "implementation" && name !== "odoo_source" && !!implementationBlock(name));
     const available = new Set<string>();
@@ -1109,15 +1125,14 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_before_settle", async (event, ctx) => {
     if (blocked || !inTask() || task.status === "complete") return undefined;
     if (planningActive) {
-      if (event.outcome !== "completed" || ctx.signal?.aborted) return;
-      // Questions also end successfully. Only a standalone final signal releases the plan.
-      const last = event.context.contextMessages.at(-1);
-      if (event.continue || event.context.pendingMessages.length || last?.role !== "assistant" || last.stopReason !== "stop") return;
-      const reply = last.content.map(part => part.type === "text" ? part.text : "").join("").trim();
-      if (reply !== PLAN_READY) return;
+      const confirmed = confirmation;
+      confirmation = undefined;
+      if (!confirmed || event.outcome !== "completed" || ctx.signal?.aborted ||
+          event.continue || event.context.pendingMessages.length) return;
       const file = contract();
       const candidate = draft();
       try {
+        if (confirmed.revision !== fileRevision(candidate)) throw new Error("Draft changed after confirmation.");
         checkFile(candidate);
         const current = validateTask(JSON.parse(readFileSync(candidate, "utf8")));
         checkPlanWrite(file, current, true);
@@ -1145,7 +1160,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         return { entries: [...event.entries, { type: "custom_message" as const, customType: "task-resume",
-          content: content + "\nRepair the draft. Reread it. Reply exactly PLAN_READY.", display: true }], continue: true };
+          content: content + "\nRepair the draft, reread it and call odoo_confirm_plan.", display: true }], continue: true };
       }
       if (work?.pending.length) return assign(event.entries);
       dispatch = false;

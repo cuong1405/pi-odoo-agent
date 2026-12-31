@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { ai, agent, injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
+import { ai, agent, typebox, injection, withTaskScope, toolsSource, validateToolArguments } from "./task-scope.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const schema = readFileSync(path.join(project, "skills/odoo-task-requirements/requirements.schema.json"), "utf8");
@@ -25,7 +25,7 @@ const source = withTaskScope(stripTypeScriptTypes(readFileSync(extensionUrl, "ut
             },
         });
     `)
-    .replace('import { Type } from "typebox";', 'const Type = new Proxy({}, {get: () => () => ({})});')
+    .replace('"typebox"', JSON.stringify(typebox))
     .replaceAll("import.meta.url", JSON.stringify(extensionUrl.href));
 const architecture = "odoo-guidelines/guidelines/architecture.md#put-code-in-the-module-that-owns-its-concern";
 const pythonRules = [
@@ -202,7 +202,10 @@ async function harness(t, {
             content: [{ type: "text", text: fail ? "Read failed" : readFileSync(target, "utf8") }],
         });
     };
-    h.finish = async (outcome = "completed", reply = "PLAN_READY", pendingMessages = []) => {
+    h.finish = async (outcome = "completed", reply, pendingMessages = []) => {
+        if (reply === undefined && h.entries.findLast(e => e.customType === "review-gate-state")?.data.planning)
+            await h.tools.odoo_confirm_plan({});
+        reply ??= "Done.";
         const assistant = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: reply }] };
         const context = { contextMessages: [assistant], pendingMessages };
         const decision = await h.emit("agent_before_settle", { outcome, entries: [], context });
@@ -220,6 +223,8 @@ async function harness(t, {
     };
     h.reload = async (resume = true) => {
         delete h.verify;
+        h.tools = {};
+        h.definitions = {};
         load();
         await h.emit("session_start");
         if (resume) await h.emit("before_agent_start", { messageType: "custom", message: { customType: "review-gate" } });
@@ -280,7 +285,7 @@ test("planning survives steering, failed saves and reload until the contract is 
         assert.match(rendered, /obsolete business logic and tests/);
         assert.match(rendered, /files to create, rewrite or delete, including tests/);
         assert.match(rendered, /ONLY the task requirements contract/);
-        assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*exactly PLAN_READY and STOP/);
+        assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*call odoo_confirm_plan and end the turn/);
         assert.equal(rendered.match(/\| Guideline \| Read it when/g).length, 2);
         assert.ok(rendered.indexOf("odoo-web-guidelines/SKILL.md") < rendered.indexOf("AGENTS.md workspace"));
         assert.doesNotMatch(rendered, /Routes are methods/);
@@ -332,7 +337,7 @@ test("planning accepts multiple edits and dispatches only the final scope at set
     assert.equal(await h.editPlan(pythonRules[2], controllerRule), undefined);
     assert.equal(await h.turn("Plan ready"), undefined);
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /Planning only[\s\S]*exactly PLAN_READY and STOP/);
+    assert.match(h.messages.at(-1).content, /Planning only[\s\S]*call odoo_confirm_plan and end the turn/);
     assert.equal(await h.finish("aborted"), undefined);
     await h.reload();
     assert.equal(await h.turn("", [{}]), undefined);
@@ -345,19 +350,36 @@ test("planning accepts multiple edits and dispatches only the final scope at set
 
 test("clarifications after a valid save keep planning active until explicit completion", async t => {
     const h = await harness(t, { managed: true, planning: true });
-    for (const reply of ["Which roles can edit?", "Please confirm the roles.", "PLAN_READY\nOne more question", ""]) {
+    for (const reply of ["Which roles can edit?", "Please confirm the roles.", "The draft is ready.", ""]) {
         assert.equal(await h.finish("completed", reply), undefined);
     }
     const answer = { role: "user", content: "Only managers" };
-    assert.equal(await h.finish("completed", "PLAN_READY", [answer]), undefined);
+    await h.tools.odoo_confirm_plan({});
+    assert.equal(await h.finish("completed", "Done.", [answer]), undefined);
+    assert.equal(await h.finish("completed", "Done."), undefined);
     await h.reload(false);
     await h.emit("before_agent_start", { messageType: "user", prompt: answer.content });
     const prompt = await h.emit("context_with_system", { messages: [] });
     assert.match(prompt.messages[0].sections.odoo_assignment, /Ask the user and STOP/);
     assert.match(await h.write(path.join(h.repo, "models/loan.py"), "pass"), /Planning only/);
     assert.equal(await h.editPlan("Portal users cannot edit", "Only managers can edit"), undefined);
-    const step = await h.finish("completed", "PLAN_READY");
+    await h.tools.odoo_confirm_plan({});
+    const step = await h.finish("completed", "Contract verified.");
     assert.match(step.entries[1].content, /Only managers can edit/);
+});
+
+test("confirmation is bound to one turn and one draft revision", async t => {
+    const h = await harness(t, { managed: true, planning: true });
+    await h.tools.odoo_confirm_plan({});
+    await h.editPlan("Portal users cannot edit", "Only managers can edit");
+    const retry = await h.finish("completed", "");
+    assert.match(retry.entries.at(-1).content, /Draft changed after confirmation/);
+    await h.tools.odoo_confirm_plan({});
+    assert.equal(await h.finish("aborted", ""), undefined);
+    assert.equal(await h.finish("completed", "Done."), undefined);
+    await h.tools.odoo_confirm_plan({});
+    assert.match((await h.finish("completed", "")).entries[1].content, /Only managers can edit/);
+    await assert.rejects(h.tools.odoo_confirm_plan({}), /Requires active planning/);
 });
 
 test("final disk contents win after Bash, including across reload", async t => {
@@ -2398,7 +2420,8 @@ test("one contract per Pi session, including after tree navigation and forks", a
     await h.reload(false);
     await plan();
     assert.match(await h.write(h.file, "{}"), /another Pi session/);
-    assert.equal(await h.finish(), undefined);
+    await assert.rejects(h.tools.odoo_confirm_plan({}), /Requires active planning/);
+    assert.equal(await h.finish("completed", ""), undefined);
     assert.equal(h.entries.length, count);
     assert.equal(readFileSync(h.file, "utf8"), original);
     h.entries.length = 0;
