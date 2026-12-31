@@ -23,6 +23,7 @@
         }
       ],
       "checks": [
+        "Rewrite LibraryLoan.write in models/library_loan.py: replace the portal guard that checks only the first loan with one check over the recordset before writing. Verify a portal write mixing an editable draft and a confirmed loan is denied without changing either loan.",
         "As a portal user, edit the due date on an editable draft loan and verify the new date is saved.",
         "After confirmation, the same user tries to change the due date again and is denied.",
         "Read the confirmed loan again and verify the previously saved due date is unchanged."

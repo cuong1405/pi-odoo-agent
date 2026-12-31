@@ -281,13 +281,14 @@ test("planning survives steering, failed saves and reload until the contract is 
         const messages = [{ role: "system", timestamp: 1, content: "", sections: { project_context: "AGENTS.md workspace" } }];
         const rendered = getCurrentSystemPrompt((await h.emit("context_with_system", { messages })).messages);
         assert.match(rendered, /^Odoo planning/);
-        assert.match(rendered, /NEVER invent checks to cover code paths/);
-        assert.match(rendered, /Audit existing code and tests for every requested outcome, including unchanged files/);
-        assert.match(rendered, /For each confirmed finding, add a Remove or Rewrite acceptance check to the affected requirement/);
-        assert.match(rendered, /Name the file and exact symbol, XML ID or assertion.*minimal compliant result/);
-        assert.match(rendered, /verify both the cleanup and the required behavior/);
-        assert.match(rendered, /files to create, rewrite or delete, including tests/);
-        assert.match(rendered, /ONLY the task requirements contract/);
+        const rules = rendered.split("odoo-guidelines/SKILL.md")[0];
+        assert.match(rules, /Edit ONLY the contract draft/);
+        assert.match(rules, /Every plan and revision: audit every requirement, including completed ones.*unchanged code and tests/);
+        assert.match(rules, /NEVER invent behavior or target coverage/);
+        assert.match(rules, /file and exact symbol, XML ID or assertion/);
+        assert.match(rules, /Remove: .*dead code.*overlapping tests\.\nRewrite: .*smallest compliant replacement\.\nAdd: .*minimum addition/);
+        assert.match(rules, /verify removal and retained behavior/);
+        assert.match(rules, /Draft: \/.*json/);
         assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*call odoo_confirm_plan and end the turn/);
         assert.equal(rendered.match(/\| Guideline \| Read it when/g).length, 2);
         assert.ok(rendered.indexOf("odoo-web-guidelines/SKILL.md") < rendered.indexOf("AGENTS.md workspace"));
@@ -340,7 +341,7 @@ test("planning accepts multiple edits and dispatches only the final scope at set
     assert.equal(await h.editPlan(pythonRules[2], controllerRule), undefined);
     assert.equal(await h.turn("Plan ready"), undefined);
     await h.emit("session_compact");
-    assert.match(h.messages.at(-1).content, /Planning only[\s\S]*call odoo_confirm_plan and end the turn/);
+    assert.match(h.messages.at(-1).content, /Odoo planning only[\s\S]*call odoo_confirm_plan and end the turn/);
     assert.equal(await h.finish("aborted"), undefined);
     await h.reload();
     assert.equal(await h.turn("", [{}]), undefined);
@@ -364,7 +365,7 @@ test("clarifications after a valid save keep planning active until explicit comp
     await h.emit("before_agent_start", { messageType: "user", prompt: answer.content });
     const prompt = await h.emit("context_with_system", { messages: [] });
     assert.match(prompt.messages[0].sections.odoo_assignment, /Ask the user and STOP/);
-    assert.match(await h.write(path.join(h.repo, "models/loan.py"), "pass"), /Planning only/);
+    assert.match(await h.write(path.join(h.repo, "models/loan.py"), "pass"), /Odoo planning only/);
     assert.equal(await h.editPlan("Portal users cannot edit", "Only managers can edit"), undefined);
     await h.tools.odoo_confirm_plan({});
     const step = await h.finish("completed", "Contract verified.");
@@ -952,7 +953,7 @@ test("an injected edit can revise commitments once and cannot switch the target"
     await h.write(h.file, JSON.stringify(h.task));
     assert.equal(digest(), before);
     await h.emit("message_start", { message: { role: "user", content: "Change the portal check" } });
-    assert.match(await h.write(path.join(h.repo, "hooks.py"), "pass"), /Planning only/);
+    assert.match(await h.write(path.join(h.repo, "hooks.py"), "pass"), /Odoo planning only/);
     const revised = structuredClone(h.task);
     revised.requirements[0].description = "Show the refusal to the portal user.";
     assert.equal(await h.editPlan(h.task.requirements[0].description, revised.requirements[0].description), undefined);
@@ -2011,6 +2012,7 @@ test("reloading a compacted task does not block contract writes", async t => {
 test("assignment formats business fields and omits unrelated or empty sections", async t => {
     const h = await harness(t, { planning: true, count: 2, configureTask(task) {
         task.requirements[1].source = "Original planning context.";
+        task.requirements[1].checks = ["Verify the confirmed loan form is read-only for portal users."];
         task.requirements[1].scope = [{ area: "views/form.xml", guidelines: [architecture, pythonRules[0], viewRule] }];
     } });
     const first = (await h.finish()).entries[1].content;

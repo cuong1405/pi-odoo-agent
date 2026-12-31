@@ -9,14 +9,22 @@ function lines(file: string) {
 }
 
 export const planningRule = [
-  "Planning only. Write or revise ONLY the task requirements contract. NEVER implement, test, upgrade, commit or review.",
-  "Need clarification? Ask the user and STOP. Blocked? Report the blocker and STOP.",
+  "Odoo planning only. Edit ONLY the contract draft. NEVER implement, test, upgrade, commit or review.",
+  "Preserve approved business behavior, not existing designs. Prefer native Odoo. Replace flawed logic; NEVER layer patches. Leave minimal code alone.",
+  "Every plan and revision: audit every requirement, including completed ones, and all declared addon files, including unchanged code and tests, unless the user narrows scope. Check callers and guidelines.",
+  "Write each requirement's checks now: state → action → observable result. NEVER invent behavior or target coverage.",
+  "For each necessary change, name the file and exact symbol, XML ID or assertion. Explain why. Write explicit checks:",
+  "Remove: identify exactly what must disappear. Eliminate dead code, redundant overrides, duplicate paths, obsolete hooks, registrations and overlapping tests.",
+  "Rewrite: name what must disappear and its smallest compliant replacement.",
+  "Add: name the missing behavior and minimum addition. Test only distinct outcomes.",
+  "Specify how to verify removal and retained behavior. Map every changed file to matching guideline sections.",
+  "Unclear? Ask the user and STOP. Blocked? Report the blocker and STOP.",
   "PLAN_REJECTED → fix the draft and retry.",
   "Reread the saved contract. Verify EVERY requested change. Fix omissions.",
   "Only when complete, call odoo_confirm_plan and end the turn.",
 ].join("\n");
 
-export function planningGuidelines() {
+export function planningGuidelines(draft?: string) {
   const tables = ["odoo-guidelines", "odoo-web-guidelines"].map(name => {
     const file = name + "/SKILL.md";
     const rows = lines(file);
@@ -27,14 +35,8 @@ export function planningGuidelines() {
     return file + "\n" + rows.slice(start, end).join("\n");
   });
   return [
-    "Odoo planning. Define acceptance checks and map each outcome to files and guidelines. Do not implement.",
     planningRule,
-    "ONLY user requirements and approved clarifications define business behavior. NEVER invent checks to cover code paths.",
-    "Audit existing code and tests for every requested outcome, including unchanged files. Compare with native Odoo, callers and applicable guidelines. Identify dead code, redundant overrides, duplicate logic, unnecessary fallbacks, guideline violations and overlapping or obsolete tests.",
-    "For each confirmed finding, add a Remove or Rewrite acceptance check to the affected requirement. Name the file and exact symbol, XML ID or assertion, explain why, and specify the minimal compliant result. State how to verify both the cleanup and the required behavior. A file list or ‘remove dead code’ is not a check.",
-    "Map each outcome to ALL files to create, rewrite or delete, including tests and new addons. One scope entry per file.",
-    "area → addon-relative path. Multiple addons → prefix with the addon name.",
-    "guidelines → read and cite ONLY sections matching this file and outcome under ‘Read it when’. Use <skill>/guidelines/<file>.md#<anchor>. No mandatory defaults.",
+    ...(draft ? ["Draft: " + draft] : []),
     ...tables,
   ].join("\n\n");
 }

@@ -382,8 +382,12 @@ Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
 scope references, handoffs, technical choices and test methods as revisable.
 Audit existing code and tests for each requested outcome, including unchanged
-files. Map every confirmed cleanup to a scoped file, applicable guidelines
-and an explicit Remove or Rewrite check. For example:
+files and previously completed outcomes on revisions. For every requirement,
+keep observable business checks and map each necessary change to a scoped
+file, applicable guidelines and an explicit acceptance check. Remove names
+what disappears and why; Rewrite also names its minimal replacement; Add
+identifies a behavior gap and the smallest addition needed. Include how to
+verify each result. Omit inapplicable categories. For example:
 
 > Remove the cron model and method assertions from `tests/test_structure.py`
 > in `test_reporting_menu_loads_evaluation_views`: `test_cron_definition`

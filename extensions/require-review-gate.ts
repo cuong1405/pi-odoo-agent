@@ -827,7 +827,7 @@ export default function (pi: ExtensionAPI) {
     }
     const reviewing = inReview();
     const prompt = blocked && inTask() ? blocked : reviewing ? reviewInstructions(reviewBlockers().length === 0, id ? plan?.file : undefined)
-      : inTask() && planningActive ? planningGuidelines() + "\nEdit ONLY this draft: " + draft() : cached?.text;
+      : inTask() && planningActive ? planningGuidelines(draft()) : cached?.text;
     const phase = reviewing ? "review" : implementing() ? "implementation" : inTask() && planningActive ? "planning" : undefined;
     const hidden = (name: string) => (phase !== "planning" && name === "odoo_confirm_plan") ||
       (!reviewing && name === "odoo_verify") ||
