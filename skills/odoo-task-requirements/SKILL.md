@@ -7,7 +7,7 @@ description: Plan or revise a managed Odoo task only on user request.
 2. Inspect read-only. Never change addons, Git, databases or services.
 3. Pin base branch and commit. List absolute canonical addon paths in one repo. First addon selects QA database.
 4. One outcome per ID, dependencies first. MUST for requirements. SHOULD for preferences. Quote user or cite `implied: <reason>`.
-5. Preserve every constraint. Write checks as state, action, observable result. Exclude designs, APIs and test methods.
+5. Preserve every constraint. Write business checks as state, action, observable result without prescribing a design. Write removal checks naming the obsolete code or test and how to verify its absence.
 6. Fill each scope entry using the planning prompt and its two indexes.
 7. Keep changes empty and review null. Pi stores progress and reviews separately. On revision preserve IDs. Change only requested commitments.
 8. Use the absolute draft path in the system prompt. Follow the planning prompt to finish.

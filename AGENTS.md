@@ -1,12 +1,16 @@
 # Odoo 20.0
 
+## MANAGED TASKS
+
+- Prefer native Odoo behavior and minimal code. Keep only what the contract, verified dependencies, security, data integrity or upgrade compatibility require. Leave out-of-scope behavior untouched.
+- Judge tests by distinct acceptance behaviors, never line or branch coverage.
+
 ## SOURCE AND DEBUGGING
 
 - After compaction, recheck the contract, assignment, handoff, Git, source and logs.
 - Check Community first. Search `/home/ubuntu/src/odoo/community/odoo/` and `/home/ubuntu/src/odoo/community/addons/`. Trace definitions, callers and overrides across ALL configured addon roots. Cite absolute file paths and symbols.
 - NEVER invent APIs, historical IDs, migration states or fixtures. Verify against source, Git history and runtime evidence.
 - Evidence survives reloads. Only changes to tested behavior, assertions, fixtures or relevant environment invalidate it.
-- Managed implementation → write tests. Leave test execution and upgrade verification to managed review.
 - Verify upgrades ONLY when upgrade behavior changed or required upgrade evidence is missing.
 
 ### FAILURE → STOP EDITING. DO THESE STEPS IN ORDER.

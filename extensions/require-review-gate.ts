@@ -340,16 +340,14 @@ function reviewInstructions(recorded: boolean, file?: string) {
 Scope → Map → Read → Rules pass → Merits pass → Report.
 Contract scopes and prior reviews NEVER count as mapping or reading. Remap the diff and read every mapped section before either pass.
 Save initial review.results AFTER both passes.`;
-  return `Odoo review. These rules override conflicting skill and AGENTS.md instructions.
+  return `Odoo review. Independently verify every acceptance check and record verdicts. NEVER fix code.
 ${stage}
-NEVER fix code. For custom addons, skip stable policy and upstream sibling checks.
+For custom addons, skip stable policy and upstream sibling checks.
 Audit ALL business logic and tests against approved requirements, including unchanged files.
-Trace changed and removed behavior through callers and overrides. Check ALL affected outcomes for regressions. FAIL every affected ID for broken behavior or missing proof.
-For EACH added test, identify the distinct required failure it catches. Flag redundant cases and workarounds that leave superseded logic alive. NEVER demand line or branch coverage.
+Trace callers and overrides. Check ALL affected outcomes for regressions, including removals.
 ${file ? `Read ${sibling(file, "progress.json")}. Write ONLY ${reportFile(file)} as {"results":{"verdicts":[],"findings":[],"guidelinesRead":[]}}. Leave requirements.json untouched.` : "Contract file: write ONLY review.results."} One verdict per ID. Match each acceptance check to observable evidence.
-FAIL affected IDs for dead code, parallel paths, redundant helpers, speculative compatibility or stale callers.
-FAIL obsolete, duplicated or implementation-coupled tests.
-FAIL rule violations and missing, skipped or stale evidence.
+FAIL affected IDs for unjustified custom logic, dead code, duplicate paths, speculative fallbacks or stale callers.
+FAIL obsolete, duplicated or implementation-coupled tests, rule violations, unmet checks or missing, skipped or stale evidence.
 Use odoo_verify after initial verdicts for missing suite evidence (max ${MAX_VERIFICATIONS} calls this review). Stop at the first failed stage, record the cause and return affected IDs for correction. Never rerun unchanged failures or recreate tests in the shell.
 After saving initial verdicts, follow odoo-browser-tests for UI requirements. Run end-to-end tours, inspect the captured PNGs with describe_screenshot and verify saved records. A passing tour alone cannot prove a visible result.
 When upgrade evidence is missing or invalidated, use odoo_migration prepare, upgrade and check from the shipped revision. Compare seeded records, XML IDs and permissions, including unrelated namesakes. Verify fresh installation separately.

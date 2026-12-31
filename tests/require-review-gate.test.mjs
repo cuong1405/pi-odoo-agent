@@ -282,7 +282,8 @@ test("planning survives steering, failed saves and reload until the contract is 
         const rendered = getCurrentSystemPrompt((await h.emit("context_with_system", { messages })).messages);
         assert.match(rendered, /^Odoo planning/);
         assert.match(rendered, /NEVER invent checks to cover code paths/);
-        assert.match(rendered, /obsolete business logic and tests/);
+        assert.match(rendered, /dead code, duplicate logic or obsolete tests in scope, add an explicit removal acceptance check to the affected requirement/);
+        assert.match(rendered, /Name what must be absent and how to verify it/);
         assert.match(rendered, /files to create, rewrite or delete, including tests/);
         assert.match(rendered, /ONLY the task requirements contract/);
         assert.match(rendered, /NEVER implement[\s\S]*Reread the saved contract[\s\S]*call odoo_confirm_plan and end the turn/);
@@ -424,7 +425,8 @@ test("review requires independent mapping before recording verdicts and allows o
     assert.ok(review.messages[0].sections.odoo_assignment.includes(reviewText));
     assert.doesNotMatch(review.messages[0].sections.odoo_assignment, /old tables|\| Guideline \| Read it when/);
     const instructions = review.messages[0].sections.odoo_assignment;
-    assert.match(instructions, /NEVER fix code.*skip stable policy and upstream sibling checks/);
+    assert.match(instructions, /^Odoo review\..*NEVER fix code/);
+    assert.match(instructions, /skip stable policy and upstream sibling checks/);
     assert.match(instructions, /Scope → Map → Read → Rules pass → Merits pass → Report/);
     assert.match(instructions, /Contract scopes and prior reviews NEVER count/);
     assert.match(instructions, /AFTER both passes/);
@@ -2278,6 +2280,13 @@ test("managed prompts replace Pi defaults and project the phase tools across rel
     assert.equal(await read(), undefined);
     await h.turn("Handoff: portal edit denied");
     const review = await projectPhase();
+    for (const { prompt, sections } of [planning, impl, review]) {
+        assert.match(sections.project_context, /Keep only what the contract/);
+        assert.doesNotMatch(sections.odoo_assignment, /Keep only what the contract/);
+        assert.equal(prompt.match(/Keep only what the contract/g)?.length, 1);
+        assert.match(prompt, /Judge tests by distinct acceptance behaviors, never line or branch coverage/);
+        assert.doesNotMatch(prompt, /Preserve unrelated behavior/i);
+    }
     assert.ok(review.prompt.includes(reviewText));
     assert.match(review.prompt, /odoo_verify .*After saving initial verdicts/);
     assert.match(review.prompt, /odoo_module .*QA installation/);
@@ -2363,9 +2372,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const first = await project(input);
     const rendered = getCurrentSystemPrompt(first);
     assert.match(rendered, /^Odoo implementation/);
-    assert.match(rendered, /Update affected callers.*Delete dead code, duplicate paths and unnecessary fallbacks/);
-    assert.match(rendered, /Merge overlapping cases and remove obsolete tests/);
-    assert.match(rendered, /Read dependencies outside scope only as needed/);
+    assert.match(rendered, /Update callers.*Delete dead code, duplicate paths and speculative fallbacks/);
+    assert.match(rendered, /Merge overlapping tests and delete obsolete ones/);
     assert.match(rendered, /report Blocked with the affected check and missing area/);
     assert.match(rendered, /hand off without changes if already compliant/);
     assert.ok(rendered.indexOf("Routes are methods") >= 0);
@@ -2379,8 +2387,8 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     const next = await project(first);
     assert.ok(getCurrentSystemPrompt(next).includes(viewRule));
     for (const prompt of [rendered, getCurrentSystemPrompt(next)]) {
-        assert.match(prompt, /^Odoo implementation.*Rewrite only the assigned behavior in the listed areas.*simplest design.*every acceptance check.*strictly follows the Odoo guidelines/);
-        assert.match(prompt, /Write focused tests.*Leave test execution and upgrade verification to managed review[\s\S]*simple odoo_shell probes/);
+        assert.match(prompt, /^Odoo implementation.*Edit only the assigned behavior in the listed areas.*every acceptance check with minimal code.*Follow the Odoo guidelines/);
+        assert.match(prompt, /Test distinct required behaviors.*Leave test execution and upgrade verification to managed review/);
         assert.doesNotMatch(prompt, /last resort|isolated test inside|Review owns test execution|hidden tests|odoo_test|odoo_verify|Extend existing tests first/i);
     }
     assert.doesNotMatch(getCurrentSystemPrompt(next), /## Record conventions|architecture.md/);
@@ -2394,8 +2402,7 @@ test("assigned rules lead the rendered prompt and rotate across handoff, reload 
     assert.match(prompt, /Match each acceptance check to observable evidence/);
     assert.match(prompt, /After saving initial verdicts, follow odoo-browser-tests.*describe_screenshot.*verify saved records/);
     assert.match(prompt, /odoo_migration prepare, upgrade and check from the shipped revision/);
-    assert.match(prompt, /NEVER demand line or branch coverage/);
-    assert.match(prompt, /FAIL affected IDs for dead code/);
+    assert.match(prompt, /FAIL affected IDs for unjustified custom logic, dead code/);
     assert.match(prompt, /FAIL obsolete, duplicated or implementation-coupled tests/);
     assert.ok(prompt.includes(reviewText));
     assert.ok(prompt.indexOf(reviewText) < prompt.indexOf("AGENTS.md workspace"));

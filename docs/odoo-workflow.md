@@ -373,6 +373,9 @@ the workflow. Restore the accepted file before reloading.
 Business outcomes and
 workspace rules govern decisions. Keep acceptance checks observable. Treat
 scope references, handoffs, technical choices and test methods as revisable.
+For each confirmed in-scope removal, add an acceptance check to the affected
+requirement naming the obsolete code or test and how to verify its absence.
+Listing the file in scope alone does not require its removal.
 
 List canonical addon directories in one repository. The first selects the QA
 database. Other addons are read-only. Keep scratch files under `/tmp` outside
@@ -380,9 +383,13 @@ Git checkouts.
 
 ### One outcome per context
 
-Use the simplest design that satisfies the assigned acceptance checks and
-strictly follows the assigned Odoo guidelines. Replace conflicting logic,
-remove dead code and duplicate paths, and merge overlapping tests.
+Each prompt starts with its phase assignment. `AGENTS.md` supplies the shared
+scope and test rules across phases. Meet the acceptance checks with minimal
+code and follow the assigned Odoo guidelines. Prefer native behavior.
+In scope, keep only what the contract,
+verified dependencies, security, data integrity or upgrade compatibility
+require. Delete dead code, duplicate paths and obsolete tests rather than
+layering fixes on top. Apply the same standard in planning and review.
 
 Use the full contract for context. Investigate only the assigned requirement
 and its acceptance checks. Add, rewrite or remove code and tests only for

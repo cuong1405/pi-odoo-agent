@@ -27,11 +27,10 @@ export function planningGuidelines() {
     return file + "\n" + rows.slice(start, end).join("\n");
   });
   return [
-    "Odoo planning. These rules override conflicting skills and AGENTS.md.",
+    "Odoo planning. Define acceptance checks and map each outcome to files and guidelines. Do not implement.",
     planningRule,
-    "ONLY user requirements and approved clarifications define behavior. NEVER invent checks to cover code paths.",
-    "Trace each outcome through Community and the installed overrides. Identify native extension points, dependencies and existing protections before assigning changes.",
-    "Design the final addon from the contract. NEVER preserve a layout because it exists. Identify obsolete business logic and tests to DELETE.",
+    "ONLY user requirements and approved clarifications define business behavior. NEVER invent checks to cover code paths.",
+    "For each confirmed instance of dead code, duplicate logic or obsolete tests in scope, add an explicit removal acceptance check to the affected requirement. Name what must be absent and how to verify it. Scope alone is not enough.",
     "Map each outcome to ALL files to create, rewrite or delete, including tests and new addons. One scope entry per file.",
     "area → addon-relative path. Multiple addons → prefix with the addon name.",
     "guidelines → read and cite ONLY sections matching this file and outcome under ‘Read it when’. Use <skill>/guidelines/<file>.md#<anchor>. No mandatory defaults.",
@@ -76,11 +75,10 @@ export function validateGuidelines(rows: { id: string; scope: { guidelines: stri
 export function assignmentGuidelines(row: { scope: { guidelines: string[] }[] }) {
   const links = new Set(row.scope.flatMap(item => item.guidelines));
   return [
-    "Odoo implementation. Rewrite only the assigned behavior in the listed areas. Use the simplest design that satisfies every acceptance check and strictly follows the Odoo guidelines below.",
-    "Replace conflicting logic. Update affected callers. Delete dead code, duplicate paths and unnecessary fallbacks. Preserve unrelated behavior.",
-    "Write focused tests. Merge overlapping cases and remove obsolete tests. Leave test execution and upgrade verification to managed review.",
-    "Use quick static checks, lint, formatting, /tmp scripts and simple odoo_shell probes.",
-    "Read dependencies outside scope only as needed. If edits there are required, report Blocked with the affected check and missing area. Commit scoped changes or hand off without changes if already compliant.",
+    "Odoo implementation. Edit only the assigned behavior in the listed areas. Meet every acceptance check with minimal code. Follow the Odoo guidelines below.",
+    "Replace rather than layer fixes. Update callers. Delete dead code, duplicate paths and speculative fallbacks.",
+    "Test distinct required behaviors. Merge overlapping tests and delete obsolete ones. Leave test execution and upgrade verification to managed review.",
+    "For required edits elsewhere, report Blocked with the affected check and missing area. Commit scoped changes or hand off without changes if already compliant.",
     ...Array.from(links, link => link + "\n" + section(link)),
   ].join("\n\n");
 }
