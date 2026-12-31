@@ -300,6 +300,17 @@ During implementation, write tests and hand off without running the suite.
 Use static checks, lint, formatting, scratch scripts in `/tmp` and simple
 `odoo_shell` probes. Other Odoo tools and source actions are blocked.
 
+Implementation uses `setpriv` and Linux Landlock for Bash and Odoo subprocesses.
+Bash can write files only in existing contract addon directories and `/tmp`.
+Use `write` to create the first file of a new addon. Source tools can write
+only to the selected contract addons and scratch; ORM probes get scratch only.
+Keep the checkout and workflow state outside `/tmp`. Pi records progress itself.
+
+Run `pi-branch NAME` as a standalone Bash call to create the task branch.
+To stage and commit, send `pi-commit ABSOLUTE_FILE ...` on the first line
+and the commit message on subsequent lines. Only these fixed Git operations
+receive write access to repository metadata, not the model's shell.
+
 | Tool | Additional arguments | Checks |
 |---|---|---|
 | `odoo_source` | `{"action":"check-diff"}` | Python compilation, changed-line Ruff, Odoo Pylint, XML, JS, CSS/SCSS, manifest and native static checks |

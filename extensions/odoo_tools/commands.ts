@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
-import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, git, addonRoot, verificationScope } from "./scope.ts";
+import { implementationBlock, writeFence, REVIEW_CONTEXT, type ReviewRequest, git, addonRoot, verificationScope } from "./scope.ts";
 
 const addons = Type.Array(Type.String(), {
   description: "Absolute addon directories in one Git repository. QA uses test_<first contract addon> or the first listed addon outside tasks. Select one for files, imports or pre-upgrade scripts.",
@@ -455,13 +455,14 @@ export function registerCommands(pi: ExtensionAPI, active: () => boolean, checko
               revision: action === "prepare" ? base : verificationScope(new Set([root]), base).digest,
             });
           }
-          return [...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), "/tmp/pi-odoo-" + sessionId, JSON.stringify(input)];
+          const fence = review?.implementing ? [...writeFence(source ? value : [], review.protectedPlan), "/usr/bin/env"] : [];
+          return [...fence, ...launch(sessionId), helper("operations.py"), name, JSON.stringify(selection), "/tmp/pi-odoo-" + sessionId, JSON.stringify(input)];
         };
         if (source && action.endsWith("-diff")) input.base = base;
         const claimVerification = name === "odoo_verify" ? review?.claimVerification : undefined;
         if (name === "odoo_verify") {
           if (!claimVerification) throw new Error("Full verification is available only during managed review after saving initial verdicts.");
-          if (JSON.stringify(value) !== JSON.stringify(review.addons)) {
+          if (JSON.stringify(value) !== JSON.stringify(review?.addons)) {
             throw new Error("Full verification requires all contract addons in order.");
           }
           input.base = base;

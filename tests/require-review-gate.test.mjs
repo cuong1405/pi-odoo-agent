@@ -1185,6 +1185,42 @@ test("multi-addon scope stays pinned through reload and requires fresh shared ev
     assert.equal(h.state().status, "complete");
 });
 
+test("implementation confines subprocess writes and leaves progress to the gate", async t => {
+    const h = await harness(t, { managed: true, planning: true, count: 2, configureTask(task) {
+        task.addons = [path.join(task.addons[0], "addons", "loans")];
+        mkdirSync(task.addons[0], { recursive: true });
+    } });
+    await h.finish();
+    const progress = path.join(h.dir, "progress.json");
+    const before = readFileSync(progress, "utf8");
+    const addon = h.task.addons[0];
+    const file = path.join(addon, "loan.py");
+    const run = async command => {
+        const input = { command };
+        const decision = await h.emit("tool_call", { toolName: "bash", input });
+        assert.equal(decision?.block, undefined, decision?.reason);
+        return spawnSync("bash", ["-c", input.command], { cwd: h.repo, encoding: "utf8", env: { ...process.env,
+            GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } });
+    };
+    assert.match((await run(`python3 - <<'PY'\nopen('${progress}', 'w').write('[]')\nPY`)).stderr, /Permission denied/);
+    assert.equal(readFileSync(progress, "utf8"), before);
+    symlinkSync(progress, path.join(addon, "alias"));
+    assert.match((await run(`echo bad > ${addon}/alias`)).stderr, /Permission denied/);
+    assert.match(await h.write(path.join(addon, "alias"), "bad"), /Edit only/);
+    assert.match((await run("touch unrelated")).stderr, /Permission denied/);
+    assert.match((await run("touch .git/unauthorized")).stderr, /Permission denied/);
+    assert.ok((await h.emit("tool_call", { toolName: "bash", input: { command: `pi-commit ${progress}\nbad` } })).block);
+    assert.ok((await h.emit("tool_call", { toolName: "describe_screenshot", input: { path: progress } })).block);
+    for (const command of ["pi-branch task-loans", `echo ok > ${file}`, `rm ${addon}/alias`, `pi-commit ${file}\nTest scoped commit`]) {
+        const result = await run(command);
+        assert.equal(result.status, 0, result.stderr);
+    }
+    assert.equal(execFileSync("git", ["-C", h.repo, "show", "HEAD:addons/loans/loan.py"], { encoding: "utf8" }), "ok\n");
+    await h.turn("Handoff: saved loan");
+    assert.equal(JSON.parse(readFileSync(progress))[0].id, "1");
+    assert.match(h.messages.at(-1).content, /Requirement #2/);
+});
+
 test("managed tasks allow scratch writes and edits without opening paths outside /tmp", async t => {
     const h = await harness(t, { planning: true });
     await h.finish();
@@ -2268,6 +2304,7 @@ test("managed prompts replace Pi defaults and project the phase tools across rel
     await h.finish();
     const impl = await projectPhase();
     assert.match(impl.prompt, /^Odoo implementation/);
+    assert.ok(!impl.tools.some(tool => tool.name === "describe_screenshot"));
     assert.doesNotMatch(impl.prompt, /odoo_module|odoo_verify|review[- ]gate|review\.results/);
     assert.deepEqual(impl.tools.filter(t => t.name.startsWith("odoo_")).map(t => t.name).sort(), ["odoo_shell", "odoo_source"]);
     const source = impl.tools.find(t => t.name === "odoo_source").parameters;

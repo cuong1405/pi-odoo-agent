@@ -90,7 +90,7 @@ export function taskTools(phase: "planning" | "implementation" | "review", avail
   const usage: Record<string, string> = {
     read: "Inspect Community source, addon files, required skills and evidence. Finish truncated reads.",
     bash: "Search absolute paths with fd and rg. Inspect Git." +
-      (phase === "implementation" ? " Commit scoped changes and keep scratch scripts in /tmp." : " Use read-only commands."),
+      (phase === "implementation" ? " Write only in contract addons and /tmp. For Git writes use standalone Bash calls: pi-branch NAME to create a branch; pi-commit ABSOLUTE_FILE ... with the commit message on the next line to stage and commit only those files." : " Use read-only commands."),
     edit: "Replace unique, exact text in " + destination + " only.",
     write: "Create or fully rewrite " + destination + " only.",
     odoo_source: planning ? "Inspect addon size with cloc. Leave files unchanged."

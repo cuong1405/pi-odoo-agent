@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, w
 import os from "node:os";
 import path from "node:path";
 import { createEditTool, type EditToolInput, type SessionBoundaryDraft, type ExtensionAPI, type ExtensionContext, type WriteToolInput } from "@earendil-works/pi-coding-agent";
-import { implementationBlock, REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
+import { implementationBlock, implementationCommand, REVIEW_CONTEXT, type ReviewRequest, addonDirectory, addonRepo, addonRoot, canonical, changedSince, git, repoRoot } from "./odoo_tools/scope.ts";
 import { assignmentGuidelines, planningGuidelines, planningRule, taskTools, validateGuidelines } from "./odoo_tools/guidelines.ts";
 import { STATE_ENTRY, trackTask } from "./odoo_tools/task-scope.ts";
 
@@ -899,6 +899,26 @@ export default function (pi: ExtensionAPI) {
     if (implementing()) {
       const reason = implementationBlock(event.toolName, (event.input as { action?: string })?.action);
       if (reason) return { block: true, reason };
+      if (event.toolName === "bash" && plan) {
+        if (typeof event.input.command !== "string") return { block: true, reason: "Missing Bash command." };
+        try {
+          event.input.command = implementationCommand(event.input.command, plan.addons, plan.file);
+        } catch (error) {
+          return { block: true, reason: errorMessage(error) };
+        }
+      }
+      if (event.toolName === "edit" || event.toolName === "write") {
+        if (!raw) return { block: true, reason: "Missing target path." };
+        const target = expand(raw, ctx.cwd);
+        const stat = lstatSync(target, { throwIfNoEntry: false });
+        if (canonical(target) !== target || (stat && (!stat.isFile() || stat.nlink !== 1)) ||
+            /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/.test(raw)) {
+          return { block: true, reason: "Edit only regular, unlinked files in contract addons or /tmp." };
+        }
+        for (let dir = path.dirname(target); !existsSync(dir); dir = path.dirname(dir)) {
+          if (lstatSync(dir, { throwIfNoEntry: false })) return { block: true, reason: "Edit only through real directories." };
+        }
+      }
     }
     if (event.toolName === "odoo_verify") {
       if (!inReview()) return { block: true, reason: "Full verification requires managed review." };
@@ -1061,13 +1081,13 @@ export default function (pi: ExtensionAPI) {
   // Share the last accepted scope without making a file read a tool prerequisite.
   pi.events.on(REVIEW_CONTEXT, data => {
     if (!inTask() || !plan) return;
-    const { addons, base = acceptedPlan?.base.commit } = plan;
+    const { addons, file: protectedPlan, base = acceptedPlan?.base.commit } = plan;
     (data as ReviewRequest).resolve = (selected, cwd) => {
       if (selected.some(dir => !addons.includes(dir))) {
         throw new Error(`This task targets ${addons.join(", ")}. Use only declared addon paths.`);
       }
       const testing = id && base && !planningActive ? { directory: path.join(TASKS, id), addons, base } : undefined;
-      return { addons, base, testing, implementing: implementing(), roots: reposEdited(cwd), claimVerification: inReview() && !reviewBlockers().length ? claimVerification : undefined };
+      return { addons, base, testing, implementing: implementing(), protectedPlan, roots: reposEdited(cwd), claimVerification: inReview() && !reviewBlockers().length ? claimVerification : undefined };
     };
   });
 
@@ -1267,7 +1287,7 @@ export default function (pi: ExtensionAPI) {
     const handoff = work?.handoff && assignmentEvidence(work.handoff);
     return [
       `Read AGENTS.md, the full contract at ${plan.file} and required skills. Check Git, source and logs.`,
-      id && "Prior evidence: " + taskFile(id, "progress.json"),
+      id && "Prior evidence (read only): " + taskFile(id, "progress.json") + ". Pi records handoffs automatically. Never edit workflow artifacts.",
       "Addons: " + acceptedPlan.addons.join(", "),
       `Requirement #${row.id} (${row.priority.toUpperCase()}): ${row.description}`,
       ...row.scope.map(({ area }) => "Area: " + area),

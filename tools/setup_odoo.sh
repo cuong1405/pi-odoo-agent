@@ -115,6 +115,7 @@ for file in odoo-bin requirements.txt addons/populate/requirements.txt ruff.toml
 done
 [[ -f $config && -r $config ]] || missing "readable Odoo configuration at $config"
 for command in git uv npm pi bwrap ffmpeg tmux; do have "$command" || missing "$command"; done
+/usr/bin/setpriv --no-new-privs --landlock-access fs:write-file,truncate,refer --landlock-rule path-beneath:write-file:/tmp -- true || missing "setpriv with Linux Landlock support"
 node_ready || missing "Node.js 22.20 or newer"
 snap list chromium >/dev/null 2>&1 || missing "Chromium snap"
 pg_lsclusters --no-header 18 main | rg -q '^18\s+main\s+5432\s+online\s+postgres\s+/var/lib/postgresql/18/main\s' ||

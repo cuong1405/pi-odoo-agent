@@ -8,6 +8,7 @@ import path from "node:path";
 export const REVIEW_CONTEXT = "odoo:review-context";
 export type ReviewContext = {
   implementing: boolean;
+  protectedPlan: string;
   claimVerification?: () => void;
   testing?: {
     directory: string; addons: string[]; base: string;
@@ -16,12 +17,49 @@ export type ReviewContext = {
   base: string | undefined;
   roots: Set<string>;
 };
+
+export function writeFence(directories: string[], protectedPlan: string) {
+  const rights = "write-file,truncate,remove-dir,remove-file,make-dir,make-reg,make-sock,make-fifo,make-sym,make-char,make-block,refer";
+  const args = ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access", "fs:" + rights,
+    "--landlock-rule", "path-beneath:write-file:/dev/null"];
+  const scratch = [protectedPlan, ...directories].some(dir => dir.startsWith("/tmp/")) ? [] : ["/tmp"];
+  for (const dir of [...directories, ...scratch]) {
+    if (!existsSync(dir)) continue;
+    if (canonical(dir) !== dir || protectedPlan.startsWith(dir + path.sep)) throw new Error("Unsafe write root: " + dir);
+    args.push("--landlock-rule", `path-beneath:${rights}:${dir}`);
+  }
+  return [...args, "--"];
+}
+
+export function implementationCommand(command: string, addons: string[], plan: string) {
+  const shell = (args: string[]) => args.map(arg => "'" + arg.replaceAll("'", "'\\''") + "'").join(" ");
+  if (!/^pi-(branch|commit)\b/.test(command)) {
+    return shell([...writeFence(addons, plan), "/bin/bash", "-c", command]);
+  }
+  const root = addonRepo(addons[0]);
+  if (!root) throw new Error("Missing task repository.");
+  const metadata = path.join(root, ".git");
+  const gitCommand = (...args: string[]) => shell([...writeFence([metadata], plan), "/usr/bin/git", "-C", root,
+    "--literal-pathspecs", ...args]);
+  const branch = /^pi-branch ([a-zA-Z0-9_][a-zA-Z0-9_./-]*)$/.exec(command);
+  if (branch) return gitCommand("switch", "-c", branch[1]);
+  const [header, ...body] = command.split("\n");
+  const files = header.split(/\s+/).slice(1);
+  const message = body.join("\n").trim();
+  if (!header.startsWith("pi-commit ") || !message || !files.length || files.some(file =>
+    !addons.some(dir => file.startsWith(dir + path.sep)) || canonical(file) !== file || file.split("/").includes(".git"))) {
+    throw new Error("Use pi-branch NAME or pi-commit ABSOLUTE_FILE ... followed by the commit message on the next line.");
+  }
+  const current = git(root, ["branch", "--show-current"])?.trim();
+  if (!current || current === "main") throw new Error("Create a task branch before committing.");
+  return gitCommand("add", "--", ...files) + " && " + gitCommand("commit", "--only", "-m", message, "--", ...files);
+}
 export type ReviewRequest = {
   resolve?: (addons: string[], cwd: string) => ReviewContext;
 };
 
 export function implementationBlock(name: string, action?: unknown) {
-  if (!name.startsWith("odoo_") || name === "odoo_shell") return;
+  if (["read", "ls", "grep", "find", "bash", "edit", "write", "odoo_shell"].includes(name)) return;
   if (name === "odoo_source" && (action === "check-diff" ||
       (typeof action === "string" && /^(python|js)-(lint|format)-(diff|all)$/.test(action)))) return;
   return "Implementation allows only odoo_source checks, lint, formatting and focused odoo_shell probes. Write tests and hand off without running the suite.";
