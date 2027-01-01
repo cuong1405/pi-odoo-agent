@@ -449,7 +449,9 @@ guidelines only in the system prompt. Read AGENTS.md and any additional applicab
 Trace additional callers and overrides as needed.
 
 Commit any changes and hand off tests for review. On success, start the final reply with
-`Handoff:` and summarize the outcome, available evidence and pending checks in up to 1,000 characters.
+`Handoff:` and briefly state the outcome, commit if any, decisive evidence and remaining checks,
+dependencies or limitations. Omit repeated acceptance checks, work narration and raw logs.
+Pi saves the full handoff without a character limit.
 Use the same format when existing behavior already meets the requirement.
 
 ```text
